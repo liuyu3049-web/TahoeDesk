@@ -845,10 +845,14 @@ public partial class App : Application
 
         if (string.IsNullOrWhiteSpace(exePath))
         {
-            var installed = _cachedApps.FirstOrDefault(a =>
-                !string.IsNullOrWhiteSpace(a.Name)
-                && (a.Name.Contains(toast.AppName, StringComparison.OrdinalIgnoreCase)
-                    || toast.AppName.Contains(a.Name, StringComparison.OrdinalIgnoreCase)));
+            var apps = _cachedApps;
+            var installed = apps.FirstOrDefault(a =>
+                (!string.IsNullOrWhiteSpace(toast.PrimaryId)
+                    && !string.IsNullOrWhiteSpace(a.LaunchTarget)
+                    && a.LaunchTarget.Contains(toast.PrimaryId, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(a.Name)
+                    && (a.Name.Contains(toast.AppName, StringComparison.OrdinalIgnoreCase)
+                        || toast.AppName.Contains(a.Name, StringComparison.OrdinalIgnoreCase))));
             if (installed is not null)
             {
                 exePath = installed.IconPath ?? installed.LaunchTarget;

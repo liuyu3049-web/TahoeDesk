@@ -3,28 +3,29 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
-using System.Threading.Tasks;
+using System.Xml.Linq;
+using TahoeDesk.Core.MenuEngine;
 
 namespace TahoeDesk.Core.Notifications;
 
-public sealed record WindowsToastPayload(string AppName, string Body);
+public sealed record WindowsToastPayload(string AppName, string Body, string PrimaryId = "");
 
 /// <summary>
 /// Zero-injection, standard-user Windows 11 Toast notification mirror.
-/// Listens for ShellExperienceHost's Windows.UI.Core.CoreWindow ("新通知" / "New notification")
-/// and silently extracts visible Text elements via read-only COM UI Automation so desktop & AI agent
-/// notifications (e.g. Antigravity, Codex task completion & approval prompts) also appear cleanly in
-/// TahoeDesk's top-right macOS Liquid Glass notification banner.
+/// Watches Windows Push Notification Service's local SQLite WAL file
+/// (%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db-wal) via FileSystemWatcher
+/// and performs brief, read-only queries via the OS-builtin winsqlite3.dll (SQLITE_OPEN_READONLY).
+/// Captures every Windows 11 Toast notification in real time (Antigravity task completion &amp;
+/// permission approval prompts, Codex task completion, Gemini, WeChat, Edge, etc.) with ~0 KB
+/// persistent cache and zero UI Automation / DLL injection fragility.
 /// </summary>
 public sealed class WindowsToastWatcher : IDisposable
 {
-    private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
-    private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
-    private const uint EVENT_OBJECT_SHOW = 0x8002;
-    private const int UIA_ControlTypePropertyId = 30003;
-    private const int UIA_TextControlTypeId = 50020;
-    private const int TreeScope_Descendants = 4;
+    private const int SQLITE_OPEN_READONLY = 0x00000001;
+    private const int SQLITE_OK = 0;
+    private const int SQLITE_ROW = 100;
 
     private static readonly HashSet<string> IgnoredToastLabels = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -50,47 +51,357 @@ public sealed class WindowsToastWatcher : IDisposable
         "More options"
     };
 
-    private readonly object _dedupGate = new();
-    private WinEventDelegate? _hookDelegate;
-    private nint _hook;
+    private static readonly Regex TextTagFallbackRegex = new(
+        @"<text\b[^>]*>(.*?)</text>",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+
+    private readonly object _gate = new();
+    private readonly string _notificationsDir;
+    private readonly string _dbPath;
+    private readonly string _walPath;
+    private FileSystemWatcher? _watcher;
+    private Timer? _debounceTimer;
+    private Timer? _fallbackTimer;
+    private long _lastSeenId;
+    private long _startupFileTime;
+    private long _lastWalLength = -1;
+    private long _lastWalWriteTicks = -1;
     private string _lastSignature = string.Empty;
     private long _lastSignatureTicks;
     private bool _disposed;
 
     public event Action<WindowsToastPayload>? ToastReceived;
 
+    public WindowsToastWatcher()
+        : this(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft",
+            "Windows",
+            "Notifications"))
+    {
+    }
+
+    internal WindowsToastWatcher(string notificationsDir)
+    {
+        _notificationsDir = notificationsDir;
+        _dbPath = Path.Combine(notificationsDir, "wpndatabase.db");
+        _walPath = Path.Combine(notificationsDir, "wpndatabase.db-wal");
+    }
+
     public void Start()
     {
-        if (_disposed || _hook != 0) return;
-        _hookDelegate = OnWinEvent;
-        _hook = SetWinEventHook(
-            EVENT_OBJECT_SHOW,
-            EVENT_OBJECT_SHOW,
-            0,
-            _hookDelegate,
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        lock (_gate)
+        {
+            if (_disposed || _watcher is not null) return;
+            if (!Directory.Exists(_notificationsDir) || !File.Exists(_dbPath)) return;
+
+            _startupFileTime = DateTime.UtcNow.ToFileTimeUtc();
+            SeedHighWaterMark();
+            RecordWalStamp();
+
+            _debounceTimer = new Timer(_ => PollNewToasts(), null, Timeout.Infinite, Timeout.Infinite);
+            // Low-overhead 1.5s stat-only backup check in case a WAL checkpoint misses an FSW event
+            _fallbackTimer = new Timer(_ => CheckWalStampAndPoll(), null, 1500, 1500);
+
+            try
+            {
+                var fsw = new FileSystemWatcher(_notificationsDir, "wpndatabase.db*")
+                {
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
+                    IncludeSubdirectories = false,
+                    EnableRaisingEvents = true
+                };
+                fsw.Changed += OnDbFileChanged;
+                fsw.Created += OnDbFileChanged;
+                fsw.Renamed += OnDbFileChanged;
+                _watcher = fsw;
+            }
+            catch
+            {
+                // Fallback timer still runs if FileSystemWatcher cannot initialize
+            }
+        }
+    }
+
+    private void OnDbFileChanged(object sender, FileSystemEventArgs e)
+    {
+        if (_disposed) return;
+        try
+        {
+            _debounceTimer?.Change(60, Timeout.Infinite);
+        }
+        catch { }
+    }
+
+    private void CheckWalStampAndPoll()
+    {
+        if (_disposed) return;
+        try
+        {
+            long len = 0;
+            long ticks = 0;
+            if (File.Exists(_walPath))
+            {
+                var fi = new FileInfo(_walPath);
+                len = fi.Length;
+                ticks = fi.LastWriteTimeUtc.Ticks;
+            }
+            else if (File.Exists(_dbPath))
+            {
+                var fi = new FileInfo(_dbPath);
+                len = fi.Length;
+                ticks = fi.LastWriteTimeUtc.Ticks;
+            }
+
+            if (len == _lastWalLength && ticks == _lastWalWriteTicks) return;
+            _lastWalLength = len;
+            _lastWalWriteTicks = ticks;
+            PollNewToasts();
+        }
+        catch { }
+    }
+
+    private void RecordWalStamp()
+    {
+        try
+        {
+            string target = File.Exists(_walPath) ? _walPath : _dbPath;
+            if (File.Exists(target))
+            {
+                var fi = new FileInfo(target);
+                _lastWalLength = fi.Length;
+                _lastWalWriteTicks = fi.LastWriteTimeUtc.Ticks;
+            }
+        }
+        catch { }
+    }
+
+    private void SeedHighWaterMark()
+    {
+        nint db = 0;
+        try
+        {
+            if (sqlite3_open_v2(_dbPath, out db, SQLITE_OPEN_READONLY, 0) != SQLITE_OK || db == 0) return;
+            sqlite3_busy_timeout(db, 200);
+
+            const string sql = "SELECT COALESCE(MAX(Id), 0), COALESCE(MAX(ArrivalTime), 0) FROM Notification WHERE Type = 'toast'";
+            if (sqlite3_prepare_v2(db, sql, -1, out nint stmt, 0) == SQLITE_OK && stmt != 0)
+            {
+                try
+                {
+                    if (sqlite3_step(stmt) == SQLITE_ROW)
+                    {
+                        _lastSeenId = sqlite3_column_int64(stmt, 0);
+                        long maxArrival = sqlite3_column_int64(stmt, 1);
+                        if (maxArrival > _startupFileTime)
+                        {
+                            _startupFileTime = maxArrival;
+                        }
+                    }
+                }
+                finally
+                {
+                    sqlite3_finalize(stmt);
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            if (db != 0) sqlite3_close(db);
+        }
+    }
+
+    private void PollNewToasts()
+    {
+        List<WindowsToastPayload>? payloads = null;
+
+        lock (_gate)
+        {
+            if (_disposed) return;
+            RecordWalStamp();
+
+            nint db = 0;
+            try
+            {
+                if (sqlite3_open_v2(_dbPath, out db, SQLITE_OPEN_READONLY, 0) != SQLITE_OK || db == 0) return;
+                sqlite3_busy_timeout(db, 250);
+
+                const string sql =
+                    "SELECT n.Id, n.ArrivalTime, COALESCE(h.PrimaryId, ''), n.Payload " +
+                    "FROM Notification n " +
+                    "LEFT JOIN NotificationHandler h ON n.HandlerId = h.RecordId " +
+                    "WHERE n.Type = 'toast' AND n.Id > ?1 AND n.ArrivalTime >= ?2 " +
+                    "ORDER BY n.Id ASC LIMIT 16";
+
+                if (sqlite3_prepare_v2(db, sql, -1, out nint stmt, 0) != SQLITE_OK || stmt == 0) return;
+                try
+                {
+                    sqlite3_bind_int64(stmt, 1, _lastSeenId);
+                    sqlite3_bind_int64(stmt, 2, _startupFileTime);
+
+                    while (sqlite3_step(stmt) == SQLITE_ROW)
+                    {
+                        long id = sqlite3_column_int64(stmt, 0);
+                        if (id > _lastSeenId) _lastSeenId = id;
+
+                        string primaryId = ReadUtf8(sqlite3_column_text(stmt, 2), sqlite3_column_bytes(stmt, 2));
+                        string xml = ReadUtf8(sqlite3_column_blob(stmt, 3), sqlite3_column_bytes(stmt, 3));
+
+                        var parsed = ParseToastXml(primaryId, xml);
+                        if (parsed is null) continue;
+
+                        string sig = $"{parsed.AppName}|{parsed.Body}";
+                        long now = Environment.TickCount64;
+                        if (string.Equals(_lastSignature, sig, StringComparison.OrdinalIgnoreCase)
+                            && (now - _lastSignatureTicks) < 3000)
+                        {
+                            continue;
+                        }
+                        _lastSignature = sig;
+                        _lastSignatureTicks = now;
+
+                        payloads ??= new List<WindowsToastPayload>(2);
+                        payloads.Add(parsed);
+                    }
+                }
+                finally
+                {
+                    sqlite3_finalize(stmt);
+                }
+            }
+            catch { }
+            finally
+            {
+                if (db != 0) sqlite3_close(db);
+            }
+        }
+
+        if (payloads is null) return;
+        foreach (var p in payloads)
+        {
+            try
+            {
+                ToastReceived?.Invoke(p);
+            }
+            catch { }
+        }
+    }
+
+    public static WindowsToastPayload? ParseToastXml(string? primaryId, string? xmlPayload)
+    {
+        var texts = ExtractXmlTextNodes(xmlPayload);
+        string resolvedApp = ResolveFriendlyAppNameFromPrimaryId(primaryId);
+
+        var cleaned = CleanLines(texts);
+        if (cleaned.Count == 0 && string.IsNullOrWhiteSpace(resolvedApp))
+        {
+            return null;
+        }
+
+        string appName;
+        int bodyStartIndex;
+        if (!string.IsNullOrWhiteSpace(resolvedApp))
+        {
+            appName = resolvedApp;
+            // Avoid repeating the app name when the toast's first <text> already equals it (e.g. Antigravity)
+            bodyStartIndex = cleaned.Count > 0 && string.Equals(cleaned[0], appName, StringComparison.OrdinalIgnoreCase)
+                ? 1
+                : 0;
+        }
+        else
+        {
+            appName = cleaned[0];
+            bodyStartIndex = 1;
+        }
+
+        if (appName.Length > 36) appName = appName[..35] + "…";
+
+        int remaining = cleaned.Count - bodyStartIndex;
+        string body = remaining switch
+        {
+            <= 0 => "收到新通知 · 点击查看",
+            1 => cleaned[bodyStartIndex],
+            _ => $"{cleaned[bodyStartIndex]} · {cleaned[bodyStartIndex + 1]}"
+        };
+
+        if (body.Length > 84) body = body[..83] + "…";
+        return new WindowsToastPayload(appName, body, primaryId ?? string.Empty);
+    }
+
+    public static string ResolveFriendlyAppNameFromPrimaryId(string? primaryId)
+    {
+        if (string.IsNullOrWhiteSpace(primaryId)) return string.Empty;
+        string raw = primaryId.Trim();
+
+        // Explicit high-priority known apps (AI agents, IM, browsers, terminals)
+        if (raw.Contains("Antigravity", StringComparison.OrdinalIgnoreCase)) return "Antigravity";
+        if (raw.Contains("OpenAI.Codex", StringComparison.OrdinalIgnoreCase)) return "Codex";
+        if (raw.Contains("com.google.gemini", StringComparison.OrdinalIgnoreCase)) return "Gemini";
+        if (raw.Contains("Weixin", StringComparison.OrdinalIgnoreCase)
+            || raw.Contains("WeChat", StringComparison.OrdinalIgnoreCase)) return "微信";
+        if (raw.Contains("cscec", StringComparison.OrdinalIgnoreCase)) return "中建通";
+        if (raw.Contains("MicrosoftEdge", StringComparison.OrdinalIgnoreCase)) return "Microsoft Edge";
+        if (raw.Contains("WindowsTerminal", StringComparison.OrdinalIgnoreCase)) return "终端";
+        if (raw.Contains("WindowsPowerShell", StringComparison.OrdinalIgnoreCase)
+            || raw.EndsWith("powershell.exe", StringComparison.OrdinalIgnoreCase)) return "Windows PowerShell";
+
+        // Desktop AppUserModelID path (e.g. {1AC14E77-...}\Folder\app.exe or C:\...\app.exe)
+        if (raw.Contains('\\'))
+        {
+            string fileName = Path.GetFileNameWithoutExtension(raw);
+            if (!string.IsNullOrWhiteSpace(fileName))
+            {
+                return FriendlyAppNameResolver.Resolve(fileName, string.Empty, string.Empty);
+            }
+        }
+
+        // Electron desktop AUMID (e.g. electron.app.Antigravity / electron.app.Cursor)
+        if (raw.StartsWith("electron.app.", StringComparison.OrdinalIgnoreCase))
+        {
+            return raw["electron.app.".Length..].Trim();
+        }
+
+        // UWP / MSIX AUMID (e.g. Publisher.ProductName_8wekyb3d8bbwe!App)
+        string candidate = raw;
+        int bang = candidate.IndexOf('!');
+        if (bang > 0) candidate = candidate[..bang];
+        int underscore = candidate.LastIndexOf('_');
+        if (underscore > 0 && candidate.Length - underscore <= 16)
+        {
+            candidate = candidate[..underscore];
+        }
+
+        if (candidate.Contains('.'))
+        {
+            string[] parts = candidate.Split('.', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+            {
+                // Reverse-DNS like com.vendor.product.windows -> pick product
+                string last = parts[^1];
+                if (parts.Length >= 3 && (last.Equals("windows", StringComparison.OrdinalIgnoreCase)
+                    || last.Equals("desktop", StringComparison.OrdinalIgnoreCase)
+                    || last.Equals("app", StringComparison.OrdinalIgnoreCase)
+                    || last.Equals("stable", StringComparison.OrdinalIgnoreCase)))
+                {
+                    candidate = parts[^2];
+                }
+                else
+                {
+                    candidate = last;
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(candidate)) return string.Empty;
+        return FriendlyAppNameResolver.Resolve(candidate, string.Empty, string.Empty);
     }
 
     public static WindowsToastPayload? ParseToastLines(IReadOnlyList<string> rawLines)
     {
         if (rawLines is null || rawLines.Count == 0) return null;
 
-        var cleaned = new List<string>(rawLines.Count);
-        foreach (string raw in rawLines)
-        {
-            string s = (raw ?? string.Empty).Replace("\r", " ").Replace("\n", " ").Trim();
-            while (s.Contains("  ", StringComparison.Ordinal))
-            {
-                s = s.Replace("  ", " ", StringComparison.Ordinal);
-            }
-            if (string.IsNullOrWhiteSpace(s) || IgnoredToastLabels.Contains(s)) continue;
-            // Deduplicate consecutive identical lines (Windows 11 toasts often repeat app header + title)
-            if (cleaned.Count > 0 && string.Equals(cleaned[^1], s, StringComparison.OrdinalIgnoreCase)) continue;
-            cleaned.Add(s);
-        }
-
+        var cleaned = CleanLines(rawLines);
         if (cleaned.Count == 0) return null;
 
         string appName = cleaned[0];
@@ -103,239 +414,130 @@ public sealed class WindowsToastWatcher : IDisposable
             _ => $"{cleaned[1]} · {cleaned[2]}"
         };
 
-        if (body.Length > 72) body = body[..71] + "…";
+        if (body.Length > 84) body = body[..83] + "…";
         return new WindowsToastPayload(appName, body);
     }
 
-    private void OnWinEvent(nint hWinEventHook, uint eventType, nint hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+    private static List<string> ExtractXmlTextNodes(string? xmlPayload)
     {
-        if (_disposed || hwnd == 0 || idObject != 0 || idChild != 0) return;
-
-        string cls = GetClassName(hwnd);
-        if (!string.Equals(cls, "Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase)) return;
-
-        string title = GetWindowTitle(hwnd);
-        if (!IsToastWindowTitle(title)) return;
-
-        // Verify window belongs to ShellExperienceHost (avoids touching normal UWP app CoreWindows)
-        GetWindowThreadProcessId(hwnd, out uint pid);
-        if (pid == 0) return;
-        string exe = QueryProcessName(pid);
-        if (!exe.Equals("ShellExperienceHost", StringComparison.OrdinalIgnoreCase)
-            && !exe.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        nint targetHwnd = hwnd;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                // Allow XAML toast visual tree ~90ms to finish layout & text binding
-                await Task.Delay(90).ConfigureAwait(false);
-                if (_disposed || !IsWindowVisible(targetHwnd)) return;
-
-                var lines = ReadToastTextLines(targetHwnd);
-                var payload = ParseToastLines(lines);
-                if (payload is null) return;
-
-                string sig = $"{payload.AppName}|{payload.Body}";
-                long now = Environment.TickCount64;
-                lock (_dedupGate)
-                {
-                    if (string.Equals(_lastSignature, sig, StringComparison.OrdinalIgnoreCase)
-                        && (now - _lastSignatureTicks) < 4000)
-                    {
-                        return;
-                    }
-                    _lastSignature = sig;
-                    _lastSignatureTicks = now;
-                }
-
-                ToastReceived?.Invoke(payload);
-            }
-            catch { }
-        });
-    }
-
-    private static bool IsToastWindowTitle(string title)
-    {
-        if (string.IsNullOrWhiteSpace(title)) return false;
-        return title.Equals("新通知", StringComparison.OrdinalIgnoreCase)
-            || title.Equals("New notification", StringComparison.OrdinalIgnoreCase)
-            || title.Contains("新通知", StringComparison.OrdinalIgnoreCase)
-            || title.Contains("New notification", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static List<string> ReadToastTextLines(nint hwnd)
-    {
-        var lines = new List<string>(6);
-        IUIAutomation? uia = null;
-        IUIAutomationElement? root = null;
-        IUIAutomationCondition? cond = null;
-        IUIAutomationElementArray? found = null;
+        var list = new List<string>(4);
+        if (string.IsNullOrWhiteSpace(xmlPayload)) return list;
 
         try
         {
-            var uiaType = Type.GetTypeFromCLSID(new Guid("ff48dba4-60ef-4201-aa87-54103eef594e"));
-            if (uiaType is null) return lines;
-            uia = Activator.CreateInstance(uiaType) as IUIAutomation;
-            if (uia is null) return lines;
-
-            if (uia.ElementFromHandle(hwnd, out root) != 0 || root is null) return lines;
-            if (uia.CreatePropertyCondition(UIA_ControlTypePropertyId, UIA_TextControlTypeId, out cond) != 0 || cond is null) return lines;
-            if (root.FindAll(TreeScope_Descendants, cond, out found) != 0 || found is null) return lines;
-
-            if (found.GetLength(out int count) != 0 || count <= 0) return lines;
-            int limit = Math.Min(count, 10);
-            for (int i = 0; i < limit; i++)
+            var doc = XDocument.Parse(xmlPayload);
+            foreach (var el in doc.Descendants())
             {
-                IUIAutomationElement? item = null;
-                try
+                if (string.Equals(el.Name.LocalName, "text", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (found.GetElement(i, out item) == 0 && item is not null)
+                    string val = el.Value;
+                    if (!string.IsNullOrWhiteSpace(val))
                     {
-                        if (item.GetCurrentName(out string? name) == 0 && !string.IsNullOrWhiteSpace(name))
-                        {
-                            lines.Add(name);
-                        }
+                        list.Add(val);
                     }
                 }
-                finally
-                {
-                    ReleaseCom(item);
-                }
+            }
+            if (list.Count > 0) return list;
+        }
+        catch
+        {
+            // Fall through to lightweight regex extraction if payload has non-XML trailing bytes
+        }
+
+        foreach (Match m in TextTagFallbackRegex.Matches(xmlPayload))
+        {
+            string val = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value);
+            if (!string.IsNullOrWhiteSpace(val))
+            {
+                list.Add(val);
             }
         }
-        catch { }
-        finally
-        {
-            ReleaseCom(found);
-            ReleaseCom(cond);
-            ReleaseCom(root);
-            ReleaseCom(uia);
-        }
 
-        return lines;
+        return list;
     }
 
-    private static void ReleaseCom(object? comObj)
+    private static List<string> CleanLines(IReadOnlyList<string> rawLines)
     {
-        if (comObj is not null && Marshal.IsComObject(comObj))
+        var cleaned = new List<string>(rawLines.Count);
+        foreach (string raw in rawLines)
         {
-            try { Marshal.ReleaseComObject(comObj); } catch { }
+            string s = (raw ?? string.Empty).Replace("\r", " ").Replace("\n", " ").Trim();
+            while (s.Contains("  ", StringComparison.Ordinal))
+            {
+                s = s.Replace("  ", " ", StringComparison.Ordinal);
+            }
+            if (string.IsNullOrWhiteSpace(s) || IgnoredToastLabels.Contains(s)) continue;
+            if (cleaned.Count > 0 && string.Equals(cleaned[^1], s, StringComparison.OrdinalIgnoreCase)) continue;
+            cleaned.Add(s);
         }
+        return cleaned;
     }
 
-    private static string GetClassName(nint hwnd)
+    private static string ReadUtf8(nint ptr, int len)
     {
-        var sb = new StringBuilder(128);
-        int len = GetClassNameW(hwnd, sb, sb.Capacity);
-        return len > 0 ? sb.ToString() : string.Empty;
-    }
-
-    private static string GetWindowTitle(nint hwnd)
-    {
-        int len = GetWindowTextLengthW(hwnd);
-        if (len <= 0 || len > 128) return string.Empty;
-        var sb = new StringBuilder(len + 1);
-        GetWindowTextW(hwnd, sb, sb.Capacity);
-        return sb.ToString();
-    }
-
-    private static string QueryProcessName(uint pid)
-    {
-        nint hProc = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
-        if (hProc == 0) return string.Empty;
-        try
-        {
-            var sb = new StringBuilder(520);
-            int size = sb.Capacity;
-            return QueryFullProcessImageNameW(hProc, 0, sb, ref size)
-                ? Path.GetFileNameWithoutExtension(sb.ToString())
-                : string.Empty;
-        }
-        finally
-        {
-            CloseHandle(hProc);
-        }
+        if (ptr == 0 || len <= 0) return string.Empty;
+        byte[] buf = new byte[len];
+        Marshal.Copy(ptr, buf, 0, len);
+        return Encoding.UTF8.GetString(buf);
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        if (_hook != 0)
+        lock (_gate)
         {
-            UnhookWinEvent(_hook);
-            _hook = 0;
+            if (_disposed) return;
+            _disposed = true;
+
+            try { _watcher?.Dispose(); } catch { }
+            _watcher = null;
+
+            try { _debounceTimer?.Dispose(); } catch { }
+            _debounceTimer = null;
+
+            try { _fallbackTimer?.Dispose(); } catch { }
+            _fallbackTimer = null;
         }
-        _hookDelegate = null;
     }
 
-    private delegate void WinEventDelegate(nint hWinEventHook, uint eventType, nint hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int sqlite3_open_v2(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string filename,
+        out nint db,
+        int flags,
+        nint zVfs);
 
-    [ComImport, Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IUIAutomation
-    {
-        void _VtblGap1_3();
-        [PreserveSig] int ElementFromHandle(nint hwnd, [MarshalAs(UnmanagedType.Interface)] out IUIAutomationElement? element);
-        void _VtblGap2_17();
-        [PreserveSig] int CreatePropertyCondition(int propertyId, [MarshalAs(UnmanagedType.Struct)] object value, [MarshalAs(UnmanagedType.Interface)] out IUIAutomationCondition? newCondition);
-    }
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int sqlite3_close(nint db);
 
-    [ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IUIAutomationElement
-    {
-        void _VtblGap1_3();
-        [PreserveSig] int FindFirst(int scope, [MarshalAs(UnmanagedType.Interface)] IUIAutomationCondition condition, [MarshalAs(UnmanagedType.Interface)] out IUIAutomationElement? found);
-        [PreserveSig] int FindAll(int scope, [MarshalAs(UnmanagedType.Interface)] IUIAutomationCondition condition, [MarshalAs(UnmanagedType.Interface)] out IUIAutomationElementArray? found);
-        void _VtblGap2_15();
-        [PreserveSig] int GetCurrentName([MarshalAs(UnmanagedType.BStr)] out string? retVal);
-    }
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int sqlite3_busy_timeout(nint db, int ms);
 
-    [ComImport, Guid("352ffba8-0973-437c-a61f-f64cafd81df9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IUIAutomationCondition { }
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int sqlite3_prepare_v2(
+        nint db,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string sql,
+        int nByte,
+        out nint stmt,
+        nint tail);
 
-    [ComImport, Guid("14314595-b4bc-4055-95f2-58f2e42c9855"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IUIAutomationElementArray
-    {
-        [PreserveSig] int GetLength(out int length);
-        [PreserveSig] int GetElement(int index, [MarshalAs(UnmanagedType.Interface)] out IUIAutomationElement? element);
-    }
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int sqlite3_bind_int64(nint stmt, int index, long value);
 
-    [DllImport("user32.dll")]
-    private static extern nint SetWinEventHook(uint eventMin, uint eventMax, nint hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int sqlite3_step(nint stmt);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UnhookWinEvent(nint hWinEventHook);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int sqlite3_finalize(nint stmt);
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern long sqlite3_column_int64(nint stmt, int col);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassNameW(nint hwnd, StringBuilder lpClassName, int nMaxCount);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern nint sqlite3_column_text(nint stmt, int col);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowTextLengthW(nint hwnd);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern nint sqlite3_column_blob(nint stmt, int col);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowTextW(nint hwnd, StringBuilder lpString, int nMaxCount);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(nint hwnd, out uint lpdwProcessId);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern nint OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool QueryFullProcessImageNameW(nint hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(nint hObject);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int sqlite3_column_bytes(nint stmt, int col);
 }
