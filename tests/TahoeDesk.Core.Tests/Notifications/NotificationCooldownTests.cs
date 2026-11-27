@@ -36,4 +36,18 @@ public sealed class NotificationCooldownTests
         Assert.Equal("收到新消息 · 点击查看", NotificationCooldownTracker.FormatMessageSubtitle("微信", "   "));
         Assert.Equal("中建通 · 您有 2 条未读消息", NotificationCooldownTracker.FormatMessageSubtitle("中建通", "中建通\r\n您有 2 条未读消息"));
     }
+
+    [Fact]
+    public void WindowsToastWatcher_ParsesAntigravityAndCodexToastLinesCleanly()
+    {
+        var agy = WindowsToastWatcher.ParseToastLines(["新通知", "Antigravity", "Antigravity", "Agent finished: Windows Mac-Style Desktop App", "关闭"]);
+        Assert.NotNull(agy);
+        Assert.Equal("Antigravity", agy!.AppName);
+        Assert.Equal("Agent finished: Windows Mac-Style Desktop App", agy.Body);
+
+        var codex = WindowsToastWatcher.ParseToastLines(["New notification", "Codex", "Approval required", "Run command: git push", "Close"]);
+        Assert.NotNull(codex);
+        Assert.Equal("Codex", codex!.AppName);
+        Assert.Equal("Approval required · Run command: git push", codex.Body);
+    }
 }

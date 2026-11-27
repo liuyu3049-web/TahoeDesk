@@ -180,6 +180,19 @@
                             CornerRadius="12"
                             Padding="14">
                         <StackPanel>
+                            <DockPanel Margin="0,0,0,10">
+                                <TextBlock Text="右上角消息弹窗显示时间" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                <ComboBox x:Name="NotificationDurationCombo" Width="150" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                    <ComboBoxItem Content="关闭消息弹窗" Tag="0" />
+                                    <ComboBoxItem Content="3 秒" Tag="3" />
+                                    <ComboBoxItem Content="5 秒（默认）" Tag="5" />
+                                    <ComboBoxItem Content="8 秒" Tag="8" />
+                                    <ComboBoxItem Content="12 秒" Tag="12" />
+                                    <ComboBoxItem Content="15 秒" Tag="15" />
+                                    <ComboBoxItem Content="常驻（手动关闭）" Tag="-1" />
+                                </ComboBox>
+                            </DockPanel>
+
                             <CheckBox x:Name="AutoStartCheck"
                                       Content="开机自动启动 TahoeDesk（当前用户）"
                                       Foreground="{DynamicResource SettingsFgBrush}"

@@ -49,6 +49,7 @@ public partial class QuickSettingsWindow : Window
         WinKeyLaunchpadCheck.IsChecked = settings.InterceptWinKeyForLaunchpad;
         SelectComboByTag(LaunchpadColsCombo, settings.LaunchpadColumns.ToString());
         SelectComboByTag(LaunchpadRowsCombo, settings.LaunchpadRows.ToString());
+        SelectComboByTag(NotificationDurationCombo, settings.NotificationDurationSeconds.ToString());
         AutoStartCheck.IsChecked = AutoStartService.IsEnabled();
         VersionFooterText.Text = $"TahoeDesk v{DiagnosticsReportBuilder.AppVersion} · Liquid Glass Desktop Shell";
         _loading = false;
@@ -114,6 +115,7 @@ public partial class QuickSettingsWindow : Window
         var autoHide = Enum.TryParse<DockAutoHideMode>((AutoHideCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var a) ? a : _current.DockAutoHide;
         int lpCols = int.TryParse((LaunchpadColsCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int c) ? c : _current.LaunchpadColumns;
         int lpRows = int.TryParse((LaunchpadRowsCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int r) ? r : _current.LaunchpadRows;
+        int notifSec = int.TryParse((NotificationDurationCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int ns) ? ns : _current.NotificationDurationSeconds;
 
         _current = _current with
         {
@@ -128,7 +130,8 @@ public partial class QuickSettingsWindow : Window
             ShowRecentApps = RecentAppsCheck.IsChecked == true,
             InterceptWinKeyForLaunchpad = WinKeyLaunchpadCheck.IsChecked == true,
             LaunchpadColumns = lpCols,
-            LaunchpadRows = lpRows
+            LaunchpadRows = lpRows,
+            NotificationDurationSeconds = notifSec
         };
 
         bool resolvedDark = theme switch

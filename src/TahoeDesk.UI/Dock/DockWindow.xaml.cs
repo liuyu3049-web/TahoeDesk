@@ -563,8 +563,43 @@ public partial class DockWindow : Window
         return grid;
     }
 
+    private static readonly Lazy<BitmapImage?> TrashEmptyIcon = new(() => LoadPackPng("pack://application:,,,/Assets/TrashEmpty.png"));
+    private static readonly Lazy<BitmapImage?> TrashFullIcon = new(() => LoadPackPng("pack://application:,,,/Assets/TrashFull.png"));
+
+    private static BitmapImage? LoadPackPng(string packUri)
+    {
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = new Uri(packUri, UriKind.Absolute);
+            bmp.DecodePixelWidth = 128;
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static UIElement BuildRecycleBinVectorIcon(bool isEmpty)
     {
+        var bmp = isEmpty ? TrashEmptyIcon.Value : TrashFullIcon.Value;
+        if (bmp is not null)
+        {
+            var img = new Image
+            {
+                Source = bmp,
+                Stretch = Stretch.Uniform,
+                Margin = new Thickness(2.5)
+            };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            return img;
+        }
+
         var grid = new Grid { Margin = new Thickness(4) };
         grid.Children.Add(new System.Windows.Shapes.Path
         {
@@ -575,15 +610,6 @@ public partial class DockWindow : Window
                 90),
             Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)),
             StrokeThickness = 1.2,
-            Stretch = Stretch.Uniform
-        });
-        grid.Children.Add(new System.Windows.Shapes.Path
-        {
-            Data = Geometry.Parse("M4.2,5.5 H19.8 M9.2,5.5 V3.6 C9.2,3.1 9.6,2.8 10.1,2.8 H13.9 C14.4,2.8 14.8,3.1 14.8,3.6 V5.5 M9.8,9.5 L10.2,19 M12,9.5 V19 M14.2,9.5 L13.8,19"),
-            Stroke = new SolidColorBrush(Color.FromArgb(0xDD, 0x38, 0x42, 0x52)),
-            StrokeThickness = 1.35,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
             Stretch = Stretch.Uniform
         });
         return grid;

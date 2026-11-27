@@ -17,6 +17,7 @@ public partial class NotificationBannerWindow : Window
     private string? _activeAppKey;
     private string? _activeExePath;
     private nint _activeHwnd;
+    private int _durationSeconds = 5;
     private bool _isPointerInside;
     private bool _isDarkMode = true;
 
@@ -73,11 +74,15 @@ public partial class NotificationBannerWindow : Window
         string subtitle,
         BitmapSource? icon,
         string? exePath,
-        nint hwnd)
+        nint hwnd,
+        int durationSeconds = 5)
     {
+        if (durationSeconds == 0) return;
+
         _activeAppKey = appKey;
         _activeExePath = exePath;
         _activeHwnd = hwnd;
+        _durationSeconds = durationSeconds;
 
         ApplyTheme(isDarkMode);
         AppNameText.Text = appName;
@@ -106,7 +111,11 @@ public partial class NotificationBannerWindow : Window
         SlideTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(wasVisible ? SlideTransform.X : 360, 0, dur) { EasingFunction = ease });
         BeginAnimation(OpacityProperty, new DoubleAnimation(wasVisible ? Opacity : 0, 1.0, dur) { EasingFunction = ease });
 
-        _autoHideTimer.Start();
+        if (_durationSeconds > 0)
+        {
+            _autoHideTimer.Interval = TimeSpan.FromSeconds(_durationSeconds);
+            _autoHideTimer.Start();
+        }
     }
 
     public void DismissIfAppMatches(string? appKey)
@@ -150,9 +159,9 @@ public partial class NotificationBannerWindow : Window
     {
         _isPointerInside = false;
         DismissButton.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(140)));
-        if (IsVisible)
+        if (IsVisible && _durationSeconds > 0)
         {
-            _autoHideTimer.Interval = TimeSpan.FromMilliseconds(1800);
+            _autoHideTimer.Interval = TimeSpan.FromMilliseconds(Math.Min(2500, _durationSeconds * 1000));
             _autoHideTimer.Start();
         }
     }

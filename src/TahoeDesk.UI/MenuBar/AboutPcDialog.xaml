@@ -3,55 +3,126 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:glass="clr-namespace:TahoeDesk.UI.Glass"
         Title="关于本机"
-        Width="340"
-        Height="320"
+        Width="444"
+        SizeToContent="Height"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
+        UseLayoutRounding="True"
         Topmost="True">
     <Grid>
         <glass:LiquidGlassSurface x:Name="GlassBackdrop"
-                                  CornerRadius="20"
+                                  CornerRadius="22"
                                   ShadowPadding="16"
                                   IsOverlayCard="True"
                                   IsDarkMode="True" />
-        <StackPanel Margin="28,24,28,24" HorizontalAlignment="Center">
+
+        <StackPanel Margin="34,28,34,28">
             <Image Source="pack://application:,,,/Assets/TahoeDesk.png"
-                   Width="72"
-                   Height="72"
+                   Width="76"
+                   Height="76"
+                   HorizontalAlignment="Center"
                    RenderOptions.BitmapScalingMode="HighQuality"
-                   Margin="0,2,0,12" />
-            <TextBlock x:Name="MachineNameText" FontSize="20" FontWeight="SemiBold" Foreground="#F5FFFFFF" HorizontalAlignment="Center" />
-            <TextBlock Text="TahoeDesk 液态玻璃桌面" FontSize="12" Foreground="#99FFFFFF" HorizontalAlignment="Center" Margin="0,2,0,16" />
+                   Margin="0,2,0,10" />
 
-            <Grid Margin="0,0,0,18">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="72" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="22" />
-                    <RowDefinition Height="22" />
-                    <RowDefinition Height="22" />
-                    <RowDefinition Height="22" />
-                </Grid.RowDefinitions>
+            <TextBlock x:Name="MachineNameText"
+                       FontSize="21"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource AboutFgBrush}"
+                       HorizontalAlignment="Center" />
 
-                <TextBlock Grid.Row="0" Grid.Column="0" Text="系统版本" Foreground="#99FFFFFF" FontSize="12" HorizontalAlignment="Right" Margin="0,0,10,0" />
-                <TextBlock x:Name="OsVersionText" Grid.Row="0" Grid.Column="1" Foreground="#F0FFFFFF" FontSize="12" />
+            <TextBlock x:Name="SubtitleText"
+                       Text="TahoeDesk 液态玻璃桌面"
+                       FontSize="12"
+                       Foreground="{DynamicResource AboutSubtleBrush}"
+                       HorizontalAlignment="Center"
+                       Margin="0,2,0,16" />
 
-                <TextBlock Grid.Row="1" Grid.Column="0" Text="处理器" Foreground="#99FFFFFF" FontSize="12" HorizontalAlignment="Right" Margin="0,0,10,0" />
-                <TextBlock x:Name="CpuText" Grid.Row="1" Grid.Column="1" Foreground="#F0FFFFFF" FontSize="12" />
+            <!-- macOS-style translucent spec card -->
+            <Border Background="{DynamicResource AboutCardBgBrush}"
+                    BorderBrush="{DynamicResource AboutCardBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,10"
+                    Margin="0,0,0,18">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="68" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="24" />
+                        <RowDefinition Height="24" />
+                        <RowDefinition Height="24" />
+                        <RowDefinition Height="24" />
+                        <RowDefinition Height="24" />
+                        <RowDefinition Height="24" />
+                        <RowDefinition Height="24" />
+                        <RowDefinition Height="24" />
+                    </Grid.RowDefinitions>
 
-                <TextBlock Grid.Row="2" Grid.Column="0" Text="物理内存" Foreground="#99FFFFFF" FontSize="12" HorizontalAlignment="Right" Margin="0,0,10,0" />
-                <TextBlock x:Name="MemoryText" Grid.Row="2" Grid.Column="1" Foreground="#F0FFFFFF" FontSize="12" />
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="系统版本" Foreground="{DynamicResource AboutSubtleBrush}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" />
+                    <TextBlock x:Name="OsVersionText" Grid.Row="0" Grid.Column="1" Foreground="{DynamicResource AboutFgBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
 
-                <TextBlock Grid.Row="3" Grid.Column="0" Text="桌面版本" Foreground="#99FFFFFF" FontSize="12" HorizontalAlignment="Right" Margin="0,0,10,0" />
-                <TextBlock Text="TahoeDesk v1.0.1" Grid.Row="3" Grid.Column="1" Foreground="#F0FFFFFF" FontSize="12" />
-            </Grid>
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="处理器" Foreground="{DynamicResource AboutSubtleBrush}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" />
+                    <TextBlock x:Name="CpuText" Grid.Row="1" Grid.Column="1" Foreground="{DynamicResource AboutFgBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
 
-            <Button Content="关闭" Width="96" Height="28" Background="#33FFFFFF" Foreground="#F5FFFFFF" BorderThickness="0" Click="OnCloseClick" />
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="图形卡" Foreground="{DynamicResource AboutSubtleBrush}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" />
+                    <TextBlock x:Name="GpuText" Grid.Row="2" Grid.Column="1" Foreground="{DynamicResource AboutFgBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="物理内存" Foreground="{DynamicResource AboutSubtleBrush}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" />
+                    <TextBlock x:Name="MemoryText" Grid.Row="3" Grid.Column="1" Foreground="{DynamicResource AboutFgBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="显示器" Foreground="{DynamicResource AboutSubtleBrush}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" />
+                    <TextBlock x:Name="DisplayText" Grid.Row="4" Grid.Column="1" Foreground="{DynamicResource AboutFgBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="系统磁盘" Foreground="{DynamicResource AboutSubtleBrush}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" />
+                    <TextBlock x:Name="StorageText" Grid.Row="5" Grid.Column="1" Foreground="{DynamicResource AboutFgBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="已运行" Foreground="{DynamicResource AboutSubtleBrush}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" />
+                    <TextBlock x:Name="UptimeText" Grid.Row="6" Grid.Column="1" Foreground="{DynamicResource AboutFgBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="7" Grid.Column="0" Text="桌面版本" Foreground="{DynamicResource AboutSubtleBrush}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" />
+                    <TextBlock x:Name="ShellVersionText" Grid.Row="7" Grid.Column="1" Foreground="{DynamicResource AboutFgBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </Grid>
+            </Border>
+
+            <!-- Perfectly centered rounded macOS close button -->
+            <Button Content="关闭"
+                    Width="112"
+                    Height="32"
+                    HorizontalAlignment="Center"
+                    FontSize="12.5"
+                    FontWeight="Medium"
+                    Foreground="{DynamicResource AboutFgBrush}"
+                    Cursor="Hand"
+                    Click="OnCloseClick">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="BtnBorder"
+                                CornerRadius="10"
+                                Background="{DynamicResource AboutBtnBgBrush}"
+                                BorderBrush="{DynamicResource AboutCardBorderBrush}"
+                                BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{DynamicResource AboutBtnHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.82" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
         </StackPanel>
     </Grid>
 </Window>

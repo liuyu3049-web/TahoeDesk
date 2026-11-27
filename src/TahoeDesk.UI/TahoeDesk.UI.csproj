@@ -41,6 +41,8 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\TahoeDesk.png" />
+    <Resource Include="Assets\TrashEmpty.png" />
+    <Resource Include="Assets\TrashFull.png" />
     <Content Include="Glass\Shaders\*.hlsl" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

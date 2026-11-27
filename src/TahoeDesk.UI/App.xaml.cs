@@ -44,6 +44,7 @@ public partial class App : Application
     private TrayProxyHost? _trayProxyHost;
     private LowLevelWinKeyHook? _winKeyHook;
     private GlobalHotkeyManager? _hotkeyManager;
+    private WindowsToastWatcher? _toastWatcher;
     private RecycleBinService? _recycleBinService;
     private readonly WindowSnapshotCache<BitmapSource> _snapshotCache = new(16);
     private readonly List<DisplayShellPair> _shells = [];
@@ -256,6 +257,11 @@ public partial class App : Application
         _trayProxyHost.TrayIconFlashingDetected += pid => _windowTracker.MarkProcessFlashing(pid);
         _trayProxyHost.TrayMessageAlertDetected += HandleTrayMessageAlert;
         _trayProxyHost.Start();
+
+        // Mirror Windows 11 Toast notifications (Antigravity, Codex task finished / approval prompts, etc.)
+        _toastWatcher = new WindowsToastWatcher();
+        _toastWatcher.ToastReceived += HandleWindowsToastReceived;
+        _toastWatcher.Start();
 
         _dockDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         _dockDebounceTimer.Tick += (_, _) =>
@@ -779,11 +785,22 @@ public partial class App : Application
         if (pid == 0 || _windowTracker.IsForegroundProcessOrExe(pid)) return;
 
         string? exePath = TryGetProcessPathById(pid);
-        string appName = FriendlyAppNameResolver.Resolve(
-            string.IsNullOrWhiteSpace(exePath) ? string.Empty : Path.GetFileNameWithoutExtension(exePath),
-            string.Empty,
-            string.Empty);
-        ShowTopRightMessageNotification(pid, exePath, appName, null, null, hwnd);
+        string procStem = string.IsNullOrWhiteSpace(exePath) ? string.Empty : Path.GetFileNameWithoutExtension(exePath);
+        string appName = FriendlyAppNameResolver.Resolve(procStem, string.Empty, string.Empty);
+
+        // Try to grab the flashing window's title (helpful for Antigravity / Codex approval or task-finished prompts)
+        string? winTitle = null;
+        var winMatch = _windowTracker.GetTopLevelWindows().FirstOrDefault(w => w.Hwnd == hwnd);
+        if (winMatch is not null && !string.IsNullOrWhiteSpace(winMatch.Title))
+        {
+            winTitle = winMatch.Title;
+            if (!string.IsNullOrWhiteSpace(winMatch.AppDisplayName))
+            {
+                appName = winMatch.AppDisplayName;
+            }
+        }
+
+        ShowTopRightMessageNotification(pid, exePath, appName, winTitle, null, hwnd, directBody: null);
     }
 
     private void HandleTrayMessageAlert(TrayFlashAlert alert)
@@ -795,7 +812,50 @@ public partial class App : Application
             return;
         }
 
-        ShowTopRightMessageNotification(alert.OwnerPid, alert.ExePath, alert.AppName, alert.Tooltip, alert.Icon, 0);
+        ShowTopRightMessageNotification(alert.OwnerPid, alert.ExePath, alert.AppName, alert.Tooltip, alert.Icon, 0, directBody: null);
+    }
+
+    private void HandleWindowsToastReceived(WindowsToastPayload toast)
+    {
+        if (_cleanedUp || _shells.Count == 0) return;
+        if (_settings.NotificationDurationSeconds == 0) return;
+
+        // Match the toast's AppName (e.g. "Antigravity", "Codex") against open top-level windows or installed apps
+        // so we show the crisp real app icon and clicking the banner jumps straight to that window!
+        string? exePath = null;
+        nint targetHwnd = 0;
+        uint matchedPid = 0;
+
+        if (_windowTracker is not null)
+        {
+            var windows = _windowTracker.GetTopLevelWindows();
+            var match = windows.FirstOrDefault(w =>
+                w.AppDisplayName.Contains(toast.AppName, StringComparison.OrdinalIgnoreCase)
+                || toast.AppName.Contains(w.AppDisplayName, StringComparison.OrdinalIgnoreCase)
+                || Path.GetFileNameWithoutExtension(w.ExecutablePath).Contains(toast.AppName, StringComparison.OrdinalIgnoreCase)
+                || w.Title.Contains(toast.AppName, StringComparison.OrdinalIgnoreCase));
+
+            if (match is not null)
+            {
+                exePath = match.ExecutablePath;
+                targetHwnd = match.Hwnd;
+                matchedPid = match.ProcessId;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            var installed = _cachedApps.FirstOrDefault(a =>
+                !string.IsNullOrWhiteSpace(a.Name)
+                && (a.Name.Contains(toast.AppName, StringComparison.OrdinalIgnoreCase)
+                    || toast.AppName.Contains(a.Name, StringComparison.OrdinalIgnoreCase)));
+            if (installed is not null)
+            {
+                exePath = installed.IconPath ?? installed.LaunchTarget;
+            }
+        }
+
+        ShowTopRightMessageNotification(matchedPid, exePath, toast.AppName, null, null, targetHwnd, directBody: toast.Body, bypassCooldownForDistinctBody: true);
     }
 
     private void ShowTopRightMessageNotification(
@@ -804,19 +864,26 @@ public partial class App : Application
         string appName,
         string? tooltip,
         BitmapSource? fallbackIcon,
-        nint targetHwnd)
+        nint targetHwnd,
+        string? directBody = null,
+        bool bypassCooldownForDistinctBody = false)
     {
         if (_cleanedUp || _shells.Count == 0) return;
+        if (_settings.NotificationDurationSeconds == 0) return;
         if (_winKeyHook is { IsFullscreenActive: true }) return;
 
-        string appKey = !string.IsNullOrWhiteSpace(exePath) ? exePath : $"pid:{pid}";
-        if (!_notificationCooldown.TryAcquire(appKey, Environment.TickCount64))
+        string appKey = !string.IsNullOrWhiteSpace(exePath) ? exePath : (pid != 0 ? $"pid:{pid}" : $"toast:{appName}");
+        string cooldownKey = bypassCooldownForDistinctBody ? $"{appKey}|{directBody}" : appKey;
+        if (!_notificationCooldown.TryAcquire(cooldownKey, Environment.TickCount64))
         {
             return;
         }
 
         string displayTitle = string.IsNullOrWhiteSpace(appName) ? "新消息" : appName;
-        string subtitle = NotificationCooldownTracker.FormatMessageSubtitle(displayTitle, tooltip);
+        string subtitle = !string.IsNullOrWhiteSpace(directBody)
+            ? directBody
+            : NotificationCooldownTracker.FormatMessageSubtitle(displayTitle, tooltip);
+        int durationSec = _settings.NotificationDurationSeconds;
 
         Dispatcher.InvokeAsync(() =>
         {
@@ -842,7 +909,8 @@ public partial class App : Application
                 subtitle,
                 icon,
                 exePath,
-                targetHwnd);
+                targetHwnd,
+                durationSec);
         });
     }
 
@@ -1212,6 +1280,7 @@ public partial class App : Application
         try { _dockDebounceTimer?.Stop(); } catch { }
         try { _winKeyHook?.Dispose(); } catch { }
         try { _hotkeyManager?.Dispose(); } catch { }
+        try { _toastWatcher?.Dispose(); } catch { }
         try { _windowTracker?.Dispose(); } catch { }
         try { _notificationBanner?.Close(); } catch { }
         try { _menuCoordinator?.Dispose(); } catch { }
