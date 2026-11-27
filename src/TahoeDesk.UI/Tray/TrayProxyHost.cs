@@ -15,6 +15,13 @@ public sealed record TrayDisplayItem(
     bool IsFlashing = false,
     bool IsBlinkOffPhase = false);
 
+public sealed record TrayFlashAlert(
+    uint OwnerPid,
+    string? ExePath,
+    string AppName,
+    string Tooltip,
+    BitmapSource? Icon);
+
 /// <summary>
 /// Zero-injection, standard-user-privilege Win32 Shell_TrayWnd proxy host.
 /// Intercepts Shell_NotifyIcon (dwData=1) and Shell_NotifyIconGetRect (dwData=3) via WM_COPYDATA,
@@ -73,6 +80,7 @@ public sealed class TrayProxyHost : IDisposable
 
     public event Action<IReadOnlyList<TrayDisplayItem>>? IconsChanged;
     public event Action<uint>? TrayIconFlashingDetected;
+    public event Action<TrayFlashAlert>? TrayMessageAlertDetected;
 
     public bool IsSelfBroadcastActive => Environment.TickCount64 < _selfBroadcastUntilTicks;
 
@@ -341,12 +349,12 @@ public sealed class TrayProxyHost : IDisposable
                             }
                             else if (isBlankFrame && _lastValidBitmaps.TryGetValue(updated.Key, out var kept))
                             {
-                                // App swapped to blank/transparent icon to blink (e.g. WeChat/QQ new message):
+                                // App swapped to blank/transparent icon to blink (e.g. WeChat/QQ/中建通 new message):
                                 // keep the valid icon (NEVER turn into a black dot!) and show subtle blink phase!
                                 _bitmapCache[updated.Key] = (updated.IconRevision, kept);
                                 _blinkOffKeys.Add(updated.Key);
                                 _flashingUntilTicks[updated.Key] = nowTicks + 1600;
-                                NotifyOwnerPidFlashing(cmd.OwnerHwnd);
+                                NotifyOwnerPidFlashing(updated, kept);
                             }
 
                             if (cmd.Kind == TrayCommandKind.Modify && iconFlagSet && cmd.OwnerHwnd != 0)
@@ -359,7 +367,8 @@ public sealed class TrayProxyHost : IDisposable
                                         // App alternates between two non-blank icons -> toggle gentle blink indicator
                                         if (!_blinkOffKeys.Add(updated.Key)) _blinkOffKeys.Remove(updated.Key);
                                     }
-                                    NotifyOwnerPidFlashing(cmd.OwnerHwnd);
+                                    _lastValidBitmaps.TryGetValue(updated.Key, out var validIcon);
+                                    NotifyOwnerPidFlashing(updated, bmp ?? validIcon);
                                 }
                                 _lastIconModifyTicks[updated.Key] = nowTicks;
                             }
@@ -392,14 +401,81 @@ public sealed class TrayProxyHost : IDisposable
         return ForwardToExplorer(WM_COPYDATA, wParam, lParam);
     }
 
-    private void NotifyOwnerPidFlashing(nint ownerHwnd)
+    public void ClearFlashingForProcess(uint pid, string? exePath = null)
     {
+        if (pid == 0 && string.IsNullOrWhiteSpace(exePath)) return;
+        bool changed = false;
+        var toClear = new List<TrayIconKey>();
+
+        foreach (var key in _flashingUntilTicks.Keys)
+        {
+            GetWindowThreadProcessId(key.OwnerHwnd, out uint ownerPid);
+            bool match = pid != 0 && ownerPid == pid;
+            if (!match && !string.IsNullOrWhiteSpace(exePath))
+            {
+                string? ownerExe = TryResolveOwnerExePath(key.OwnerHwnd);
+                if (!string.IsNullOrWhiteSpace(ownerExe)
+                    && string.Equals(ownerExe, exePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    match = true;
+                }
+            }
+            if (match) toClear.Add(key);
+        }
+
+        foreach (var k in toClear)
+        {
+            _flashingUntilTicks.Remove(k);
+            _blinkOffKeys.Remove(k);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            RaiseIconsChanged();
+        }
+    }
+
+    private void NotifyOwnerPidFlashing(TrayIconRecord rec, BitmapSource? icon)
+    {
+        nint ownerHwnd = rec.Key.OwnerHwnd;
         if (ownerHwnd == 0) return;
         GetWindowThreadProcessId(ownerHwnd, out uint ownerPid);
-        if (ownerPid != 0)
+        if (ownerPid == 0) return;
+
+        TrayIconFlashingDetected?.Invoke(ownerPid);
+
+        if (TrayMessageAlertDetected is not null)
         {
-            TrayIconFlashingDetected?.Invoke(ownerPid);
+            string? exePath = TryResolveOwnerExePath(ownerHwnd);
+            string appName = ResolveFriendlyNameFromExe(exePath, rec.Tooltip);
+            TrayMessageAlertDetected.Invoke(new TrayFlashAlert(ownerPid, exePath, appName, rec.Tooltip ?? string.Empty, icon));
         }
+    }
+
+    private static string ResolveFriendlyNameFromExe(string? exePath, string? tooltip)
+    {
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            try
+            {
+                var vi = System.Diagnostics.FileVersionInfo.GetVersionInfo(exePath);
+                if (!string.IsNullOrWhiteSpace(vi.FileDescription)) return vi.FileDescription.Trim();
+                if (!string.IsNullOrWhiteSpace(vi.ProductName)) return vi.ProductName.Trim();
+            }
+            catch { }
+
+            string stem = System.IO.Path.GetFileNameWithoutExtension(exePath);
+            if (!string.IsNullOrWhiteSpace(stem)) return stem;
+        }
+
+        if (!string.IsNullOrWhiteSpace(tooltip))
+        {
+            int nl = tooltip.IndexOfAny(['\r', '\n']);
+            return (nl > 0 ? tooltip[..nl] : tooltip).Trim();
+        }
+
+        return "新消息";
     }
 
     private void ForwardCopyDataAsync(nint dwData, nint senderWParam, byte[] copiedPayload)

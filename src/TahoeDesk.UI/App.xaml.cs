@@ -13,12 +13,14 @@ using TahoeDesk.Core.Config;
 using TahoeDesk.Core.Diagnostics;
 using TahoeDesk.Core.Discovery;
 using TahoeDesk.Core.MenuEngine;
+using TahoeDesk.Core.Notifications;
 using TahoeDesk.Core.Search;
 using TahoeDesk.Core.Shell;
 using TahoeDesk.UI.Dock;
 using TahoeDesk.UI.Glass;
 using TahoeDesk.UI.Launchpad;
 using TahoeDesk.UI.MenuBar;
+using TahoeDesk.UI.Notifications;
 using TahoeDesk.UI.Settings;
 using TahoeDesk.UI.Spotlight;
 using TahoeDesk.UI.Tray;
@@ -48,6 +50,8 @@ public partial class App : Application
     private LaunchpadWindow? _launchpadWindow;
     private SpotlightWindow? _spotlightWindow;
     private QuickSettingsWindow? _settingsWindow;
+    private NotificationBannerWindow? _notificationBanner;
+    private readonly NotificationCooldownTracker _notificationCooldown = new(cooldownMs: 8000);
     private IReadOnlyList<InstalledAppEntry> _cachedApps = [];
     private IReadOnlyList<IndexedFileEntry> _cachedFiles = [];
     private DispatcherTimer? _periodicRefreshTimer;
@@ -186,7 +190,7 @@ public partial class App : Application
                 Shutdown(0);
             };
             menuBar.SpotlightRequested += () => ToggleSpotlight(monitor);
-            menuBar.WindowFlashDetected += hwnd => _windowTracker.MarkWindowFlashing(hwnd);
+            menuBar.WindowFlashDetected += HandleWindowFlashDetected;
 
             dock.LaunchpadRequested += () => ToggleLaunchpad(monitor);
             dock.SettingsUpdated += ApplyUpdatedSettings;
@@ -239,6 +243,7 @@ public partial class App : Application
         _hotkeyManager.Register(primary.MenuBar.Hwnd, id: 1, _settings.SpotlightHotkey, () => ToggleSpotlight(GetCursorMonitor()));
         _winKeyHook.SingleWinPressed += () => Dispatcher.InvokeAsync(() => ToggleLaunchpad(GetCursorMonitor()));
         _winKeyHook.TitleBarDoubleClicked += hwnd => Dispatcher.InvokeAsync(() => HandleTitleBarDoubleClicked(hwnd));
+        _winKeyHook.TitleBarClientDoubleClicked += (hwnd, preRect) => _ = HandleTitleBarClientDoubleClickedAsync(hwnd, preRect);
         _winKeyHook.Start();
 
         _windowTracker.Start();
@@ -249,6 +254,7 @@ public partial class App : Application
             foreach (var s in _shells) s.MenuBar.UpdateTrayItems(items);
         });
         _trayProxyHost.TrayIconFlashingDetected += pid => _windowTracker.MarkProcessFlashing(pid);
+        _trayProxyHost.TrayMessageAlertDetected += HandleTrayMessageAlert;
         _trayProxyHost.Start();
 
         _dockDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
@@ -367,7 +373,7 @@ public partial class App : Application
                     Shutdown(0);
                 };
                 menuBar.SpotlightRequested += () => ToggleSpotlight(monitor);
-                menuBar.WindowFlashDetected += hwnd => _windowTracker.MarkWindowFlashing(hwnd);
+                menuBar.WindowFlashDetected += HandleWindowFlashDetected;
 
                 dock.LaunchpadRequested += () => ToggleLaunchpad(monitor);
                 dock.SettingsUpdated += ApplyUpdatedSettings;
@@ -414,6 +420,11 @@ public partial class App : Application
             if (fg.Hwnd != _lastForegroundHwnd || !string.Equals(fg.WindowTitle, _lastForegroundTitle, StringComparison.Ordinal))
             {
                 OnForegroundChanged(fg);
+            }
+            else if (_windowTracker.HasFlashingForProcessOrExe(fg.ProcessId))
+            {
+                // Auto-clear any trailing tray blink that fired right after the user opened/read WeChat or 中建通!
+                ClearFlashingForForegroundPid(fg.ProcessId);
             }
         }
 
@@ -483,7 +494,37 @@ public partial class App : Application
     {
         if (hwnd == 0 || _shells.Count == 0) return;
 
-        // Resolve which monitor currently hosts the window center
+        var (targetMon, topBarPx, dockReservePx) = ResolveZoomMetricsForWindow(hwnd);
+        _dockSafeZoomManager.ToggleZoom(hwnd, targetMon, topBarPx, dockReservePx);
+    }
+
+    private async Task HandleTitleBarClientDoubleClickedAsync(nint hwnd, ScreenRect preClickOuterRect)
+    {
+        if (hwnd == 0 || _shells.Count == 0) return;
+
+        // Watch briefly for custom-chrome apps (WeChat 4.0 Qt6 Weixin.exe, WeCom/中建通 cscec.exe)
+        // that handle titlebar double-click inside HTCLIENT and call SW_MAXIMIZE themselves.
+        int[] checkDelaysMs = [30, 50, 75];
+        foreach (int delay in checkDelaysMs)
+        {
+            await Task.Delay(delay);
+            if (_cleanedUp) return;
+
+            if (IsZoomed(hwnd))
+            {
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_shells.Count == 0) return;
+                    var (targetMon, topBarPx, dockReservePx) = ResolveZoomMetricsForWindow(hwnd);
+                    _dockSafeZoomManager.ApplyPostMaximizeVerticalZoom(hwnd, preClickOuterRect, targetMon, topBarPx, dockReservePx);
+                });
+                return;
+            }
+        }
+    }
+
+    private (MonitorContext Monitor, int TopBarPx, int DockReservePx) ResolveZoomMetricsForWindow(nint hwnd)
+    {
         var liveMonitors = MonitorContext.GetAllMonitors();
         MonitorContext targetMon = liveMonitors.FirstOrDefault(m => m.IsPrimary) ?? _shells[0].Monitor;
         if (GetWindowRect(hwnd, out RECT wrc))
@@ -502,7 +543,7 @@ public partial class App : Application
         int topBarPx = (int)Math.Round(shell.MenuBar.Height * targetMon.DpiScale);
         // Exact top edge of the resting Dock glass capsule (DockIconSize + 18 capsule + 6 bottom margin) -> sits flush like macOS!
         int dockReservePx = (int)Math.Round((_settings.DockIconSize + 24) * targetMon.DpiScale);
-        _dockSafeZoomManager.ToggleZoom(hwnd, targetMon, topBarPx, dockReservePx);
+        return (targetMon, topBarPx, dockReservePx);
     }
 
     private void EvaluatePerMonitorVisibility(ForegroundWindowInfo fg)
@@ -581,10 +622,10 @@ public partial class App : Application
             return;
         }
 
-        // User switched to this app -> clear any unread/flashing Dock badge for it!
+        // User switched to this app -> clear Dock red dot, tray blink & active notification banner for ALL processes of this app!
         if (fg.ProcessId != 0)
         {
-            _windowTracker?.ClearProcessFlashing(fg.ProcessId);
+            ClearFlashingForForegroundPid(fg.ProcessId);
         }
 
         if (fg.Hwnd != _lastForegroundHwnd)
@@ -716,6 +757,137 @@ public partial class App : Application
         ApplyUpdatedSettings(_settings with { PinnedAppPaths = nextPins });
     }
 
+    private void ClearFlashingForForegroundPid(uint pid)
+    {
+        if (pid == 0) return;
+        string? exePath = TryGetProcessPathById(pid);
+        _windowTracker?.ClearProcessFlashing(pid, exePath);
+        _trayProxyHost?.ClearFlashingForProcess(pid, exePath);
+
+        string appKey = !string.IsNullOrWhiteSpace(exePath) ? exePath : $"pid:{pid}";
+        _notificationCooldown.Reset(appKey);
+        _notificationBanner?.DismissIfAppMatches(appKey);
+    }
+
+    private void HandleWindowFlashDetected(nint hwnd)
+    {
+        if (_windowTracker is null || hwnd == 0) return;
+        bool newlyFlashing = _windowTracker.MarkWindowFlashing(hwnd);
+        if (!newlyFlashing) return;
+
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0 || _windowTracker.IsForegroundProcessOrExe(pid)) return;
+
+        string? exePath = TryGetProcessPathById(pid);
+        string appName = FriendlyAppNameResolver.Resolve(
+            string.IsNullOrWhiteSpace(exePath) ? string.Empty : Path.GetFileNameWithoutExtension(exePath),
+            string.Empty,
+            string.Empty);
+        ShowTopRightMessageNotification(pid, exePath, appName, null, null, hwnd);
+    }
+
+    private void HandleTrayMessageAlert(TrayFlashAlert alert)
+    {
+        if (_windowTracker is null || _cleanedUp) return;
+        if (_windowTracker.IsForegroundProcessOrExe(alert.OwnerPid, alert.ExePath))
+        {
+            ClearFlashingForForegroundPid(alert.OwnerPid);
+            return;
+        }
+
+        ShowTopRightMessageNotification(alert.OwnerPid, alert.ExePath, alert.AppName, alert.Tooltip, alert.Icon, 0);
+    }
+
+    private void ShowTopRightMessageNotification(
+        uint pid,
+        string? exePath,
+        string appName,
+        string? tooltip,
+        BitmapSource? fallbackIcon,
+        nint targetHwnd)
+    {
+        if (_cleanedUp || _shells.Count == 0) return;
+        if (_winKeyHook is { IsFullscreenActive: true }) return;
+
+        string appKey = !string.IsNullOrWhiteSpace(exePath) ? exePath : $"pid:{pid}";
+        if (!_notificationCooldown.TryAcquire(appKey, Environment.TickCount64))
+        {
+            return;
+        }
+
+        string displayTitle = string.IsNullOrWhiteSpace(appName) ? "新消息" : appName;
+        string subtitle = NotificationCooldownTracker.FormatMessageSubtitle(displayTitle, tooltip);
+
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_cleanedUp || _shells.Count == 0) return;
+            var primary = _shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells[0];
+
+            BitmapSource? icon = !string.IsNullOrWhiteSpace(exePath)
+                ? SharedIconCache.GetOrExtract(exePath, 96) ?? fallbackIcon
+                : fallbackIcon;
+
+            if (_notificationBanner is null)
+            {
+                _notificationBanner = new NotificationBannerWindow();
+                _notificationBanner.BannerClicked += HandleNotificationBannerClicked;
+            }
+
+            _notificationBanner.ShowBanner(
+                primary.Monitor,
+                primary.MenuBar.Height,
+                ResolveIsDarkMode(_settings),
+                appKey,
+                displayTitle,
+                subtitle,
+                icon,
+                exePath,
+                targetHwnd);
+        });
+    }
+
+    private void HandleNotificationBannerClicked(string? exePath, nint hwnd)
+    {
+        if (hwnd != 0 && WindowTracker.ActivateWindow(hwnd))
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            // First try activating any existing top-level window of this exe
+            if (_windowTracker is not null)
+            {
+                var win = _windowTracker.GetTopLevelWindows().FirstOrDefault(w =>
+                    string.Equals(w.ExecutablePath, exePath, StringComparison.OrdinalIgnoreCase));
+                if (win is not null && WindowTracker.ActivateWindow(win.Hwnd))
+                {
+                    return;
+                }
+            }
+
+            // Otherwise restore closed-to-tray app (like WeChat / 中建通) directly via its tray icon!
+            HandleActivateTrayApp(exePath);
+        }
+    }
+
+    private static string? TryGetProcessPathById(uint pid)
+    {
+        if (pid == 0) return null;
+        nint hProc = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (hProc == 0) return null;
+        try
+        {
+            var sb = new System.Text.StringBuilder(520);
+            int size = sb.Capacity;
+            return QueryFullProcessImageNameW(hProc, 0, sb, ref size) ? sb.ToString() : null;
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
+    }
+
     private void HandleActivateTrayApp(string targetPath)
     {
         if (_trayProxyHost is not null && _trayProxyHost.TryActivateTrayAppByExePath(targetPath))
@@ -811,9 +983,14 @@ public partial class App : Application
             if (!_startupMemoryTrimmed)
             {
                 _startupMemoryTrimmed = true;
+                // Pre-warm Page-1 Launchpad icons (~1.3 MB) BEFORE trimming cold startup buffers
+                // so Launchpad opens instantaneously on first click while steady-state RAM stays ~30-40 MB!
+                var prewarmTask = await Dispatcher.InvokeAsync(() => _launchpadWindow?.PrewarmPageOneIconsAsync() ?? Task.CompletedTask);
+                await prewarmTask;
+
                 _ = Task.Run(async () =>
                 {
-                    await Task.Delay(2500);
+                    await Task.Delay(1800);
                     if (_cleanedUp) return;
                     GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
                     try { SetProcessWorkingSetSize(GetCurrentProcess(), new nint(-1), new nint(-1)); } catch { }
@@ -1036,6 +1213,7 @@ public partial class App : Application
         try { _winKeyHook?.Dispose(); } catch { }
         try { _hotkeyManager?.Dispose(); } catch { }
         try { _windowTracker?.Dispose(); } catch { }
+        try { _notificationBanner?.Close(); } catch { }
         try { _menuCoordinator?.Dispose(); } catch { }
         // Wallpaper-Engine-safe shutdown sequence:
         // 1. Destroy our proxy Shell_TrayWnd FIRST so no app can message a dying proxy window.
@@ -1099,6 +1277,24 @@ public partial class App : Application
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetWindowRect(nint hwnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsZoomed(nint hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageNameW(nint hProcess, int dwFlags, System.Text.StringBuilder lpExeName, ref int lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(nint hObject);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

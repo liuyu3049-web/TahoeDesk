@@ -38,35 +38,95 @@ public sealed class WindowTracker : IWindowTracker
 
     private readonly uint _selfProcessId = (uint)Environment.ProcessId;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<uint, byte> _flashingPids = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _flashingExes = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<nint> _hooks = [];
     private WinEventDelegate? _hookDelegate;
     private bool _started;
 
-    public void MarkWindowFlashing(nint hwnd)
+    public bool IsForegroundProcessOrExe(uint pid, string? exePath = null)
     {
-        if (hwnd == 0) return;
+        nint fg = GetForegroundWindow();
+        if (fg == 0 || IsIconic(fg)) return false;
+        GetWindowThreadProcessId(fg, out uint fgPid);
+        if (fgPid == 0) return false;
+        if (pid != 0 && fgPid == pid) return true;
+
+        string? targetExe = !string.IsNullOrWhiteSpace(exePath) ? exePath : (pid != 0 ? QueryProcessPath(pid) : null);
+        if (string.IsNullOrWhiteSpace(targetExe)) return false;
+        string fgExe = QueryProcessPath(fgPid);
+        return !string.IsNullOrWhiteSpace(fgExe) && string.Equals(fgExe, targetExe, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public bool MarkWindowFlashing(nint hwnd)
+    {
+        if (hwnd == 0) return false;
         GetWindowThreadProcessId(hwnd, out uint pid);
-        if (pid != 0 && pid != _selfProcessId)
-        {
-            _flashingPids[pid] = 1;
-            WindowsChanged?.Invoke();
-        }
+        if (pid == 0 || pid == _selfProcessId) return false;
+        return MarkProcessFlashing(pid);
     }
 
-    public void MarkProcessFlashing(uint pid)
+    public bool MarkProcessFlashing(uint pid, string? exePath = null)
     {
-        if (pid != 0 && pid != _selfProcessId && _flashingPids.TryAdd(pid, 1))
+        if (pid == 0 || pid == _selfProcessId) return false;
+
+        string? resolvedExe = !string.IsNullOrWhiteSpace(exePath) ? exePath : QueryProcessPath(pid);
+        // Never mark an app flashing while the user is actively viewing its foreground window!
+        if (IsForegroundProcessOrExe(pid, resolvedExe))
+        {
+            ClearProcessFlashing(pid, resolvedExe);
+            return false;
+        }
+
+        bool added = _flashingPids.TryAdd(pid, 1);
+        if (!string.IsNullOrWhiteSpace(resolvedExe))
+        {
+            if (_flashingExes.TryAdd(resolvedExe, 1)) added = true;
+        }
+
+        if (added)
         {
             WindowsChanged?.Invoke();
         }
+        return added;
     }
 
-    public void ClearProcessFlashing(uint pid)
+    public bool ClearProcessFlashing(uint pid, string? exePath = null)
     {
-        if (pid != 0 && _flashingPids.TryRemove(pid, out _))
+        bool removed = pid != 0 && _flashingPids.TryRemove(pid, out _);
+        string? resolvedExe = !string.IsNullOrWhiteSpace(exePath) ? exePath : (pid != 0 ? QueryProcessPath(pid) : null);
+        if (!string.IsNullOrWhiteSpace(resolvedExe))
+        {
+            if (_flashingExes.TryRemove(resolvedExe, out _)) removed = true;
+
+            // Also clear any sibling PIDs from the same multi-process app (e.g. Weixin.exe 5 processes, cscec.exe)
+            foreach (uint p in _flashingPids.Keys)
+            {
+                string otherExe = QueryProcessPath(p);
+                if (!string.IsNullOrWhiteSpace(otherExe)
+                    && string.Equals(otherExe, resolvedExe, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (_flashingPids.TryRemove(p, out _)) removed = true;
+                }
+            }
+        }
+
+        if (removed)
         {
             WindowsChanged?.Invoke();
         }
+        return removed;
+    }
+
+    public bool HasFlashingForProcessOrExe(uint pid, string? exePath = null)
+    {
+        if (pid != 0 && _flashingPids.ContainsKey(pid)) return true;
+        if (!string.IsNullOrWhiteSpace(exePath) && _flashingExes.ContainsKey(exePath)) return true;
+        if (pid != 0)
+        {
+            string resolved = QueryProcessPath(pid);
+            if (!string.IsNullOrWhiteSpace(resolved) && _flashingExes.ContainsKey(resolved)) return true;
+        }
+        return false;
     }
 
     public event Action? WindowsChanged;
@@ -356,7 +416,7 @@ public sealed class WindowTracker : IWindowTracker
             title,
             className,
             IsIconic(hwnd),
-            IsFlashing: _flashingPids.ContainsKey(pid),
+            IsFlashing: _flashingPids.ContainsKey(pid) || _flashingExes.ContainsKey(exePath),
             IsMaximized: IsZoomed(hwnd),
             Bounds: bounds);
         return true;

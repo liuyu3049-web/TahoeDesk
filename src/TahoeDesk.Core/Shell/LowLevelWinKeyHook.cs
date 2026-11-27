@@ -25,8 +25,10 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private const int HTCAPTION = 2;
     private const uint GA_ROOT = 2;
     private const int GWL_STYLE = -16;
+    private const int GWL_EXSTYLE = -20;
     private const int WS_MAXIMIZEBOX = 0x00010000;
     private const int WS_THICKFRAME = 0x00040000;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int SM_CXDOUBLECLK = 36;
     private const int SM_CYDOUBLECLK = 37;
     private const uint SMTO_BLOCK = 0x0001;
@@ -58,6 +60,7 @@ public sealed class LowLevelWinKeyHook : IDisposable
 
     public event Action? SingleWinPressed;
     public event Action<nint>? TitleBarDoubleClicked;
+    public event Action<nint, ScreenRect>? TitleBarClientDoubleClicked;
 
     public bool Enabled { get; set; } = true;
     public bool IsFullscreenActive { get; set; }
@@ -153,13 +156,17 @@ public sealed class LowLevelWinKeyHook : IDisposable
         GetWindowThreadProcessId(root, out uint pid);
         if (pid == 0 || pid == _selfProcessId) return false;
 
-        int style = GetWindowLongW(root, GWL_STYLE);
-        if ((style & (WS_THICKFRAME | WS_MAXIMIZEBOX)) == 0) return false;
+        int exStyle = GetWindowLongW(root, GWL_EXSTYLE);
+        if ((exStyle & WS_EX_TOOLWINDOW) != 0) return false;
 
         if (!GetWindowRect(root, out RECT rc)) return false;
+        int winW = rc.Right - rc.Left;
+        int winH = rc.Bottom - rc.Top;
+        if (winW < 280 || winH < 180) return false;
+
         // Fast geometric gate: must be within the top titlebar band (~96px max on 200% DPI)
         // and clearly outside the top-right Min/Max/Close button cluster (DPI-safe up to 200%).
-        int buttonZonePx = Math.Min(210, Math.Max(140, (rc.Right - rc.Left) / 3));
+        int buttonZonePx = Math.Min(210, Math.Max(140, winW / 3));
         if (pt.Y < rc.Top || pt.Y > rc.Top + 96) return false;
         if (pt.X > rc.Right - buttonZonePx) return false;
 
@@ -175,13 +182,24 @@ public sealed class LowLevelWinKeyHook : IDisposable
             isCaptionHit = (int)childHit == HTCAPTION;
         }
 
-        if (!isCaptionHit) return false;
-
         // Reset double-click sequence so a fast triple-click does not double-trigger
         _lastLeftDownTick = 0;
         nint targetHwnd = root;
-        ThreadPool.QueueUserWorkItem(_ => TitleBarDoubleClicked?.Invoke(targetHwnd));
-        return true;
+
+        if (isCaptionHit)
+        {
+            int style = GetWindowLongW(root, GWL_STYLE);
+            if ((style & (WS_THICKFRAME | WS_MAXIMIZEBOX)) == 0) return false;
+            ThreadPool.QueueUserWorkItem(_ => TitleBarDoubleClicked?.Invoke(targetHwnd));
+            return true;
+        }
+
+        // Layer 2 for custom-drawn client-area titlebars (e.g. WeChat 4.0 Qt6 Weixin.exe, WeCom/中建通 cscec.exe):
+        // Do NOT swallow the click (so tabs/buttons/search bars still work normally); instead notify App
+        // to watch for ~150ms whether the app maximizes itself in response to this titlebar double-click!
+        var preRect = new ScreenRect(rc.Left, rc.Top, rc.Right, rc.Bottom);
+        ThreadPool.QueueUserWorkItem(_ => TitleBarClientDoubleClicked?.Invoke(targetHwnd, preRect));
+        return false;
     }
 
     private static void InjectDummySuppressionKey()

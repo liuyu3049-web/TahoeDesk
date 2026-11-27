@@ -12,6 +12,7 @@ namespace TahoeDesk.Core.Shell;
 public sealed class DockSafeZoomManager
 {
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    private const int SW_RESTORE = 9;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_FRAMECHANGED = 0x0020;
@@ -117,6 +118,73 @@ public sealed class DockSafeZoomManager
             SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 
+    /// <summary>
+    /// Converts a custom-chrome app's own titlebar double-click maximize (e.g. WeChat 4.0 Qt6 / WeCom 中建通)
+    /// into the exact same macOS vertical Dock-safe zoom, preserving pre-click width & X position.
+    /// </summary>
+    public bool ApplyPostMaximizeVerticalZoom(
+        nint hwnd,
+        ScreenRect preClickOuterRect,
+        MonitorContext monitor,
+        int topBarPx,
+        int dockReservePx)
+    {
+        if (hwnd == 0 || !IsWindow(hwnd) || IsIconic(hwnd)) return false;
+
+        // First undo the app's own SW_MAXIMIZE so we can cleanly apply exact vertical bounds
+        if (IsZoomed(hwnd))
+        {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+
+        var currentWin = GetWindowRect(hwnd, out RECT rawWin)
+            ? new ScreenRect(rawWin.Left, rawWin.Top, rawWin.Right, rawWin.Bottom)
+            : preClickOuterRect;
+        var currentExt = TryGetExtendedFrameBounds(hwnd, out var dwmRect) ? dwmRect : currentWin;
+
+        // Compute the visible inset from the restored window so preClickOuterRect maps accurately to visible bounds
+        int insetTop = Math.Clamp(currentExt.Top - currentWin.Top, 0, 24);
+        int insetBottom = Math.Clamp(currentWin.Bottom - currentExt.Bottom, 0, 24);
+        var preVisible = new ScreenRect(
+            preClickOuterRect.Left,
+            preClickOuterRect.Top + insetTop,
+            preClickOuterRect.Right,
+            preClickOuterRect.Bottom - insetBottom);
+
+        var targetVisible = ComputeDockSafeVisibleRect(monitor, topBarPx, dockReservePx, preVisible);
+
+        lock (_gate)
+        {
+            PruneClosedWindowsLocked();
+
+            if (IsVerticallyZoomed(preVisible, targetVisible, tolerancePx: 20)
+                && _preZoomBounds.TryGetValue(hwnd, out var savedOuter))
+            {
+                _preZoomBounds.Remove(hwnd);
+                return SetWindowPos(
+                    hwnd,
+                    0,
+                    preClickOuterRect.Left,
+                    savedOuter.Top,
+                    Math.Max(200, preClickOuterRect.Width),
+                    Math.Max(160, savedOuter.Height),
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+
+            _preZoomBounds[hwnd] = preClickOuterRect;
+        }
+
+        var targetOuter = ComputeOuterBoundsForVisibleTarget(targetVisible, currentWin, currentExt);
+        return SetWindowPos(
+            hwnd,
+            0,
+            preClickOuterRect.Left,
+            targetOuter.Top,
+            Math.Max(200, preClickOuterRect.Width),
+            Math.Max(160, targetOuter.Height),
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+
     private void PruneClosedWindowsLocked()
     {
         if (_preZoomBounds.Count <= 24) return;
@@ -150,6 +218,14 @@ public sealed class DockSafeZoomManager
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsIconic(nint hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsZoomed(nint hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(nint hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
