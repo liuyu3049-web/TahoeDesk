@@ -411,7 +411,7 @@
                     BorderThickness="0.8"
                     Padding="8,6"
                     Margin="0,0,0,10">
-                <ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto" Focusable="False">
                     <StackPanel x:Name="AudioDevicesList" />
                 </ScrollViewer>
             </Border>
@@ -422,7 +422,7 @@
                     BorderBrush="{DynamicResource CcCardBorderBrush}"
                     BorderThickness="0.8"
                     Padding="8,6">
-                <ScrollViewer MaxHeight="170" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer MaxHeight="170" VerticalScrollBarVisibility="Auto" Focusable="False">
                     <StackPanel x:Name="AudioSessionsList" />
                 </ScrollViewer>
             </Border>

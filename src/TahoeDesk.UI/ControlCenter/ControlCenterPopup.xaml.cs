@@ -620,6 +620,7 @@ public partial class ControlCenterPopup : Popup
                 var rowBtn = new Button
                 {
                     Style = TryFindResource("CcRoundedButtonStyle") as Style,
+                    Focusable = false,
                     Padding = new Thickness(7, 6, 7, 6),
                     Margin = new Thickness(0, 1, 0, 1),
                     Content = dock
@@ -628,15 +629,14 @@ public partial class ControlCenterPopup : Popup
                 {
                     e.Handled = true;
                     if (isDefault) return;
-                    bool ok = await Task.Run(() => _audio.SetDefaultOutputDevice(devId));
-                    if (ok)
-                    {
-                        await Task.Delay(120);
-                        var freshAudio = await Task.Run(() => _audio.GetState());
-                        _cachedAudio = freshAudio;
-                        ApplyAudioUi(freshAudio);
-                        await RefreshSoundSubPageAsync();
-                    }
+                    rowBtn.IsEnabled = false;
+                    check.Text = "…";
+                    await Task.Run(() => _audio.SetDefaultOutputDevice(devId));
+                    await Task.Delay(120);
+                    var freshAudio = await Task.Run(() => _audio.GetState());
+                    _cachedAudio = freshAudio;
+                    ApplyAudioUi(freshAudio);
+                    await RefreshSoundSubPageAsync();
                 };
                 AudioDevicesList.Children.Add(rowBtn);
             }

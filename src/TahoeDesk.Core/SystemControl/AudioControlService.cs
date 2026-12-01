@@ -165,7 +165,6 @@ public sealed class AudioControlService
                 finally
                 {
                     ReleaseCom(store);
-                    ReleaseCom(dev);
                 }
             }
 
@@ -178,7 +177,6 @@ public sealed class AudioControlService
         finally
         {
             ReleaseCom(collection);
-            ReleaseCom(defaultDev);
         }
     }
 
@@ -293,7 +291,6 @@ public sealed class AudioControlService
         {
             ReleaseCom(sessionEnum);
             ReleaseCom(mgr);
-            ReleaseCom(device);
         }
     }
 
@@ -373,7 +370,6 @@ public sealed class AudioControlService
         {
             ReleaseCom(sessionEnum);
             ReleaseCom(mgr);
-            ReleaseCom(device);
         }
     }
 
@@ -402,11 +398,6 @@ public sealed class AudioControlService
         catch
         {
             return fallback;
-        }
-        finally
-        {
-            ReleaseCom(endpoint);
-            ReleaseCom(device);
         }
     }
 

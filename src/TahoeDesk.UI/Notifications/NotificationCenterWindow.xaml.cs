@@ -22,7 +22,10 @@ public partial class NotificationCenterWindow : Window
     private readonly OutsideClickDismissHook _dismissHook;
     private DateTime _displayMonth = new(DateTime.Now.Year, DateTime.Now.Month, 1);
     private bool _isDarkMode = true;
+    private bool _isDismissing;
     private nint _ownerMenuBarHwnd;
+
+    public bool IsDrawerOpen => IsVisible && !_isDismissing;
 
     public NotificationCenterWindow(NotificationHistoryStore store)
     {
@@ -56,12 +59,13 @@ public partial class NotificationCenterWindow : Window
 
     public void ToggleOnMonitor(MonitorContext monitor, double menuBarHeightDip, nint ownerMenuBarHwnd, bool isDarkMode)
     {
-        if (IsVisible)
+        if (IsVisible && !_isDismissing)
         {
             DismissAnimated();
             return;
         }
 
+        _isDismissing = false;
         _ownerMenuBarHwnd = ownerMenuBarHwnd;
         _isDarkMode = isDarkMode;
         ApplyTheme(isDarkMode);
@@ -94,12 +98,20 @@ public partial class NotificationCenterWindow : Window
     public void DismissAnimated()
     {
         _dismissHook.Stop();
-        if (!IsVisible) return;
+        if (!IsVisible || _isDismissing) return;
+        _isDismissing = true;
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
         var slide = new DoubleAnimation(SlideTransform.X, 360, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease };
         var fade = new DoubleAnimation(Opacity, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease };
-        fade.Completed += (_, _) => Hide();
+        fade.Completed += (_, _) =>
+        {
+            if (_isDismissing)
+            {
+                _isDismissing = false;
+                Hide();
+            }
+        };
         SlideTransform.BeginAnimation(TranslateTransform.XProperty, slide);
         BeginAnimation(OpacityProperty, fade);
     }

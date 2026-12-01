@@ -270,7 +270,14 @@ public partial class App : Application
         _winKeyHook.AltTabCancelled += () => Dispatcher.InvokeAsync(() => _appSwitcher?.CancelSwitcher());
         _winKeyHook.AltTabQuickAction += key => Dispatcher.InvokeAsync(() => _appSwitcher?.HandleQuickKey(key));
         _winKeyHook.IsPointInMenuBarVolumeZone = (x, y) => _shells.Any(s => s.MenuBar.IsScreenPointInVolumeWheelZone(x, y));
-        _winKeyHook.MenuBarVolumeWheelStepped += step => _ = Task.Run(() => _wheelAudioService.StepVolumePercent(step));
+        _winKeyHook.MenuBarVolumeWheelStepped += step => _ = Task.Run(() =>
+        {
+            var st = _wheelAudioService.StepVolumePercent(step);
+            if (st.IsAvailable)
+            {
+                HandleSystemVolumeChanged(st.VolumePercent, st.IsMuted, Guid.Empty);
+            }
+        });
         _winKeyHook.TitleBarDoubleClicked += hwnd => Dispatcher.InvokeAsync(() => HandleTitleBarDoubleClicked(hwnd));
         _winKeyHook.TitleBarClientDoubleClicked += (hwnd, preRect) => _ = HandleTitleBarClientDoubleClickedAsync(hwnd, preRect);
         _winKeyHook.Start();
@@ -982,8 +989,11 @@ public partial class App : Application
             ? directBody
             : NotificationCooldownTracker.FormatMessageSubtitle(displayTitle, tooltip);
 
-        // Always record into Notification Center history drawer (even if floating banners are muted)
+        // Always record into Notification Center history drawer (even if floating banners are muted or drawer is open)
         _notificationHistory.Add(displayTitle, subtitle, exePath, targetHwnd);
+
+        // If Notification Center drawer is already open, the user is already viewing incoming alerts there — skip redundant floating toast!
+        if (_notificationCenter is { IsDrawerOpen: true }) return;
 
         if (_settings.NotificationDurationSeconds == 0) return;
         if (_winKeyHook is { IsFullscreenActive: true }) return;
@@ -1282,6 +1292,11 @@ public partial class App : Application
         {
             _notificationCenter = new NotificationCenterWindow(_notificationHistory);
             _notificationCenter.NotificationClicked += HandleNotificationBannerClicked;
+        }
+        bool willOpen = !_notificationCenter.IsDrawerOpen;
+        if (willOpen && _notificationBanner is { IsVisible: true })
+        {
+            _notificationBanner.Hide();
         }
         _notificationCenter.ToggleOnMonitor(shell.Monitor, shell.MenuBar.Height, shell.MenuBar.Hwnd, ResolveIsDarkMode(_settings));
     }

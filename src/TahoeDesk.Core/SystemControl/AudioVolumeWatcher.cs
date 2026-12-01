@@ -1,16 +1,19 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace TahoeDesk.Core.SystemControl;
 
 /// <summary>
 /// Event-driven CoreAudio master volume &amp; mute watcher (0% idle CPU).
-/// Automatically follows default audio output device switches (e.g. speakers &lt;-&gt; Bluetooth headphones)
-/// and raises VolumeChanged whenever hardware keys, headphones, or MenuBar wheel adjust volume.
+/// Runs COM initialization and rebinding strictly off the UI STA thread and never invokes
+/// CoreAudio synchronously inside IMMNotificationClient callbacks (preventing MMDevApi deadlocks).
 /// </summary>
 public sealed class AudioVolumeWatcher : IDisposable
 {
     private const int EDataFlowRender = 0;
+    private const int ERoleConsole = 0;
     private const int ERoleMultimedia = 1;
     private const uint ClsCtxAll = 23;
     private static readonly Guid ClsidMMDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
@@ -22,11 +25,25 @@ public sealed class AudioVolumeWatcher : IDisposable
     private IAudioEndpointVolume? _endpointVolume;
     private VolumeCallbackImpl? _volumeCallback;
     private DeviceNotificationImpl? _deviceCallback;
+    private int _rebindVersion;
+    private bool _started;
     private bool _disposed;
 
     public event Action<int, bool, Guid>? VolumeChanged;
 
     public void Start()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _started) return;
+            _started = true;
+        }
+
+        // Initialize on an MTA threadpool thread so COM callbacks never marshal onto the WPF STA UI thread!
+        _ = Task.Run(InitializeOnMta);
+    }
+
+    private void InitializeOnMta()
     {
         lock (_gate)
         {
@@ -37,7 +54,7 @@ public sealed class AudioVolumeWatcher : IDisposable
                 _enumerator = enumType is not null ? Activator.CreateInstance(enumType) as IMMDeviceEnumerator : null;
                 if (_enumerator is null) return;
                 _volumeCallback = new VolumeCallbackImpl(OnVolumeNotify);
-                _deviceCallback = new DeviceNotificationImpl(OnDefaultDeviceChanged);
+                _deviceCallback = new DeviceNotificationImpl(ScheduleRebind);
                 _enumerator.RegisterEndpointNotificationCallback(_deviceCallback);
                 AttachDefaultEndpointLocked();
             }
@@ -48,14 +65,26 @@ public sealed class AudioVolumeWatcher : IDisposable
         }
     }
 
-    private void OnDefaultDeviceChanged()
+    private void ScheduleRebind()
     {
-        lock (_gate)
+        if (_disposed) return;
+        int version = Interlocked.Increment(ref _rebindVersion);
+
+        // CRITICAL: Never call IMMDeviceEnumerator / IAudioEndpointVolume synchronously inside
+        // IMMNotificationClient::OnDefaultDeviceChanged — CoreAudio holds its internal lock during
+        // the callback, so synchronous UnregisterControlChangeNotify deadlocks MMDevApi!
+        // Coalesce Console/Multimedia/Communications bursts with a tiny 50ms settle delay on MTA.
+        _ = Task.Run(async () =>
         {
-            if (_disposed || _enumerator is null) return;
-            DetachEndpointLocked();
-            AttachDefaultEndpointLocked();
-        }
+            await Task.Delay(50).ConfigureAwait(false);
+            if (_disposed || version != Volatile.Read(ref _rebindVersion)) return;
+            lock (_gate)
+            {
+                if (_disposed || _enumerator is null || version != Volatile.Read(ref _rebindVersion)) return;
+                DetachEndpointLocked();
+                AttachDefaultEndpointLocked();
+            }
+        });
     }
 
     private void AttachDefaultEndpointLocked()
@@ -72,7 +101,6 @@ public sealed class AudioVolumeWatcher : IDisposable
             if (_activeDevice.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out object activated) != 0
                 || activated is not IAudioEndpointVolume vol)
             {
-                ReleaseCom(_activeDevice);
                 _activeDevice = null;
                 return;
             }
@@ -92,8 +120,8 @@ public sealed class AudioVolumeWatcher : IDisposable
         {
             try { _endpointVolume.UnregisterControlChangeNotify(_volumeCallback); } catch { }
         }
-        ReleaseCom(_endpointVolume);
-        ReleaseCom(_activeDevice);
+        // Do NOT call Marshal.ReleaseComObject on shared in-proc CoreAudio RCWs (IMMDevice / IAudioEndpointVolume),
+        // because AudioControlService may concurrently hold the same RCW; let GC finalize safely.
         _endpointVolume = null;
         _activeDevice = null;
     }
@@ -133,14 +161,6 @@ public sealed class AudioVolumeWatcher : IDisposable
         _deviceCallback = null;
     }
 
-    private static void ReleaseCom(object? obj)
-    {
-        if (obj is not null && Marshal.IsComObject(obj))
-        {
-            try { Marshal.ReleaseComObject(obj); } catch { }
-        }
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct AUDIO_VOLUME_NOTIFICATION_DATA
     {
@@ -167,7 +187,7 @@ public sealed class AudioVolumeWatcher : IDisposable
         public int OnDeviceRemoved(string deviceId) => 0;
         public int OnDefaultDeviceChanged(int flow, int role, string defaultDeviceId)
         {
-            if (flow == EDataFlowRender && role == ERoleMultimedia)
+            if (flow == EDataFlowRender && (role == ERoleMultimedia || role == ERoleConsole))
             {
                 onDefaultChanged();
             }
