@@ -11,7 +11,9 @@ namespace TahoeDesk.UI.Glass;
 public enum GlassBackdropSampleMode
 {
     Direct = 0,
-    DockBackdrop = 1
+    DockBackdrop = 1,
+    WidgetLeftHalf = 2,
+    WidgetRightHalf = 3
 }
 
 public sealed class LiquidGlassSurface : FrameworkElement, IDisposable

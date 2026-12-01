@@ -44,20 +44,41 @@ float4 PSBlurH(VSOut inp) : SV_Target
     float2 desktopUV = SurfaceRectNorm.xy + inp.UV * SurfaceRectNorm.zw;
     float scaleX = (BlurRadius / 7.0) / max(DesktopSize.x, 1.0);
 
-    // SampleMode == 1 (Live Wallpaper Engine flank blend): sample clean live DXGI wallpaper flanks
-    // to the LEFT and RIGHT of the Dock on the EXACT same Y-band — never above the Dock,
-    // so tooltips, magnified icons, and windows above the Dock NEVER smudge into the Dock glass!
+    // SampleMode == 1 (Dock / Full-Width Widget): sample clean live DXGI wallpaper flanks
+    // to the LEFT and RIGHT on the EXACT same Y-band so nothing above/inside ever smudges in.
+    // SampleMode == 2 (Left square of 2-column widget row) & SampleMode == 3 (Right square):
+    // bridge across BOTH squares to sample pure outside wallpaper on both sides (zero cross-smear!).
     if (SampleMode > 0.5)
     {
-        float marginX = 6.0 / max(DesktopSize.x, 1.0);
-        float leftX = saturate(SurfaceRectNorm.x - marginX);
-        float rightX = saturate(SurfaceRectNorm.x + SurfaceRectNorm.z + marginX);
+        float marginX = 10.0 / max(DesktopSize.x, 1.0);
+        float leftX;
+        float rightX;
+        float t;
+        if (SampleMode > 2.5)
+        {
+            // Right square: left wallpaper is past the left square + gap
+            leftX = saturate(SurfaceRectNorm.x - SurfaceRectNorm.z - marginX * 2.2);
+            rightX = saturate(SurfaceRectNorm.x + SurfaceRectNorm.z + marginX);
+            t = 0.5 + smoothstep(0.0, 1.0, inp.UV.x) * 0.5;
+        }
+        else if (SampleMode > 1.5)
+        {
+            // Left square: right wallpaper is past the right square + gap
+            leftX = saturate(SurfaceRectNorm.x - marginX);
+            rightX = saturate(SurfaceRectNorm.x + SurfaceRectNorm.z * 2.0 + marginX * 2.2);
+            t = smoothstep(0.0, 1.0, inp.UV.x) * 0.5;
+        }
+        else
+        {
+            leftX = saturate(SurfaceRectNorm.x - marginX);
+            rightX = saturate(SurfaceRectNorm.x + SurfaceRectNorm.z + marginX);
+            t = smoothstep(0.0, 1.0, inp.UV.x);
+        }
         float y = saturate(desktopUV.y);
         float3 colL = SourceTex.Sample(LinearClamp, float2(leftX, y)).rgb;
         float3 colR = SourceTex.Sample(LinearClamp, float2(rightX, y)).rgb;
         float3 colL2 = SourceTex.Sample(LinearClamp, float2(saturate(leftX - 0.03), y)).rgb;
         float3 colR2 = SourceTex.Sample(LinearClamp, float2(saturate(rightX + 0.03), y)).rgb;
-        float t = smoothstep(0.0, 1.0, inp.UV.x);
         float3 blended = lerp(lerp(colL2, colL, 0.65), lerp(colR, colR2, 0.35), t);
         return float4(blended, 1.0);
     }

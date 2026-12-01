@@ -86,10 +86,10 @@ public sealed class LiquidGlassRenderer : IDisposable
         long frameVersion = 0;
         int effectiveSampleMode = sampleMode;
 
-        // DockBackdrop (sampleMode == 1) & Overlay Cards (preferCachedFrame == true):
+        // DockBackdrop / Widget flanks (sampleMode >= 1) & Overlay Cards (preferCachedFrame == true):
         // Prefer exact cached Windows wallpaper texture (0 MB DXGI Desktop Duplication overhead, zero feedback!).
         // When Wallpaper Engine is running (or wallpaper unavailable), lazily fall back to live DXGI.
-        if ((sampleMode == 1 || preferCachedFrame)
+        if ((sampleMode >= 1 || preferCachedFrame)
             && _sampler.TryGetWallpaperBackdropForRect(surfaceRectPx, out srv, out outputBounds, out frameVersion)
             && srv is not null)
         {
