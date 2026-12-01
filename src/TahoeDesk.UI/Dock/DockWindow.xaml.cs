@@ -936,6 +936,12 @@ public partial class DockWindow : Window
                 // Switching smoothly between running apps while preview is already open
                 ShowWindowPreviewForSlot(slot, centerCanvasX, topCanvasY);
             }
+            else
+            {
+                // Keep preview window magnetically dead-centered over the slot as magnification animates!
+                var (liveCenterX, _) = ComputeSlotAnchorDip(slot, centerCanvasX, topCanvasY);
+                _previewWindow.UpdateAnchorCenterX(_monitor, liveCenterX);
+            }
             return;
         }
 
@@ -971,9 +977,7 @@ public partial class DockWindow : Window
 
         _previewWindow ??= CreatePreviewWindow();
 
-        Point relToWin = IconsCanvas.TransformToAncestor(this).Transform(new Point(centerCanvasX, Math.Max(0, topCanvasY)));
-        double anchorCenterXDip = Left + relToWin.X;
-        double anchorTopYDip = Top + relToWin.Y;
+        var (anchorCenterXDip, anchorTopYDip) = ComputeSlotAnchorDip(slot, centerCanvasX, topCanvasY);
 
         BitmapSource? icon = !string.IsNullOrWhiteSpace(model.TargetPath)
             ? SharedIconCache.GetOrExtract(model.TargetPath, 64)
@@ -981,6 +985,28 @@ public partial class DockWindow : Window
 
         HideInlineTooltip();
         _previewWindow.ShowForWindows(_monitor, model.Id, matched, icon, anchorCenterXDip, anchorTopYDip, _isDarkMode);
+    }
+
+    private (double CenterXDip, double TopYDip) ComputeSlotAnchorDip(DockSlotVisual slot, double centerCanvasX, double topCanvasY)
+    {
+        try
+        {
+            var src = PresentationSource.FromVisual(this);
+            if (src?.CompositionTarget is not null && slot.Container.ActualWidth > 2)
+            {
+                // Measure actual rendered center of the icon slot in physical screen pixels, then convert cleanly to WPF DIPs
+                Point centerPx = slot.Container.PointToScreen(new Point(slot.Container.ActualWidth * 0.5, 0));
+                Point canvasTopPx = IconsCanvas.PointToScreen(new Point(0, Math.Max(0, topCanvasY)));
+                var fromDevice = src.CompositionTarget.TransformFromDevice;
+                Point centerDip = fromDevice.Transform(centerPx);
+                Point topDip = fromDevice.Transform(canvasTopPx);
+                return (centerDip.X, topDip.Y);
+            }
+        }
+        catch { }
+
+        Point relToWin = IconsCanvas.TransformToAncestor(this).Transform(new Point(centerCanvasX, Math.Max(0, topCanvasY)));
+        return (Left + relToWin.X, Top + relToWin.Y);
     }
 
     private DockWindowPreviewWindow CreatePreviewWindow()

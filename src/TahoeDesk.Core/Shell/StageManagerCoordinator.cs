@@ -23,7 +23,8 @@ public static class StageManagerCoordinator
     public static IReadOnlyList<StageAppGroup> BuildSideGroups(
         IReadOnlyList<WindowInfo> topLevelWindows,
         nint foregroundHwnd,
-        int maxGroups = 5)
+        int maxGroups = 5,
+        IReadOnlyList<string>? mruGroupKeys = null)
     {
         if (topLevelWindows is null || topLevelWindows.Count == 0) return [];
 
@@ -56,6 +57,18 @@ public static class StageManagerCoordinator
                 orderedKeys.Add(key);
             }
             list.Add(w);
+        }
+
+        if (mruGroupKeys is { Count: > 0 })
+        {
+            var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < mruGroupKeys.Count; i++)
+            {
+                rank.TryAdd(mruGroupKeys[i], i);
+            }
+            orderedKeys = orderedKeys
+                .OrderBy(k => rank.TryGetValue(k, out int r) ? r : int.MaxValue)
+                .ToList();
         }
 
         var result = new List<StageAppGroup>(Math.Min(maxGroups, orderedKeys.Count));

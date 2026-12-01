@@ -9,13 +9,13 @@ using System.Windows.Threading;
 using TahoeDesk.Core.Config;
 using TahoeDesk.Core.Diagnostics;
 using TahoeDesk.Core.Shell;
+using TahoeDesk.UI.Glass;
 
 namespace TahoeDesk.UI.Widgets;
 
 /// <summary>
-/// Authentic macOS Sonoma/Tahoe Desktop Widgets stack (Calendar + Analog Clock pair,
-/// Apple Activity-Ring System Monitor, and Apple Notes golden-header card), pinned cleanly
-/// at HWND_BOTTOM right above the wallpaper.
+/// Authentic macOS Tahoe real GPU Liquid Glass Desktop Widgets stack (Calendar + Analog Clock pair,
+/// Apple Activity-Ring System Monitor, and Apple Notes golden-header card), pinned cleanly at HWND_BOTTOM.
 /// </summary>
 public partial class DesktopWidgetsWindow : Window
 {
@@ -36,11 +36,16 @@ public partial class DesktopWidgetsWindow : Window
     private GlassSettings _settings;
     private bool _suppressNoteChange;
 
-    public DesktopWidgetsWindow(MonitorContext monitor, GlassSettings settings, bool isDarkMode)
+    public DesktopWidgetsWindow(MonitorContext monitor, DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
         _monitor = monitor;
         _settings = settings;
         InitializeComponent();
+
+        CalGlass.AttachSampler(sampler);
+        ClockGlass.AttachSampler(sampler);
+        SystemGlass.AttachSampler(sampler);
+        NotesGlass.AttachSampler(sampler);
 
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _clockTimer.Tick += (_, _) => UpdateClock();
@@ -83,6 +88,10 @@ public partial class DesktopWidgetsWindow : Window
             _clockTimer.Stop();
             _metricsTimer.Stop();
             _notesSaveTimer.Stop();
+            CalGlass.Dispose();
+            ClockGlass.Dispose();
+            SystemGlass.Dispose();
+            NotesGlass.Dispose();
         };
 
         ApplySettings(monitor, settings, isDarkMode);
@@ -98,6 +107,11 @@ public partial class DesktopWidgetsWindow : Window
         ClockCard.Visibility = settings.WidgetClockEnabled ? Visibility.Visible : Visibility.Collapsed;
         SystemCard.Visibility = settings.WidgetSystemMonitorEnabled ? Visibility.Visible : Visibility.Collapsed;
         NotesCard.Visibility = settings.WidgetNotesEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        CalGlass.OpacityPreset = settings.OpacityPreset;
+        ClockGlass.OpacityPreset = settings.OpacityPreset;
+        SystemGlass.OpacityPreset = settings.OpacityPreset;
+        NotesGlass.OpacityPreset = settings.OpacityPreset;
 
         if (!string.Equals(NotesTextBox.Text, settings.DesktopNotesText, StringComparison.Ordinal))
         {
@@ -132,39 +146,30 @@ public partial class DesktopWidgetsWindow : Window
 
         double targetLeft = monLeft + Math.Clamp(_settings.WidgetLeftRatio, 0.0, 0.94) * monW;
         double targetTop = monTop + Math.Clamp(_settings.WidgetTopRatio, 0.03, 0.85) * monH;
-        Left = Math.Round(Math.Clamp(targetLeft, monLeft + 8, Math.Max(monLeft + 8, monLeft + monW - Width - 8)));
-        Top = Math.Round(Math.Clamp(targetTop, monTop + 34, Math.Max(monTop + 34, monTop + monH - 180)));
+        Left = Math.Round(Math.Clamp(targetLeft, monLeft + 4, Math.Max(monLeft + 4, monLeft + monW - Width - 4)));
+        Top = Math.Round(Math.Clamp(targetTop, monTop + 32, Math.Max(monTop + 32, monTop + monH - 180)));
     }
 
     private void ApplyTheme(bool isDark)
     {
         static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
-        var cardBg = new LinearGradientBrush(
-            isDark ? Color.FromArgb(0xC6, 0x22, 0x26, 0x33) : Color.FromArgb(0xD8, 0xFC, 0xFD, 0xFF),
-            isDark ? Color.FromArgb(0xB4, 0x16, 0x18, 0x22) : Color.FromArgb(0xC4, 0xEB, 0xF0, 0xF8),
-            90);
-        cardBg.Freeze();
-        var border = Freeze(isDark ? Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x30, 0x00, 0x00, 0x00));
-        var fg = Freeze(isDark ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
-        var subtle = Freeze(isDark ? Color.FromArgb(0xA4, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x88, 0x12, 0x13, 0x18));
+        CalGlass.IsDarkMode = isDark;
+        ClockGlass.IsDarkMode = isDark;
+        SystemGlass.IsDarkMode = isDark;
+        NotesGlass.IsDarkMode = isDark;
 
-        CalWidgetShadow.Background = cardBg;
-        CalWidgetShadow.BorderBrush = border;
-        ClockWidgetShadow.Background = cardBg;
-        ClockWidgetShadow.BorderBrush = border;
-        SystemWidgetShadow.Background = cardBg;
-        SystemWidgetShadow.BorderBrush = border;
-        NotesWidgetShadow.Background = cardBg;
-        NotesWidgetShadow.BorderBrush = border;
+        var fg = Freeze(isDark ? Color.FromArgb(0xF8, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF2, 0x10, 0x12, 0x18));
+        var subtle = Freeze(isDark ? Color.FromArgb(0xB4, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x96, 0x12, 0x13, 0x18));
+        var border = Freeze(isDark ? Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x36, 0x00, 0x00, 0x00));
 
-        ClockDialBg.Fill = Freeze(isDark ? Color.FromArgb(0x36, 0x0C, 0x0E, 0x14) : Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+        ClockDialBg.Fill = Freeze(isDark ? Color.FromArgb(0x48, 0x10, 0x12, 0x1A) : Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
         ClockDialBg.Stroke = border;
 
         Resources["WgFgBrush"] = fg;
         Resources["WgSubtleBrush"] = subtle;
-        Resources["WgRingTrackBrush"] = Freeze(isDark ? Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1E, 0x00, 0x00, 0x00));
-        Resources["WgInnerPillBrush"] = Freeze(isDark ? Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00));
+        Resources["WgRingTrackBrush"] = Freeze(isDark ? Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x22, 0x00, 0x00, 0x00));
+        Resources["WgInnerPillBrush"] = Freeze(isDark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1C, 0x00, 0x00, 0x00));
     }
 
     private void UpdateClock()

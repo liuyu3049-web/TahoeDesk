@@ -615,27 +615,30 @@ public partial class ControlCenterPopup : Popup
                     VerticalAlignment = VerticalAlignment.Center
                 });
 
-                var row = new Border
+                string devId = dev.Id;
+                bool isDefault = dev.IsDefault;
+                var rowBtn = new Button
                 {
+                    Style = TryFindResource("CcRoundedButtonStyle") as Style,
                     Padding = new Thickness(7, 6, 7, 6),
                     Margin = new Thickness(0, 1, 0, 1),
-                    CornerRadius = new CornerRadius(9),
-                    Background = Brushes.Transparent,
-                    Cursor = Cursors.Hand,
-                    Child = dock
+                    Content = dock
                 };
-                row.MouseEnter += (_, _) => row.Background = hoverBrush;
-                row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-                string devId = dev.Id;
-                row.MouseLeftButtonUp += async (_, e) =>
+                rowBtn.Click += async (_, e) =>
                 {
                     e.Handled = true;
-                    if (dev.IsDefault) return;
-                    await Task.Run(() => _audio.SetDefaultOutputDevice(devId));
-                    await Task.Delay(120);
-                    await RefreshLiveStateAsync();
+                    if (isDefault) return;
+                    bool ok = await Task.Run(() => _audio.SetDefaultOutputDevice(devId));
+                    if (ok)
+                    {
+                        await Task.Delay(120);
+                        var freshAudio = await Task.Run(() => _audio.GetState());
+                        _cachedAudio = freshAudio;
+                        ApplyAudioUi(freshAudio);
+                        await RefreshSoundSubPageAsync();
+                    }
                 };
-                AudioDevicesList.Children.Add(row);
+                AudioDevicesList.Children.Add(rowBtn);
             }
         }
 

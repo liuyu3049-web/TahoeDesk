@@ -131,6 +131,7 @@ public partial class MenuBarWindow : Window
     public event Action? SpotlightRequested;
     public event Action? ControlCenterRequested;
     public event Action? NotificationCenterRequested;
+    public event Action? OtherPopupOpening;
     public event Action? SettingsRequested;
     public event Action? RestoreNativeTaskbarRequested;
     public event Action<GlassSettings>? SettingsUpdated;
@@ -293,9 +294,7 @@ public partial class MenuBarWindow : Window
         {
             int xPx = (short)(lParam.ToInt64() & 0xFFFF);
             int yPx = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
-            if (IsScreenPointOverElement(ControlCenterButton, xPx, yPx)
-                || IsScreenPointOverElement(WifiBarButton, xPx, yPx)
-                || IsScreenPointOverElement(BatteryButton, xPx, yPx))
+            if (IsScreenPointInVolumeWheelZone(xPx, yPx))
             {
                 short wheelDelta = unchecked((short)((wParam.ToInt64() >> 16) & 0xFFFF));
                 int step = wheelDelta > 0 ? 4 : -4;
@@ -335,6 +334,7 @@ public partial class MenuBarWindow : Window
     {
         var status = _statusProvider.Capture(_vm.ActiveTargetHwnd);
         _vm.ApplySystemStatus(status);
+        UpdateCachedVolumeWheelZone();
 
         if (_lastHasBattery == status.HasBattery
             && _lastBatteryPercent == status.BatteryPercent
@@ -444,6 +444,7 @@ public partial class MenuBarWindow : Window
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
+        OtherPopupOpening?.Invoke();
         ClearActiveMenuButton();
         _activeMenuButton = button;
         button.Tag = "Active";
@@ -741,6 +742,7 @@ public partial class MenuBarWindow : Window
         _menuPopup.IsOpen = false;
         _calendarPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
+        OtherPopupOpening?.Invoke();
 
         if (_trayOverflowPopup.IsOpen)
         {
@@ -800,6 +802,7 @@ public partial class MenuBarWindow : Window
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
+        OtherPopupOpening?.Invoke();
 
         if (_batteryPopup.IsOpen)
         {
@@ -821,6 +824,7 @@ public partial class MenuBarWindow : Window
         _menuPopup.IsOpen = false;
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
+        OtherPopupOpening?.Invoke();
 
         if (_controlCenterPopup.IsOpen)
         {
@@ -843,6 +847,7 @@ public partial class MenuBarWindow : Window
         _menuPopup.IsOpen = false;
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
+        OtherPopupOpening?.Invoke();
 
         if (_controlCenterPopup.IsOpen)
         {
@@ -900,19 +905,37 @@ public partial class MenuBarWindow : Window
         _ = System.Threading.Tasks.Task.Run(() => _audioQuickControl.StepVolumePercent(delta));
     }
 
-    private static bool IsScreenPointOverElement(FrameworkElement? el, int screenXPx, int screenYPx)
+    private readonly object _volumeZoneGate = new();
+    private ScreenRect _cachedVolumeZonePx;
+
+    public bool IsScreenPointInVolumeWheelZone(int xPx, int yPx)
     {
-        if (el is null || !el.IsVisible || el.ActualWidth < 2 || el.ActualHeight < 2) return false;
+        lock (_volumeZoneGate)
+        {
+            var r = _cachedVolumeZonePx;
+            return r.Width > 0 && xPx >= r.Left && xPx <= r.Right && yPx >= r.Top && yPx <= r.Bottom;
+        }
+    }
+
+    private void UpdateCachedVolumeWheelZone()
+    {
         try
         {
-            Point tl = el.PointToScreen(new Point(0, 0));
-            Point br = el.PointToScreen(new Point(el.ActualWidth, el.ActualHeight));
-            return screenXPx >= tl.X - 4 && screenXPx <= br.X + 4 && screenYPx >= tl.Y - 4 && screenYPx <= br.Y + 4;
+            if (!IsVisible || !ControlCenterButton.IsVisible || ControlCenterButton.ActualWidth < 2) return;
+            FrameworkElement leftAnchor = BatteryButton.IsVisible ? BatteryButton : (WifiBarButton.IsVisible ? WifiBarButton : ControlCenterButton);
+            Point tl = leftAnchor.PointToScreen(new Point(0, 0));
+            Point br = ControlCenterButton.PointToScreen(new Point(ControlCenterButton.ActualWidth, ControlCenterButton.ActualHeight));
+            var rect = new ScreenRect(
+                (int)Math.Floor(Math.Min(tl.X, br.X)) - 6,
+                (int)Math.Floor(Math.Min(tl.Y, br.Y)) - 4,
+                (int)Math.Ceiling(Math.Max(tl.X, br.X)) + 6,
+                (int)Math.Ceiling(Math.Max(tl.Y, br.Y)) + 4);
+            lock (_volumeZoneGate)
+            {
+                _cachedVolumeZonePx = rect;
+            }
         }
-        catch
-        {
-            return false;
-        }
+        catch { }
     }
 
     private static void LaunchUri(string uri)

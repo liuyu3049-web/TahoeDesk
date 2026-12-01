@@ -64,6 +64,8 @@ public partial class App : Application
     private StageManagerWindow? _stageManager;
     private AppSwitcherWindow? _appSwitcher;
     private readonly NotificationHistoryStore _notificationHistory = new(maxItems: 40);
+    private readonly AudioControlService _wheelAudioService = new();
+    private readonly List<string> _stageMruGroups = [];
     private readonly MenuCommandDispatcher _systemCommandDispatcher = new();
     private readonly NotificationCooldownTracker _notificationCooldown = new(cooldownMs: 8000);
     private IReadOnlyList<InstalledAppEntry> _cachedApps = [];
@@ -205,6 +207,7 @@ public partial class App : Application
             };
             menuBar.SpotlightRequested += () => ToggleSpotlight(monitor);
             menuBar.NotificationCenterRequested += () => ToggleNotificationCenter(monitor);
+            menuBar.OtherPopupOpening += () => _notificationCenter?.DismissAnimated();
             menuBar.WindowFlashDetected += HandleWindowFlashDetected;
 
             dock.WindowListProvider = () => _windowTracker?.GetTopLevelWindows() ?? [];
@@ -266,6 +269,8 @@ public partial class App : Application
         _winKeyHook.AltTabCommitted += () => Dispatcher.InvokeAsync(() => _appSwitcher?.CommitSelection());
         _winKeyHook.AltTabCancelled += () => Dispatcher.InvokeAsync(() => _appSwitcher?.CancelSwitcher());
         _winKeyHook.AltTabQuickAction += key => Dispatcher.InvokeAsync(() => _appSwitcher?.HandleQuickKey(key));
+        _winKeyHook.IsPointInMenuBarVolumeZone = (x, y) => _shells.Any(s => s.MenuBar.IsScreenPointInVolumeWheelZone(x, y));
+        _winKeyHook.MenuBarVolumeWheelStepped += step => _ = Task.Run(() => _wheelAudioService.StepVolumePercent(step));
         _winKeyHook.TitleBarDoubleClicked += hwnd => Dispatcher.InvokeAsync(() => HandleTitleBarDoubleClicked(hwnd));
         _winKeyHook.TitleBarClientDoubleClicked += (hwnd, preRect) => _ = HandleTitleBarClientDoubleClickedAsync(hwnd, preRect);
         _winKeyHook.Start();
@@ -426,6 +431,7 @@ public partial class App : Application
                 };
                 menuBar.SpotlightRequested += () => ToggleSpotlight(monitor);
                 menuBar.NotificationCenterRequested += () => ToggleNotificationCenter(monitor);
+                menuBar.OtherPopupOpening += () => _notificationCenter?.DismissAnimated();
                 menuBar.WindowFlashDetected += HandleWindowFlashDetected;
 
                 dock.WindowListProvider = () => _windowTracker?.GetTopLevelWindows() ?? [];
@@ -685,6 +691,7 @@ public partial class App : Application
             ClearFlashingForForegroundPid(fg.ProcessId);
         }
 
+        nint prevForeground = _lastForegroundHwnd;
         if (fg.Hwnd != _lastForegroundHwnd)
         {
             foreach (var s in _shells)
@@ -695,6 +702,22 @@ public partial class App : Application
         }
         _lastForegroundHwnd = fg.Hwnd;
         _lastForegroundTitle = fg.WindowTitle;
+
+        if (fg.Hwnd != prevForeground && _stageManager is not null && _windowTracker is not null)
+        {
+            var snapshot = _windowTracker.GetTopLevelWindows();
+            if (prevForeground != 0)
+            {
+                var prevWin = snapshot.FirstOrDefault(w => w.Hwnd == prevForeground);
+                if (prevWin is not null)
+                {
+                    PromoteStageMruGroup(StageManagerCoordinator.ResolveGroupKey(prevWin));
+                }
+            }
+            List<string> mruSnap;
+            lock (_dockStateGate) mruSnap = _stageMruGroups.ToList();
+            _stageManager.UpdateWindows(snapshot, _lastForegroundHwnd, mruSnap);
+        }
 
         EvaluatePerMonitorVisibility(fg);
 
@@ -773,7 +796,9 @@ public partial class App : Application
                 foreach (var s in _shells) s.Dock.UpdateItems(items);
                 if (_stageManager is not null && _windowTracker is not null)
                 {
-                    _stageManager.UpdateWindows(_windowTracker.GetTopLevelWindows(), _lastForegroundHwnd);
+                    List<string> mruSnap;
+                    lock (_dockStateGate) mruSnap = _stageMruGroups.ToList();
+                    _stageManager.UpdateWindows(_windowTracker.GetTopLevelWindows(), _lastForegroundHwnd, mruSnap);
                 }
             });
         }
@@ -863,9 +888,27 @@ public partial class App : Application
         ShowTopRightMessageNotification(pid, exePath, appName, winTitle, null, hwnd, directBody: null);
     }
 
+    private static readonly HashSet<string> IgnoredTrayAlertProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer",
+        "ShellExperienceHost",
+        "ShellHost",
+        "StartMenuExperienceHost",
+        "SearchHost",
+        "SystemSettings",
+        "SndVol"
+    };
+
     private void HandleTrayMessageAlert(TrayFlashAlert alert)
     {
         if (_windowTracker is null || _cleanedUp) return;
+        string procName = string.IsNullOrWhiteSpace(alert.ExePath)
+            ? string.Empty
+            : Path.GetFileNameWithoutExtension(alert.ExePath);
+        if (!string.IsNullOrEmpty(procName) && IgnoredTrayAlertProcesses.Contains(procName))
+        {
+            return;
+        }
         if (_windowTracker.IsForegroundProcessOrExe(alert.OwnerPid, alert.ExePath))
         {
             ClearFlashingForForegroundPid(alert.OwnerPid);
@@ -1061,11 +1104,35 @@ public partial class App : Application
 
     private void OnWindowMinimizing(nint hwnd)
     {
+        if (hwnd != 0 && _windowTracker is not null)
+        {
+            var win = _windowTracker.GetTopLevelWindows().FirstOrDefault(w => w.Hwnd == hwnd);
+            if (win is not null)
+            {
+                PromoteStageMruGroup(StageManagerCoordinator.ResolveGroupKey(win));
+            }
+            if (_stageManager is not null)
+            {
+                ScheduleDockRefresh();
+            }
+        }
+
         if (!_settings.ShowMinimizedWindowsInDock) return;
         var snap = WindowThumbnailCapturer.CaptureThumbnail(hwnd);
         if (snap is not null)
         {
             _snapshotCache.Put(hwnd, snap);
+        }
+    }
+
+    private void PromoteStageMruGroup(string groupKey)
+    {
+        if (string.IsNullOrWhiteSpace(groupKey)) return;
+        lock (_dockStateGate)
+        {
+            _stageMruGroups.RemoveAll(k => string.Equals(k, groupKey, StringComparison.OrdinalIgnoreCase));
+            _stageMruGroups.Insert(0, groupKey);
+            if (_stageMruGroups.Count > 24) _stageMruGroups.RemoveRange(24, _stageMruGroups.Count - 24);
         }
     }
 
@@ -1226,11 +1293,11 @@ public partial class App : Application
         bool isDark = ResolveIsDarkMode(_settings);
 
         // Desktop Widgets (0 bytes RAM when disabled)
-        if (_settings.ShowDesktopWidgets)
+        if (_settings.ShowDesktopWidgets && _backdropSampler is not null)
         {
             if (_desktopWidgets is null)
             {
-                _desktopWidgets = new DesktopWidgetsWindow(primary.Monitor, _settings, isDark);
+                _desktopWidgets = new DesktopWidgetsWindow(primary.Monitor, _backdropSampler, _settings, isDark);
                 _desktopWidgets.SettingsUpdated += ApplyUpdatedSettings;
                 _desktopWidgets.Show();
             }
@@ -1259,7 +1326,9 @@ public partial class App : Application
             }
             if (_windowTracker is not null)
             {
-                _stageManager.UpdateWindows(_windowTracker.GetTopLevelWindows(), _lastForegroundHwnd);
+                List<string> mruSnap;
+                lock (_dockStateGate) mruSnap = _stageMruGroups.ToList();
+                _stageManager.UpdateWindows(_windowTracker.GetTopLevelWindows(), _lastForegroundHwnd, mruSnap);
             }
         }
         else if (_stageManager is not null)

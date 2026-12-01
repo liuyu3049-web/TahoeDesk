@@ -151,6 +151,18 @@ public partial class DockWindowPreviewWindow : Window, IDisposable
         _hideGraceTimer.Start();
     }
 
+    public void UpdateAnchorCenterX(MonitorContext monitor, double anchorCenterXDip)
+    {
+        if (!IsVisible || ActualWidth < 10) return;
+        double monLeftDip = monitor.Bounds.Left / monitor.DpiScale;
+        double monRightDip = monitor.Bounds.Right / monitor.DpiScale;
+        double targetLeft = Math.Round(Math.Clamp(anchorCenterXDip - ActualWidth * 0.5, monLeftDip + 10, Math.Max(monLeftDip + 10, monRightDip - ActualWidth - 10)));
+        if (Math.Abs(Left - targetLeft) >= 1.0)
+        {
+            Left = targetLeft;
+        }
+    }
+
     public void CancelPendingHide()
     {
         _hideGraceTimer.Stop();

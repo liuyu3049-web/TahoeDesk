@@ -58,6 +58,28 @@ public sealed class NotificationHistoryAndStageTests
     }
 
     [Fact]
+    public void StageManagerCoordinator_PromotesRecentlyMinimizedOrFocusedGroupToTop()
+    {
+        var windows = new[]
+        {
+            new WindowInfo(1, 10, @"C:\Apps\Code.exe", "VS Code", "App.cs", "Chrome_WidgetWin_1", false, false),
+            new WindowInfo(2, 20, @"C:\Apps\A.exe", "AppA", "A", "W", false, false),
+            new WindowInfo(3, 30, @"C:\Apps\B.exe", "AppB", "B", "W", false, false),
+            new WindowInfo(4, 40, @"C:\Apps\C.exe", "AppC", "C", "W", false, false),
+            new WindowInfo(5, 50, @"C:\Apps\D.exe", "AppD", "D", "W", false, false),
+            new WindowInfo(6, 60, @"C:\Apps\E.exe", "AppE", "E", "W", false, false),
+            new WindowInfo(7, 70, @"C:\Apps\Secondary.exe", "SecondaryApp", "Sub", "W", true, false)
+        };
+
+        var mru = new[] { StageManagerCoordinator.ResolveGroupKey(windows[6]) };
+        var groups = StageManagerCoordinator.BuildSideGroups(windows, foregroundHwnd: 1, maxGroups: 5, mruGroupKeys: mru);
+
+        Assert.Equal(5, groups.Count);
+        Assert.Equal("SecondaryApp", groups[0].AppName);
+        Assert.Equal((nint)7, groups[0].WindowHandles[0]);
+    }
+
+    [Fact]
     public void LiveSystemMetricsProvider_FormatsNetworkSpeedsCleanly()
     {
         Assert.Equal("512 B/s", LiveSystemMetricsProvider.FormatSpeed(512));

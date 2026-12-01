@@ -20,6 +20,7 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private const int WM_LBUTTONUP = 0x0202;
     private const int WM_RBUTTONDOWN = 0x0204;
     private const int WM_MBUTTONDOWN = 0x0207;
+    private const int WM_MOUSEWHEEL = 0x020A;
     private const int WM_XBUTTONDOWN = 0x020B;
     private const uint WM_NCHITTEST = 0x0084;
     private const int HTCAPTION = 2;
@@ -77,7 +78,9 @@ public sealed class LowLevelWinKeyHook : IDisposable
     public event Action<char>? AltTabQuickAction;
     public event Action<nint>? TitleBarDoubleClicked;
     public event Action<nint, ScreenRect>? TitleBarClientDoubleClicked;
+    public event Action<int>? MenuBarVolumeWheelStepped;
 
+    public Func<int, int, bool>? IsPointInMenuBarVolumeZone { get; set; }
     public bool Enabled { get; set; } = true;
     public bool WinDigitShortcutsEnabled { get; set; } = true;
     public bool MacAppSwitcherEnabled { get; set; }
@@ -189,6 +192,25 @@ public sealed class LowLevelWinKeyHook : IDisposable
             {
                 _swallowNextLeftUp = false;
                 return (nint)1;
+            }
+
+            if (msg == WM_MOUSEWHEEL && !IsFullscreenActive)
+            {
+                var checkZone = IsPointInMenuBarVolumeZone;
+                if (checkZone is not null)
+                {
+                    var ms = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                    if ((ms.flags & LLMHF_INJECTED) == 0 && checkZone(ms.pt.X, ms.pt.Y))
+                    {
+                        short delta = unchecked((short)((ms.mouseData >> 16) & 0xFFFF));
+                        if (delta != 0)
+                        {
+                            int step = delta > 0 ? 4 : -4;
+                            ThreadPool.QueueUserWorkItem(_ => MenuBarVolumeWheelStepped?.Invoke(step));
+                            return (nint)1;
+                        }
+                    }
+                }
             }
 
             if (msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN)
