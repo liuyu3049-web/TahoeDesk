@@ -181,6 +181,25 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
     }
 
     /// <summary>
+    /// Captures one fresh live DXGI desktop frame for the given monitor immediately BEFORE an
+    /// overlay popup (Control Center / Menu / Calendar / Battery) opens. Prevents popups from
+    /// showing stale ghost windows from older cached frames while still avoiding self-capture
+    /// (the popup is not visible yet) and keeping WDA_EXCLUDEFROMCAPTURE disabled.
+    /// Zero-cost no-op when backed by static Windows wallpaper (non-Wallpaper-Engine setups).
+    /// </summary>
+    public void CaptureFreshFrameForMonitor(ScreenRect monitorBoundsPx)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _device is null || _context is null || _outputs.Count == 0) return;
+            if (!IsWallpaperEngineActive()) return;
+        }
+
+        // Force a fresh live acquire (preferCachedFrame: false) right before the popup becomes visible.
+        TryGetOutputForRect(monitorBoundsPx, out _, out _, out _, preferCachedFrame: false);
+    }
+
+    /// <summary>
     /// Returns the exact behind-the-Dock desktop wallpaper texture for standard Windows wallpapers
     /// (zero tooltip/icon/window smudge, pixel-accurate macOS Tahoe glass!). Returns false when
     /// Wallpaper Engine is running so the Dock switches to live DXGI same-Y flank sampling.
@@ -423,7 +442,8 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
             IDXGIResource? desktopResource = null;
             try
             {
-                var hr = slot.Duplication!.AcquireNextFrame(0, out OutduplFrameInfo frameInfo, out desktopResource);
+                uint timeoutMs = slot.Srv is null ? 16u : 0u;
+                var hr = slot.Duplication!.AcquireNextFrame(timeoutMs, out OutduplFrameInfo frameInfo, out desktopResource);
                 if (hr == Vortice.DXGI.ResultCode.WaitTimeout)
                 {
                     if (slot.Srv is not null)

@@ -34,12 +34,43 @@ public partial class ControlCenterPopup : Popup
     private readonly MenuCommandDispatcher _dispatcher = new();
     private readonly OutsideClickDismissHook _dismissHook;
 
+    private static readonly SolidColorBrush ActiveBlueBrush = FreezeBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+    private static readonly SolidColorBrush OffGrayBrush = FreezeBrush(Color.FromArgb(0x45, 0x8E, 0x8E, 0x93));
+
+    private static readonly SolidColorBrush DarkFgBrush = FreezeBrush(Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightFgBrush = FreezeBrush(Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
+    private static readonly SolidColorBrush DarkSubtleBrush = FreezeBrush(Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightSubtleBrush = FreezeBrush(Color.FromArgb(0x92, 0x12, 0x13, 0x18));
+    private static readonly SolidColorBrush DarkCardBgBrush = FreezeBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightCardBgBrush = FreezeBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush DarkCardBorderBrush = FreezeBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightCardBorderBrush = FreezeBrush(Color.FromArgb(0x40, 0x00, 0x00, 0x00));
+    private static readonly SolidColorBrush DarkBtnBgBrush = FreezeBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightBtnBgBrush = FreezeBrush(Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
+    private static readonly SolidColorBrush DarkHoverPillBrush = FreezeBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightHoverPillBrush = FreezeBrush(Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+
+    private static SolidColorBrush FreezeBrush(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
     private ThemeMode _currentTheme = ThemeMode.System;
     private RadioState _radioState = RadioState.Unavailable;
+    private AudioState _cachedAudio = AudioState.Unavailable;
+    private MediaSessionInfo _cachedMedia = MediaSessionInfo.Empty;
+    private bool _cachedHasBrightness = true;
+    private int _cachedBrightness = 80;
+    private bool _hasPrewarmed;
     private bool _suppressSliderEvents = true;
     private SubPage _activePage = SubPage.Main;
     private int _pendingBrightness = -1;
     private int _brightnessWorkerActive;
+    private int _pendingVolume = -1;
+    private int _volumeWorkerActive;
+    private int _refreshVersion;
 
     public ControlCenterPopup()
     {
@@ -52,8 +83,8 @@ public partial class ControlCenterPopup : Popup
 
         Opened += (_, _) =>
         {
-            WindowInteropHelperEx.ExcludeVisualFromCapture(Child);
             _dismissHook.Start();
+            ApplyCachedSnapshotImmediately();
             _ = RefreshLiveStateAsync();
         };
         Closed += (_, _) =>
@@ -61,6 +92,49 @@ public partial class ControlCenterPopup : Popup
             _dismissHook.Stop();
             SwitchPage(SubPage.Main);
         };
+    }
+
+    /// <summary>
+    /// Cold-warms CoreAudio COM, DDC/CI brightness, WinRT Radio, and WinRT SMTC on background threads
+    /// shortly after startup so the VERY FIRST click on Control Center opens instantaneously (0ms UI block).
+    /// </summary>
+    public void PrewarmInBackground()
+    {
+        if (_hasPrewarmed) return;
+        _hasPrewarmed = true;
+
+        _ = Task.Run(async () =>
+        {
+            var audioTask = Task.Run(() => _audio.GetState());
+            var brightTask = Task.Run(() => _brightness.TryGetBrightness(out int b) ? b : -1);
+            var radioTask = Task.Run(() => _radio.GetStateAsync());
+            var mediaTask = Task.Run(() => _media.GetCurrentMediaAsync());
+
+            try { _cachedAudio = await audioTask.ConfigureAwait(false); } catch { }
+            try
+            {
+                int b = await brightTask.ConfigureAwait(false);
+                _cachedHasBrightness = b >= 0;
+                if (b >= 0) _cachedBrightness = b;
+            }
+            catch { }
+            try { _radioState = await radioTask.ConfigureAwait(false); } catch { }
+            try { _cachedMedia = await mediaTask.ConfigureAwait(false); } catch { }
+        });
+    }
+
+    private void ApplyCachedSnapshotImmediately()
+    {
+        ApplyAudioUi(_cachedAudio);
+        ApplyBrightnessUi(_cachedHasBrightness, _cachedBrightness);
+        if (_radioState.HasWifi || _radioState.HasBluetooth)
+        {
+            ApplyRadioUi(_radioState);
+        }
+        if (_cachedMedia.HasMedia)
+        {
+            ApplyMediaUi(_cachedMedia);
+        }
     }
 
     public nint OwnerAnchorHwnd { get; set; }
@@ -100,12 +174,12 @@ public partial class ControlCenterPopup : Popup
             GlassBackdrop.AttachSampler(sampler);
         }
 
-        Resources["CcFgBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
-        Resources["CcSubtleBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x92, 0x12, 0x13, 0x18));
-        Resources["CcCardBgBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
-        Resources["CcCardBorderBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x40, 0x00, 0x00, 0x00));
-        Resources["CcBtnBgBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
-        Resources["CcHoverPillBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+        Resources["CcFgBrush"] = isDarkMode ? DarkFgBrush : LightFgBrush;
+        Resources["CcSubtleBrush"] = isDarkMode ? DarkSubtleBrush : LightSubtleBrush;
+        Resources["CcCardBgBrush"] = isDarkMode ? DarkCardBgBrush : LightCardBgBrush;
+        Resources["CcCardBorderBrush"] = isDarkMode ? DarkCardBorderBrush : LightCardBorderBrush;
+        Resources["CcBtnBgBrush"] = isDarkMode ? DarkBtnBgBrush : LightBtnBgBrush;
+        Resources["CcHoverPillBrush"] = isDarkMode ? DarkHoverPillBrush : LightHoverPillBrush;
 
         ThemeModeText.Text = settings.Theme switch
         {
@@ -117,17 +191,83 @@ public partial class ControlCenterPopup : Popup
 
     public async Task RefreshLiveStateAsync()
     {
-        var audio = _audio.GetState();
-        bool hasBrightness = await Task.Run(() => _brightness.TryGetBrightness(out int b) ? b : -1) is int brightVal && brightVal >= 0;
-        int brightPct = hasBrightness ? brightVal : 80;
+        int version = Interlocked.Increment(ref _refreshVersion);
 
+        // Fire all 4 hardware/WinRT queries concurrently off the UI thread so NOTHING stalls opening!
+        var audioTask = Task.Run(() => _audio.GetState());
+        var brightTask = Task.Run(() => _brightness.TryGetBrightness(out int b) ? b : -1);
+        var radioTask = Task.Run(() => _radio.GetStateAsync());
+        var mediaTask = Task.Run(() => _media.GetCurrentMediaAsync());
+
+        _ = audioTask.ContinueWith(t =>
+        {
+            if (t.Status != TaskStatus.RanToCompletion) return;
+            _cachedAudio = t.Result;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (IsOpen && version == Volatile.Read(ref _refreshVersion)) ApplyAudioUi(_cachedAudio);
+            });
+        }, TaskScheduler.Default);
+
+        _ = brightTask.ContinueWith(t =>
+        {
+            if (t.Status != TaskStatus.RanToCompletion) return;
+            int val = t.Result;
+            _cachedHasBrightness = val >= 0;
+            if (val >= 0) _cachedBrightness = val;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (IsOpen && version == Volatile.Read(ref _refreshVersion)) ApplyBrightnessUi(_cachedHasBrightness, _cachedBrightness);
+            });
+        }, TaskScheduler.Default);
+
+        _ = radioTask.ContinueWith(t =>
+        {
+            if (t.Status != TaskStatus.RanToCompletion) return;
+            _radioState = t.Result;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (IsOpen && version == Volatile.Read(ref _refreshVersion)) ApplyRadioUi(_radioState);
+            });
+        }, TaskScheduler.Default);
+
+        _ = mediaTask.ContinueWith(t =>
+        {
+            if (t.Status != TaskStatus.RanToCompletion) return;
+            _cachedMedia = t.Result;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (IsOpen && version == Volatile.Read(ref _refreshVersion)) ApplyMediaUi(_cachedMedia);
+            });
+        }, TaskScheduler.Default);
+
+        await Task.WhenAll(audioTask, brightTask, radioTask, mediaTask);
+
+        if (!IsOpen || version != Volatile.Read(ref _refreshVersion)) return;
+        if (_activePage == SubPage.Wifi) await RefreshWifiListAsync();
+        else if (_activePage == SubPage.Bluetooth) await RefreshBluetoothListAsync();
+    }
+
+    private void ApplyAudioUi(AudioState audio)
+    {
         _suppressSliderEvents = true;
         try
         {
             VolumeSlider.Value = audio.VolumePercent;
             VolumeValueText.Text = audio.IsMuted ? "静音" : $"{audio.VolumePercent}%";
             MuteGlyph.Text = audio.IsMuted || audio.VolumePercent == 0 ? "🔇" : (audio.VolumePercent < 45 ? "🔉" : "🔊");
+        }
+        finally
+        {
+            _suppressSliderEvents = false;
+        }
+    }
 
+    private void ApplyBrightnessUi(bool hasBrightness, int brightPct)
+    {
+        _suppressSliderEvents = true;
+        try
+        {
             BrightnessCard.Visibility = hasBrightness ? Visibility.Visible : Visibility.Collapsed;
             if (hasBrightness)
             {
@@ -139,33 +279,19 @@ public partial class ControlCenterPopup : Popup
         {
             _suppressSliderEvents = false;
         }
-
-        var radioTask = _radio.GetStateAsync();
-        var mediaTask = _media.GetCurrentMediaAsync();
-        await Task.WhenAll(radioTask, mediaTask);
-
-        _radioState = radioTask.Result;
-        ApplyRadioUi(_radioState);
-        ApplyMediaUi(mediaTask.Result);
-
-        if (_activePage == SubPage.Wifi) await RefreshWifiListAsync();
-        else if (_activePage == SubPage.Bluetooth) await RefreshBluetoothListAsync();
     }
 
     private void ApplyRadioUi(RadioState state)
     {
-        var activeBlue = new SolidColorBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
-        var offGray = new SolidColorBrush(Color.FromArgb(0x45, 0x8E, 0x8E, 0x93));
-
         WifiToggleBtn.IsEnabled = state.HasWifi;
-        WifiCircle.Background = state.HasWifi && state.WifiOn ? activeBlue : offGray;
+        WifiCircle.Background = state.HasWifi && state.WifiOn ? ActiveBlueBrush : OffGrayBrush;
         WifiStatusText.Text = !state.HasWifi
             ? "不可用"
             : (state.WifiOn ? (string.IsNullOrWhiteSpace(state.WifiSsid) ? "已开启" : state.WifiSsid) : "已关闭");
         WifiSubToggleText.Text = state.WifiOn ? "已开启" : "已关闭";
 
         BtToggleBtn.IsEnabled = state.HasBluetooth;
-        BtCircle.Background = state.HasBluetooth && state.BluetoothOn ? activeBlue : offGray;
+        BtCircle.Background = state.HasBluetooth && state.BluetoothOn ? ActiveBlueBrush : OffGrayBrush;
         BtStatusText.Text = !state.HasBluetooth ? "不可用" : (state.BluetoothOn ? "已开启" : "已关闭");
         BtSubToggleText.Text = state.BluetoothOn ? "已开启" : "已关闭";
     }
@@ -509,7 +635,34 @@ public partial class ControlCenterPopup : Popup
         int pct = (int)Math.Round(e.NewValue);
         VolumeValueText.Text = $"{pct}%";
         MuteGlyph.Text = pct == 0 ? "🔇" : (pct < 45 ? "🔉" : "🔊");
-        _audio.SetVolumePercent(pct);
+        _cachedAudio = _cachedAudio with { VolumePercent = pct, IsMuted = false };
+
+        Interlocked.Exchange(ref _pendingVolume, pct);
+        if (Interlocked.CompareExchange(ref _volumeWorkerActive, 1, 0) == 0)
+        {
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    while (true)
+                    {
+                        int target = Interlocked.Exchange(ref _pendingVolume, -1);
+                        if (target < 0) break;
+                        _audio.SetVolumePercent(target);
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _volumeWorkerActive, 0);
+                    if (Volatile.Read(ref _pendingVolume) >= 0 && Interlocked.CompareExchange(ref _volumeWorkerActive, 1, 0) == 0)
+                    {
+                        int finalVal = Interlocked.Exchange(ref _pendingVolume, -1);
+                        if (finalVal >= 0) _audio.SetVolumePercent(finalVal);
+                        Interlocked.Exchange(ref _volumeWorkerActive, 0);
+                    }
+                }
+            });
+        }
     }
 
     private void OnMuteToggleClick(object sender, RoutedEventArgs e)

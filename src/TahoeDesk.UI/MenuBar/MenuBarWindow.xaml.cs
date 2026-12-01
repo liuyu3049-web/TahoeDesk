@@ -114,6 +114,15 @@ public partial class MenuBarWindow : Window
         _imeTimer.Start();
 
         RefreshSystemStatus();
+
+        if (monitor.IsPrimary)
+        {
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                await System.Threading.Tasks.Task.Delay(1500).ConfigureAwait(false);
+                _controlCenterPopup.PrewarmInBackground();
+            });
+        }
     }
 
     public nint Hwnd => new WindowInteropHelper(this).Handle;
@@ -413,6 +422,7 @@ public partial class MenuBarWindow : Window
 
     private void OpenMenu(Button button, IReadOnlyList<PopupMenuEntry> entries)
     {
+        bool anyOpen = _menuPopup.IsOpen || _calendarPopup.IsOpen || _trayOverflowPopup.IsOpen || _controlCenterPopup.IsOpen || _batteryPopup.IsOpen;
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
@@ -420,6 +430,7 @@ public partial class MenuBarWindow : Window
         _activeMenuButton = button;
         button.Tag = "Active";
 
+        if (!anyOpen) _sampler.CaptureFreshFrameForMonitor(_monitor.Bounds);
         _menuPopup.PlacementTarget = button;
         _menuPopup.HorizontalOffset = -8;
         _menuPopup.VerticalOffset = 2;
@@ -708,6 +719,7 @@ public partial class MenuBarWindow : Window
 
     private void OnTrayOverflowClick(object sender, RoutedEventArgs e)
     {
+        bool anyOtherOpen = _menuPopup.IsOpen || _calendarPopup.IsOpen || _controlCenterPopup.IsOpen || _batteryPopup.IsOpen;
         _menuPopup.IsOpen = false;
         _calendarPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
@@ -718,6 +730,7 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        if (!anyOtherOpen) _sampler.CaptureFreshFrameForMonitor(_monitor.Bounds);
         _trayOverflowPopup.UpdateNativePeekLabel(_taskbarController.IsTrayPeekActive);
         _trayOverflowPopup.PlacementTarget = TrayOverflowButton;
         _trayOverflowPopup.HorizontalOffset = -92;
@@ -764,6 +777,7 @@ public partial class MenuBarWindow : Window
 
     private void OnBatteryClick(object sender, RoutedEventArgs e)
     {
+        bool anyOtherOpen = _menuPopup.IsOpen || _calendarPopup.IsOpen || _trayOverflowPopup.IsOpen || _controlCenterPopup.IsOpen;
         _menuPopup.IsOpen = false;
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
@@ -775,6 +789,7 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        if (!anyOtherOpen) _sampler.CaptureFreshFrameForMonitor(_monitor.Bounds);
         _batteryPopup.PlacementTarget = BatteryButton;
         _batteryPopup.HorizontalOffset = -170;
         _batteryPopup.VerticalOffset = 4;
@@ -784,6 +799,7 @@ public partial class MenuBarWindow : Window
 
     private void OnWifiBarClick(object sender, RoutedEventArgs e)
     {
+        bool anyOtherOpen = _menuPopup.IsOpen || _calendarPopup.IsOpen || _trayOverflowPopup.IsOpen || _batteryPopup.IsOpen;
         _menuPopup.IsOpen = false;
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
@@ -794,6 +810,7 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        if (!anyOtherOpen) _sampler.CaptureFreshFrameForMonitor(_monitor.Bounds);
         _controlCenterPopup.SwitchPage(ControlCenterPopup.SubPage.Wifi);
         _controlCenterPopup.PlacementTarget = WifiBarButton;
         _controlCenterPopup.HorizontalOffset = -230;
@@ -804,6 +821,7 @@ public partial class MenuBarWindow : Window
 
     private void OnControlCenterClick(object sender, RoutedEventArgs e)
     {
+        bool anyOtherOpen = _menuPopup.IsOpen || _calendarPopup.IsOpen || _trayOverflowPopup.IsOpen || _batteryPopup.IsOpen;
         _menuPopup.IsOpen = false;
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
@@ -814,6 +832,7 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        if (!anyOtherOpen) _sampler.CaptureFreshFrameForMonitor(_monitor.Bounds);
         _controlCenterPopup.SwitchPage(ControlCenterPopup.SubPage.Main);
         _controlCenterPopup.PlacementTarget = ControlCenterButton;
         _controlCenterPopup.HorizontalOffset = -270;
@@ -825,6 +844,7 @@ public partial class MenuBarWindow : Window
 
     private void OnClockClick(object sender, RoutedEventArgs e)
     {
+        bool anyOtherOpen = _menuPopup.IsOpen || _trayOverflowPopup.IsOpen || _controlCenterPopup.IsOpen || _batteryPopup.IsOpen;
         _menuPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
@@ -834,6 +854,7 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        if (!anyOtherOpen) _sampler.CaptureFreshFrameForMonitor(_monitor.Bounds);
         _calendarPopup.PlacementTarget = ClockButton;
         _calendarPopup.HorizontalOffset = -170;
         _calendarPopup.VerticalOffset = 4;

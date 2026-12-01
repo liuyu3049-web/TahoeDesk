@@ -29,7 +29,7 @@ public sealed class RadioControlService
 
         try
         {
-            var radios = await Radio.GetRadiosAsync();
+            var radios = await Radio.GetRadiosAsync().AsTask().ConfigureAwait(false);
             foreach (var radio in radios)
             {
                 if (radio.Kind == RadioKind.WiFi)
