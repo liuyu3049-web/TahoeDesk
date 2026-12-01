@@ -2,14 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using TahoeDesk.Core.Config;
 using TahoeDesk.Core.Discovery;
 using TahoeDesk.Core.Shell;
+using TahoeDesk.UI.Glass;
 
 namespace TahoeDesk.UI.StageManager;
 
 /// <summary>
 /// Authentic macOS Stage Manager left-edge workspace strip coordinator.
-/// Manages a lightweight pool of up to 5 independent floating Win11 Acrylic rounded cards
+/// Manages a lightweight pool of up to 5 independent floating macOS Tahoe GPU Liquid Glass cards
 /// (<see cref="StageCardWindow"/>) separated by true transparent desktop gaps, each rendering
 /// a real 60fps GPU zero-copy DwmRegisterThumbnail live preview (including minimized and secondary-monitor windows).
 /// </summary>
@@ -20,24 +22,29 @@ public sealed class StageManagerWindow
     private const double CardHeightDip = 114;
 
     private readonly List<StageCardWindow> _cardPool = new(MaxCards);
+    private readonly DxgiBackdropSampler? _sampler;
     private MonitorContext _monitor;
     private bool _isDarkMode;
+    private GlassOpacityPreset _preset;
     private nint _lastForegroundHwnd;
     private IReadOnlyList<WindowInfo> _lastWindows = [];
     private IReadOnlyList<string>? _lastMru;
     private string _lastSignature = string.Empty;
     private bool _closed;
 
-    public StageManagerWindow(MonitorContext monitor, bool isDarkMode)
+    public StageManagerWindow(MonitorContext monitor, DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
         _monitor = monitor;
+        _sampler = sampler;
+        _preset = preset;
         _isDarkMode = isDarkMode;
     }
 
-    public void UpdateMonitorAndTheme(MonitorContext monitor, bool isDarkMode)
+    public void UpdateMonitorAndTheme(MonitorContext monitor, GlassOpacityPreset preset, bool isDarkMode)
     {
         if (_closed) return;
         _monitor = monitor;
+        _preset = preset;
         _isDarkMode = isDarkMode;
         _lastSignature = string.Empty;
         UpdateWindows(_lastWindows, _lastForegroundHwnd, _lastMru);
@@ -51,7 +58,7 @@ public sealed class StageManagerWindow
         _lastMru = mruGroupKeys;
 
         var groups = StageManagerCoordinator.BuildSideGroups(windows, foregroundHwnd, maxGroups: MaxCards, mruGroupKeys: mruGroupKeys);
-        string sig = $"{_monitor.Bounds.Left},{_monitor.Bounds.Top},{_monitor.Bounds.Height},{_isDarkMode}|" +
+        string sig = $"{_monitor.Bounds.Left},{_monitor.Bounds.Top},{_monitor.Bounds.Height},{_isDarkMode},{_preset}|" +
                      string.Join("|", groups.Select(g => $"{g.GroupKey}:{(g.WindowHandles.Count > 0 ? g.WindowHandles[0] : 0)}:{g.WindowHandles.Count}:{(g.IsFlashing ? 1 : 0)}"));
         if (string.Equals(sig, _lastSignature, StringComparison.Ordinal))
         {
@@ -76,7 +83,7 @@ public sealed class StageManagerWindow
 
         while (_cardPool.Count < groups.Count)
         {
-            var card = new StageCardWindow();
+            var card = new StageCardWindow(_sampler);
             card.CardClicked += SwitchToGroup;
             _cardPool.Add(card);
         }
@@ -84,7 +91,7 @@ public sealed class StageManagerWindow
         for (int i = 0; i < groups.Count; i++)
         {
             double top = startTop + i * (CardHeightDip + gapDip);
-            _cardPool[i].Bind(groups[i], cardLeft, top, _isDarkMode);
+            _cardPool[i].Bind(groups[i], cardLeft, top, _isDarkMode, _preset);
         }
 
         for (int i = groups.Count; i < _cardPool.Count; i++)

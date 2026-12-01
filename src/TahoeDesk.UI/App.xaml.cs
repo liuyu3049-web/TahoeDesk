@@ -1333,11 +1333,11 @@ public partial class App : Application
         {
             if (_stageManager is null)
             {
-                _stageManager = new StageManagerWindow(primary.Monitor, isDark);
+                _stageManager = new StageManagerWindow(primary.Monitor, _backdropSampler, _settings.OpacityPreset, isDark);
             }
             else
             {
-                _stageManager.UpdateMonitorAndTheme(primary.Monitor, isDark);
+                _stageManager.UpdateMonitorAndTheme(primary.Monitor, _settings.OpacityPreset, isDark);
             }
             if (_windowTracker is not null)
             {

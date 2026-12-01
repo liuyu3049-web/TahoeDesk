@@ -7,14 +7,15 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using TahoeDesk.Core.Config;
 using TahoeDesk.Core.Shell;
 using TahoeDesk.UI.Glass;
 
 namespace TahoeDesk.UI.StageManager;
 
 /// <summary>
-/// A single independent floating Win11 Acrylic rounded Stage Manager card.
-/// Each card is its own tiny native window with genuine transparent desktop gaps between cards
+/// A single independent floating Stage Manager card combining real GPU macOS Tahoe Liquid Glass
+/// (matching Desktop Widgets translucency 1:1) with Win11 native rounded corners (DWMWCP_ROUND)
 /// and a 60fps GPU zero-copy DwmRegisterThumbnail live preview (works even for minimized windows).
 /// </summary>
 public partial class StageCardWindow : Window
@@ -22,9 +23,7 @@ public partial class StageCardWindow : Window
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWA_BORDER_COLOR = 34;
-    private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
     private const int DWMWCP_ROUND = 2;
-    private const int DWMSBT_TRANSIENTWINDOW = 3; // Real-time Win11 Acrylic glass
 
     private const uint DWM_TNP_RECTDESTINATION = 0x00000001;
     private const uint DWM_TNP_OPACITY = 0x00000004;
@@ -36,12 +35,18 @@ public partial class StageCardWindow : Window
     private nint _boundTargetHwnd;
     private StageAppGroup? _group;
     private bool _isDarkMode;
+    private GlassOpacityPreset _preset;
     private bool _isHovered;
     private double _baseLeft;
 
-    public StageCardWindow()
+    public StageCardWindow(DxgiBackdropSampler? sampler)
     {
         InitializeComponent();
+
+        if (sampler is not null)
+        {
+            CardGlass.AttachSampler(sampler);
+        }
 
         SourceInitialized += (_, _) =>
         {
@@ -76,16 +81,24 @@ public partial class StageCardWindow : Window
             }
         };
 
-        Closed += (_, _) => UnregisterThumbnail();
+        Closed += (_, _) =>
+        {
+            UnregisterThumbnail();
+            CardGlass.Dispose();
+        };
     }
 
     public event Action<StageAppGroup, bool>? CardClicked;
 
-    public void Bind(StageAppGroup group, double leftDip, double topDip, bool isDarkMode)
+    public void Bind(StageAppGroup group, double leftDip, double topDip, bool isDarkMode, GlassOpacityPreset preset)
     {
         _group = group;
         _isDarkMode = isDarkMode;
+        _preset = preset;
         _baseLeft = Math.Round(leftDip);
+
+        CardGlass.IsDarkMode = isDarkMode;
+        CardGlass.OpacityPreset = preset;
 
         BeginAnimation(LeftProperty, null);
         Left = _isHovered ? _baseLeft + 6 : _baseLeft;
@@ -93,8 +106,8 @@ public partial class StageCardWindow : Window
 
         AppNameText.Text = group.AppName;
         AppNameText.Foreground = Freeze(isDarkMode
-            ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF)
-            : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
+            ? Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF)
+            : Color.FromArgb(0xF6, 0x0F, 0x11, 0x17));
 
         if (group.WindowHandles.Count > 1)
         {
@@ -155,13 +168,19 @@ public partial class StageCardWindow : Window
 
     private void ApplySurfaceTint()
     {
-        CardSurface.Background = Freeze(_isHovered
-            ? (_isDarkMode ? Color.FromArgb(0x40, 0x2A, 0x2E, 0x3C) : Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF))
-            : (_isDarkMode ? Color.FromArgb(0x2A, 0x1A, 0x1D, 0x26) : Color.FromArgb(0x4E, 0xF8, 0xFA, 0xFF)));
+        // Subtle specular sheen & hover lift layered cleanly over real GPU LiquidGlassSurface
+        var sheen = new LinearGradientBrush(
+            _isHovered
+                ? (_isDarkMode ? Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF))
+                : (_isDarkMode ? Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF)),
+            Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF),
+            90);
+        sheen.Freeze();
+        CardSurface.Background = sheen;
 
         ThumbHost.Background = Freeze(_isDarkMode
-            ? Color.FromArgb(0x36, 0x0C, 0x0E, 0x14)
-            : Color.FromArgb(0x20, 0x00, 0x00, 0x00));
+            ? Color.FromArgb(0x2E, 0x0C, 0x0E, 0x14)
+            : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
     }
 
     private void ApplyDwmStyle()
@@ -173,10 +192,8 @@ public partial class StageCardWindow : Window
             DwmSetWindowAttribute(_selfHwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
             int corner = DWMWCP_ROUND;
             DwmSetWindowAttribute(_selfHwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
-            int backdrop = DWMSBT_TRANSIENTWINDOW;
-            DwmSetWindowAttribute(_selfHwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
 
-            // COLORREF is 0x00BBGGRR: highlight blue on hover, red on flashing alert, crisp subtle frost otherwise
+            // COLORREF is 0x00BBGGRR: macOS luminous white glass rim (blue on hover, red on alert)
             int borderColor;
             if (_isHovered)
             {
@@ -188,7 +205,7 @@ public partial class StageCardWindow : Window
             }
             else
             {
-                borderColor = _isDarkMode ? 0x00524E4C : 0x00DCD8D4;
+                borderColor = _isDarkMode ? 0x00787470 : 0x00FFFFFF;
             }
             DwmSetWindowAttribute(_selfHwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
         }
