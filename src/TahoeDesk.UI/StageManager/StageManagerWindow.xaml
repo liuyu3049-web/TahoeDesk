@@ -8,11 +8,13 @@
         ShowInTaskbar="False"
         ShowActivated="False"
         Topmost="True"
-        Width="166"
+        Width="188"
         SizeToContent="Height"
-        TextOptions.TextFormattingMode="Ideal"
-        TextOptions.TextRenderingMode="Grayscale">
-    <Border x:Name="StripContainer" Padding="8,6,8,6" Background="Transparent">
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType">
+    <Border x:Name="StripContainer" Padding="10,8,10,8" Background="Transparent">
         <StackPanel x:Name="GroupsStack" />
     </Border>
 </Window>

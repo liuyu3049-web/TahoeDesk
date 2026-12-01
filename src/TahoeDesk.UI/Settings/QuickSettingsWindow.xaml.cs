@@ -1,8 +1,10 @@
 using System;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Media;
 using TahoeDesk.Core.Config;
 using TahoeDesk.Core.Diagnostics;
@@ -13,10 +15,19 @@ namespace TahoeDesk.UI.Settings;
 
 public partial class QuickSettingsWindow : Window
 {
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
+    private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    private const int DWMWCP_ROUND = 2;
+    private const int DWMSBT_TRANSIENTWINDOW = 3; // Real-time Win11 Acrylic glass!
+
     private readonly Action<GlassSettings> _onUpdated;
     private readonly Action _onRestoreAndExit;
     private readonly Func<string?>? _onExportDiagnostics;
     private GlassSettings _current;
+    private bool _isDarkMode;
+    private nint _selfHwnd;
     private bool _loading = true;
 
     public QuickSettingsWindow(
@@ -27,14 +38,14 @@ public partial class QuickSettingsWindow : Window
         Action onRestoreAndExit,
         Func<string?>? onExportDiagnostics = null)
     {
+        _ = sampler;
         InitializeComponent();
         _current = settings;
+        _isDarkMode = isDarkMode;
         _onUpdated = onUpdated;
         _onRestoreAndExit = onRestoreAndExit;
         _onExportDiagnostics = onExportDiagnostics;
 
-        GlassBackdrop.AttachSampler(sampler);
-        GlassBackdrop.OpacityPreset = settings.OpacityPreset;
         ApplyWindowTheme(isDarkMode);
 
         SelectComboByTag(ThemeCombo, settings.Theme.ToString());
@@ -68,17 +79,30 @@ public partial class QuickSettingsWindow : Window
         VersionFooterText.Text = $"TahoeDesk v{DiagnosticsReportBuilder.AppVersion} · Liquid Glass Desktop Shell";
         _loading = false;
 
-        SourceInitialized += (_, _) => WindowInteropHelperEx.ExcludeFromCapture(new System.Windows.Interop.WindowInteropHelper(this).Handle);
-        Closed += (_, _) => GlassBackdrop.Dispose();
+        SourceInitialized += (_, _) =>
+        {
+            _selfHwnd = new WindowInteropHelper(this).Handle;
+            ApplyDwmAcrylic(_isDarkMode);
+        };
         MouseLeftButtonDown += (_, _) =>
         {
             try { DragMove(); } catch { }
         };
     }
 
+    /// <summary>
+    /// Keeps _current synced with runtime mutations (e.g., dragging Desktop Widgets or pinning Dock apps)
+    /// so toggling checkboxes in an open Settings window never reverts widget position or notes!
+    /// </summary>
+    public void SyncExternalSettings(GlassSettings latest)
+    {
+        _current = latest;
+    }
+
     private void ApplyWindowTheme(bool isDarkMode)
     {
-        GlassBackdrop.IsDarkMode = isDarkMode;
+        _isDarkMode = isDarkMode;
+        ApplyDwmAcrylic(isDarkMode);
 
         static SolidColorBrush Frozen(Color c)
         {
@@ -87,16 +111,35 @@ public partial class QuickSettingsWindow : Window
             return b;
         }
 
+        RootBackdropGrid.Background = Frozen(
+            isDarkMode ? Color.FromArgb(0x36, 0x18, 0x1A, 0x22) : Color.FromArgb(0x46, 0xF8, 0xFA, 0xFF));
         Resources["SettingsFgBrush"] = Frozen(
             isDarkMode ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["SettingsSubtleBrush"] = Frozen(
             isDarkMode ? Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x9E, 0x12, 0x13, 0x18));
         Resources["SettingsCardBgBrush"] = Frozen(
-            isDarkMode ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF));
+            isDarkMode ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x8A, 0xFF, 0xFF, 0xFF));
         Resources["SettingsCardBorderBrush"] = Frozen(
-            isDarkMode ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x26, 0x00, 0x00, 0x00));
+            isDarkMode ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0x00, 0x00, 0x00));
         Resources["SettingsCloseBgBrush"] = Frozen(
             isDarkMode ? Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+    }
+
+    private void ApplyDwmAcrylic(bool isDark)
+    {
+        if (_selfHwnd == 0) return;
+        try
+        {
+            int dark = isDark ? 1 : 0;
+            DwmSetWindowAttribute(_selfHwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+            int corner = DWMWCP_ROUND;
+            DwmSetWindowAttribute(_selfHwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+            int backdrop = DWMSBT_TRANSIENTWINDOW;
+            DwmSetWindowAttribute(_selfHwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+            int borderColor = isDark ? 0x004A4644 : 0x00D8D4D0;
+            DwmSetWindowAttribute(_selfHwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+        }
+        catch { }
     }
 
     private static void SelectComboByTag(ComboBox combo, string tag)
@@ -174,7 +217,6 @@ public partial class QuickSettingsWindow : Window
             _ => WindowInteropHelperEx.IsSystemDarkTheme()
         };
 
-        GlassBackdrop.OpacityPreset = _current.OpacityPreset;
         ApplyWindowTheme(resolvedDark);
         _onUpdated(_current);
     }
@@ -209,4 +251,7 @@ public partial class QuickSettingsWindow : Window
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
 }

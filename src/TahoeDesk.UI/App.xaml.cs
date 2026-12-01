@@ -795,6 +795,7 @@ public partial class App : Application
             _winKeyHook.WinDigitShortcutsEnabled = updated.EnableWinNumberDockHotkeys;
             _winKeyHook.MacAppSwitcherEnabled = updated.EnableMacAppSwitcher;
         }
+        _settingsWindow?.SyncExternalSettings(updated);
         SyncHotCornerConfig();
         SyncOptionalModules();
         _spotlightWindow?.ApplySettings(updated, isDark);
@@ -1242,6 +1243,7 @@ public partial class App : Application
         {
             try { _desktopWidgets.Close(); } catch { }
             _desktopWidgets = null;
+            ScheduleMemoryTrim();
         }
 
         // Stage Manager (0 bytes RAM when disabled)
@@ -1264,6 +1266,7 @@ public partial class App : Application
         {
             try { _stageManager.Close(); } catch { }
             _stageManager = null;
+            ScheduleMemoryTrim();
         }
 
         // macOS App Switcher (close & free when disabled)
@@ -1271,7 +1274,24 @@ public partial class App : Application
         {
             try { _appSwitcher.Close(); } catch { }
             _appSwitcher = null;
+            ScheduleMemoryTrim();
         }
+    }
+
+    private long _lastMemoryTrimMs;
+
+    private void ScheduleMemoryTrim()
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastMemoryTrimMs < 2000) return;
+        _lastMemoryTrimMs = now;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(1200).ConfigureAwait(false);
+            if (_cleanedUp) return;
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+            try { SetProcessWorkingSetSize(GetCurrentProcess(), new nint(-1), new nint(-1)); } catch { }
+        });
     }
 
     private void HandleAltTabStep(bool reverse)
@@ -1301,8 +1321,9 @@ public partial class App : Application
         Dispatcher.InvokeAsync(() =>
         {
             if (_cleanedUp || _shells.Count == 0) return;
+            var primary = _shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells[0];
             _volumeHud ??= new VolumeHudWindow();
-            _volumeHud.ShowVolume(GetCursorMonitor(), percent, isMuted, ResolveIsDarkMode(_settings));
+            _volumeHud.ShowVolume(primary.Monitor, percent, isMuted, ResolveIsDarkMode(_settings));
         });
     }
 
@@ -1384,6 +1405,11 @@ public partial class App : Application
                 Shutdown(0);
             },
             ExportDiagnosticsReport);
+        _settingsWindow.Closed += (_, _) =>
+        {
+            _settingsWindow = null;
+            ScheduleMemoryTrim();
+        };
         _settingsWindow.Show();
     }
 

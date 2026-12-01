@@ -1,12 +1,11 @@
 <Window x:Class="TahoeDesk.UI.Settings.QuickSettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:glass="clr-namespace:TahoeDesk.UI.Glass"
         Title="TahoeDesk 设置"
-        Width="464"
-        Height="596"
+        Width="454"
+        Height="584"
         WindowStyle="None"
-        AllowsTransparency="True"
+        AllowsTransparency="False"
         Background="Transparent"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
@@ -14,14 +13,15 @@
         TextOptions.TextRenderingMode="ClearType"
         UseLayoutRounding="True"
         Topmost="True">
-    <Grid>
-        <glass:LiquidGlassSurface x:Name="GlassBackdrop"
-                                  CornerRadius="20"
-                                  ShadowPadding="16"
-                                  IsOverlayCard="True"
-                                  IsDarkMode="True" />
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0"
+                      GlassFrameThickness="-1"
+                      ResizeBorderThickness="0"
+                      UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
 
-        <DockPanel Margin="32,28,32,26">
+    <Grid x:Name="RootBackdropGrid">
+        <DockPanel Margin="22,18,22,18">
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
                 <TextBlock Text="系统设置 · TahoeDesk"
                            FontSize="16"
@@ -296,7 +296,7 @@
                                       Unchecked="OnSettingChanged" />
 
                             <CheckBox x:Name="MacAppSwitcherCheck"
-                                      Content="启用 macOS 风格应用切换器（接管 Alt+Tab，支持 Q 关闭 / H 隐藏）"
+                                      Content="macOS 应用切换器（Alt+Tab，Q 关闭 / H 隐藏）"
                                       Foreground="{DynamicResource SettingsFgBrush}"
                                       Checked="OnSettingChanged"
                                       Unchecked="OnSettingChanged" />

@@ -971,11 +971,9 @@ public partial class DockWindow : Window
 
         _previewWindow ??= CreatePreviewWindow();
 
-        var source = PresentationSource.FromVisual(this);
-        double dpi = source?.CompositionTarget?.TransformToDevice.M11 ?? _monitor.DpiScale;
-        Point canvasOriginPx = IconsCanvas.PointToScreen(new Point(0, 0));
-        double anchorCenterXDip = (canvasOriginPx.X / dpi) + centerCanvasX;
-        double anchorTopYDip = (canvasOriginPx.Y / dpi) + Math.Max(0, topCanvasY);
+        Point relToWin = IconsCanvas.TransformToAncestor(this).Transform(new Point(centerCanvasX, Math.Max(0, topCanvasY)));
+        double anchorCenterXDip = Left + relToWin.X;
+        double anchorTopYDip = Top + relToWin.Y;
 
         BitmapSource? icon = !string.IsNullOrWhiteSpace(model.TargetPath)
             ? SharedIconCache.GetOrExtract(model.TargetPath, 64)

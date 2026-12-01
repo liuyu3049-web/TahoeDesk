@@ -72,9 +72,10 @@ public partial class NotificationCenterWindow : Window
         double topDip = monitor.Bounds.Top / monitor.DpiScale;
         double heightDip = monitor.Bounds.Height / monitor.DpiScale;
 
-        Left = rightDip - Width;
-        Top = topDip + menuBarHeightDip + 2;
-        Height = Math.Max(420, heightDip - menuBarHeightDip - 86);
+        Left = Math.Round(rightDip - Width);
+        Top = Math.Round(topDip + menuBarHeightDip + 2);
+        MaxHeight = Math.Max(420, heightDip - menuBarHeightDip - 86);
+        NotificationsScroll.MaxHeight = Math.Max(180, MaxHeight - 295);
 
         SlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
         BeginAnimation(OpacityProperty, null);
@@ -146,15 +147,14 @@ public partial class NotificationCenterWindow : Window
                 Background = cardBg,
                 BorderBrush = cardBorder,
                 BorderThickness = new Thickness(0.8),
-                Padding = new Thickness(16, 30, 16, 30),
+                Padding = new Thickness(14, 14, 14, 14),
                 Child = new StackPanel
                 {
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Children =
                     {
-                        new TextBlock { Text = "🔔", FontSize = 24, HorizontalAlignment = HorizontalAlignment.Center, Opacity = 0.65, Margin = new Thickness(0, 0, 0, 6) },
-                        new TextBlock { Text = "暂无未读通知", FontSize = 13, FontWeight = FontWeights.Medium, FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"), Foreground = fg, HorizontalAlignment = HorizontalAlignment.Center },
-                        new TextBlock { Text = "Antigravity、Codex、微信等新消息将自动汇总于此", FontSize = 11, FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"), Foreground = subtle, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center }
+                        new TextBlock { Text = "暂无未读通知", FontSize = 13, FontWeight = FontWeights.SemiBold, FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"), Foreground = fg, HorizontalAlignment = HorizontalAlignment.Center },
+                        new TextBlock { Text = "Antigravity、Codex、微信等新消息将自动汇总于此", FontSize = 11, FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"), Foreground = subtle, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center }
                     }
                 }
             });

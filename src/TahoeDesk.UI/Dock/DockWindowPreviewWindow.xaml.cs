@@ -118,26 +118,30 @@ public partial class DockWindowPreviewWindow : Window, IDisposable
 
         if (!IsVisible)
         {
-            Opacity = 1;
+            Opacity = 0;
             Show();
         }
         ApplyDwmGlassChrome(isDarkMode);
         UpdateLayout();
 
-        double w = ActualWidth > 10 ? ActualWidth : (maxCards * 204 + 20);
-        double h = ActualHeight > 10 ? ActualHeight : 162;
-
         double monLeftDip = monitor.Bounds.Left / monitor.DpiScale;
         double monRightDip = monitor.Bounds.Right / monitor.DpiScale;
         double monTopDip = monitor.Bounds.Top / monitor.DpiScale;
 
-        double targetLeft = Math.Clamp(anchorCenterXDip - w * 0.5, monLeftDip + 10, Math.Max(monLeftDip + 10, monRightDip - w - 10));
-        double targetTop = Math.Max(monTopDip + 36, anchorTopYDip - h - 10);
+        void PositionAndBind()
+        {
+            if (!IsVisible) return;
+            UpdateLayout();
+            double w = ActualWidth > 10 ? ActualWidth : (maxCards * 204 + 16);
+            double h = ActualHeight > 10 ? ActualHeight : 156;
+            Left = Math.Round(Math.Clamp(anchorCenterXDip - w * 0.5, monLeftDip + 10, Math.Max(monLeftDip + 10, monRightDip - w - 10)));
+            Top = Math.Round(Math.Max(monTopDip + 36, anchorTopYDip - h - 10));
+            Opacity = 1;
+            BindAllDwmThumbnails();
+        }
 
-        Left = targetLeft;
-        Top = targetTop;
-
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, BindAllDwmThumbnails);
+        PositionAndBind();
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, PositionAndBind);
     }
 
     public void ScheduleHide()
@@ -302,8 +306,12 @@ public partial class DockWindowPreviewWindow : Window, IDisposable
         foreach (var slot in _activeThumbs)
         {
             if (slot.TargetHwnd == 0 || !IsWindow(slot.TargetHwnd)) continue;
-            if (DwmRegisterThumbnail(_selfHwnd, slot.TargetHwnd, out nint hThumb) != 0 || hThumb == 0) continue;
-            slot.ThumbHandle = hThumb;
+            nint hThumb = slot.ThumbHandle;
+            if (hThumb == 0)
+            {
+                if (DwmRegisterThumbnail(_selfHwnd, slot.TargetHwnd, out hThumb) != 0 || hThumb == 0) continue;
+                slot.ThumbHandle = hThumb;
+            }
 
             try
             {

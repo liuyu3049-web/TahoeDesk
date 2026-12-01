@@ -96,8 +96,9 @@ public partial class ControlCenterPopup : Popup
     }
 
     /// <summary>
-    /// Cold-warms CoreAudio COM, DDC/CI brightness, WinRT Radio, and WinRT SMTC on background threads
-    /// shortly after startup so the VERY FIRST click on Control Center opens instantaneously (0ms UI block).
+    /// Lightweight background prewarm of native Audio &amp; Brightness only (~0.1 MB)
+    /// without eagerly loading heavy WinRT Radio/SMTC assemblies at startup (~15 MB saved!).
+    /// Radio &amp; Media refresh asynchronously off the UI thread on open so first open stays 0ms instant.
     /// </summary>
     public void PrewarmInBackground()
     {
@@ -108,8 +109,6 @@ public partial class ControlCenterPopup : Popup
         {
             var audioTask = Task.Run(() => _audio.GetState());
             var brightTask = Task.Run(() => _brightness.TryGetBrightness(out int b) ? b : -1);
-            var radioTask = Task.Run(() => _radio.GetStateAsync());
-            var mediaTask = Task.Run(() => _media.GetCurrentMediaAsync());
 
             try { _cachedAudio = await audioTask.ConfigureAwait(false); } catch { }
             try
@@ -119,8 +118,6 @@ public partial class ControlCenterPopup : Popup
                 if (b >= 0) _cachedBrightness = b;
             }
             catch { }
-            try { _radioState = await radioTask.ConfigureAwait(false); } catch { }
-            try { _cachedMedia = await mediaTask.ConfigureAwait(false); } catch { }
         });
     }
 

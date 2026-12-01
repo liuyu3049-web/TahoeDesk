@@ -289,6 +289,22 @@ public partial class MenuBarWindow : Window
 
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
+        if (msg == 0x020A /* WM_MOUSEWHEEL */)
+        {
+            int xPx = (short)(lParam.ToInt64() & 0xFFFF);
+            int yPx = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+            if (IsScreenPointOverElement(ControlCenterButton, xPx, yPx)
+                || IsScreenPointOverElement(WifiBarButton, xPx, yPx)
+                || IsScreenPointOverElement(BatteryButton, xPx, yPx))
+            {
+                short wheelDelta = unchecked((short)((wParam.ToInt64() >> 16) & 0xFFFF));
+                int step = wheelDelta > 0 ? 4 : -4;
+                _ = System.Threading.Tasks.Task.Run(() => _audioQuickControl.StepVolumePercent(step));
+                handled = true;
+                return 0;
+            }
+        }
+
         if (_hotkeyManager is not null && _hotkeyManager.ProcessWndProc(msg, wParam))
         {
             handled = true;
@@ -882,6 +898,21 @@ public partial class MenuBarWindow : Window
         e.Handled = true;
         int delta = e.Delta > 0 ? 4 : -4;
         _ = System.Threading.Tasks.Task.Run(() => _audioQuickControl.StepVolumePercent(delta));
+    }
+
+    private static bool IsScreenPointOverElement(FrameworkElement? el, int screenXPx, int screenYPx)
+    {
+        if (el is null || !el.IsVisible || el.ActualWidth < 2 || el.ActualHeight < 2) return false;
+        try
+        {
+            Point tl = el.PointToScreen(new Point(0, 0));
+            Point br = el.PointToScreen(new Point(el.ActualWidth, el.ActualHeight));
+            return screenXPx >= tl.X - 4 && screenXPx <= br.X + 4 && screenYPx >= tl.Y - 4 && screenYPx <= br.Y + 4;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void LaunchUri(string uri)

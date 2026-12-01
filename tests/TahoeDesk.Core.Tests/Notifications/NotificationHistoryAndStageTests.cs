@@ -53,7 +53,7 @@ public sealed class NotificationHistoryAndStageTests
         Assert.True(groups[0].IsFlashing);
         Assert.Single(groups[0].WindowHandles);
 
-        Assert.Equal("Microsoft Edge", groups[1].AppName);
+        Assert.Equal("Edge", groups[1].AppName);
         Assert.Equal(2, groups[1].WindowHandles.Count);
     }
 

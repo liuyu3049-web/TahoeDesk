@@ -64,7 +64,13 @@ public static class StageManagerCoordinator
             if (result.Count >= maxGroups) break;
             var wins = grouped[key];
             var lead = wins[0];
-            string appName = string.IsNullOrWhiteSpace(lead.AppDisplayName) ? lead.Title : lead.AppDisplayName;
+            string procStem = string.IsNullOrWhiteSpace(lead.ExecutablePath)
+                ? string.Empty
+                : System.IO.Path.GetFileNameWithoutExtension(lead.ExecutablePath);
+            string resolved = TahoeDesk.Core.MenuEngine.FriendlyAppNameResolver.Resolve(procStem, lead.ClassName, lead.Title);
+            string appName = !string.IsNullOrWhiteSpace(resolved) && !string.Equals(resolved, procStem, StringComparison.OrdinalIgnoreCase)
+                ? resolved
+                : (string.IsNullOrWhiteSpace(lead.AppDisplayName) ? lead.Title : lead.AppDisplayName);
             string title = string.IsNullOrWhiteSpace(lead.Title) ? appName : lead.Title;
             result.Add(new StageAppGroup(
                 key,

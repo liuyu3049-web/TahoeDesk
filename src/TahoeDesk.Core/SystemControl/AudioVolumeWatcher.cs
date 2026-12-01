@@ -13,6 +13,7 @@ public sealed class AudioVolumeWatcher : IDisposable
     private const int EDataFlowRender = 0;
     private const int ERoleMultimedia = 1;
     private const uint ClsCtxAll = 23;
+    private static readonly Guid ClsidMMDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
     private static readonly Guid IidIAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
 
     private readonly object _gate = new();
@@ -32,7 +33,9 @@ public sealed class AudioVolumeWatcher : IDisposable
             if (_disposed || _enumerator is not null) return;
             try
             {
-                _enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCoClass();
+                var enumType = Type.GetTypeFromCLSID(ClsidMMDeviceEnumerator);
+                _enumerator = enumType is not null ? Activator.CreateInstance(enumType) as IMMDeviceEnumerator : null;
+                if (_enumerator is null) return;
                 _volumeCallback = new VolumeCallbackImpl(OnVolumeNotify);
                 _deviceCallback = new DeviceNotificationImpl(OnDefaultDeviceChanged);
                 _enumerator.RegisterEndpointNotificationCallback(_deviceCallback);
@@ -125,7 +128,6 @@ public sealed class AudioVolumeWatcher : IDisposable
         {
             try { _enumerator.UnregisterEndpointNotificationCallback(_deviceCallback); } catch { }
         }
-        ReleaseCom(_enumerator);
         _enumerator = null;
         _volumeCallback = null;
         _deviceCallback = null;

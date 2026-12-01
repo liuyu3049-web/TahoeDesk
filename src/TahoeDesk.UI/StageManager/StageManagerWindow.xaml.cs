@@ -1,31 +1,37 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using TahoeDesk.Core.Discovery;
 using TahoeDesk.Core.Shell;
+using TahoeDesk.UI.Dock;
 using TahoeDesk.UI.Glass;
 
 namespace TahoeDesk.UI.StageManager;
 
 /// <summary>
-/// Optional macOS Stage Manager left-edge workspace strip.
-/// Clicking a card switches smoothly to that app group (minimizing the previous foreground app);
-/// Shift+Clicking adds that app to the current active stage without minimizing the current app.
+/// Authentic macOS Stage Manager / Atrium Desktop left-edge live miniature window strip.
+/// Renders stacked rounded window preview cards with overlapping bottom-left app icon badges,
+/// captured asynchronously off the UI thread with short-lived caching (0 bytes when disabled).
 /// </summary>
 public partial class StageManagerWindow : Window
 {
     private const int SW_MINIMIZE = 6;
 
+    private readonly Dictionary<nint, (BitmapSource Thumb, long CapturedMs)> _thumbCache = new();
     private MonitorContext _monitor;
     private bool _isDarkMode;
     private nint _lastForegroundHwnd;
     private IReadOnlyList<WindowInfo> _lastWindows = [];
     private string _lastSignature = string.Empty;
+    private int _renderVersion;
 
     public StageManagerWindow(MonitorContext monitor, bool isDarkMode)
     {
@@ -38,6 +44,8 @@ public partial class StageManagerWindow : Window
             var hwnd = new WindowInteropHelper(this).Handle;
             WindowInteropHelperEx.ApplyShellOverlayStyles(hwnd);
         };
+
+        Closed += (_, _) => _thumbCache.Clear();
     }
 
     public void UpdateMonitorAndTheme(MonitorContext monitor, bool isDarkMode)
@@ -54,129 +62,276 @@ public partial class StageManagerWindow : Window
         _lastWindows = windows;
         _lastForegroundHwnd = foregroundHwnd;
 
-        var groups = StageManagerCoordinator.BuildSideGroups(windows, foregroundHwnd, maxGroups: 5);
-        string sig = string.Join("|", System.Linq.Enumerable.Select(groups, g => $"{g.GroupKey}:{g.WindowHandles.Count}:{(g.IsFlashing ? 1 : 0)}"));
+        var groups = StageManagerCoordinator.BuildSideGroups(windows, foregroundHwnd, maxGroups: 4);
+        string sig = string.Join("|", groups.Select(g => $"{g.GroupKey}:{g.WindowHandles.Count}:{(g.IsFlashing ? 1 : 0)}"));
         if (string.Equals(sig, _lastSignature, StringComparison.Ordinal))
         {
             return;
         }
         _lastSignature = sig;
 
-        GroupsStack.Children.Clear();
+        // Prune dead handles from thumbnail cache
+        var liveHwnds = new HashSet<nint>(windows.Select(w => w.Hwnd));
+        foreach (var dead in _thumbCache.Keys.Where(h => !liveHwnds.Contains(h)).ToList())
+        {
+            _thumbCache.Remove(dead);
+        }
+
         if (groups.Count == 0)
         {
+            GroupsStack.Children.Clear();
             if (IsVisible) Hide();
             return;
         }
 
-        var cardBg = new LinearGradientBrush(
-            _isDarkMode ? Color.FromArgb(0xC4, 0x22, 0x25, 0x32) : Color.FromArgb(0xD8, 0xFA, 0xFB, 0xFF),
-            _isDarkMode ? Color.FromArgb(0xB4, 0x16, 0x19, 0x24) : Color.FromArgb(0xC8, 0xE8, 0xEE, 0xF7),
-            90);
-        cardBg.Freeze();
-        var cardHover = Freeze(_isDarkMode ? Color.FromArgb(0xDC, 0x30, 0x36, 0x48) : Color.FromArgb(0xEC, 0xFF, 0xFF, 0xFF));
-        var cardBorder = Freeze(_isDarkMode ? Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x34, 0x00, 0x00, 0x00));
-        var fg = Freeze(_isDarkMode ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
-        var subtle = Freeze(_isDarkMode ? Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x88, 0x12, 0x13, 0x18));
+        int ver = ++_renderVersion;
+        RenderGroupCards(groups);
 
-        foreach (var g in groups)
+        // Capture fresh window thumbnails asynchronously off the UI thread so Stage Manager stays 120fps smooth
+        _ = Task.Run(() =>
         {
-            var dock = new DockPanel { LastChildFill = true };
+            long now = Environment.TickCount64;
+            bool anyNew = false;
+            var captured = new List<(nint Hwnd, BitmapSource Thumb)>();
 
-            if (g.WindowHandles.Count > 1)
+            foreach (var g in groups)
             {
-                var countPill = new Border
+                if (g.WindowHandles.Count == 0) continue;
+                nint leadHwnd = g.WindowHandles[0];
+                lock (_thumbCache)
                 {
-                    CornerRadius = new CornerRadius(7),
-                    Padding = new Thickness(5, 1, 5, 1),
-                    Background = Freeze(Color.FromArgb(0xCC, 0x0A, 0x84, 0xFF)),
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(4, 0, 0, 0),
-                    Child = new TextBlock
+                    if (_thumbCache.TryGetValue(leadHwnd, out var cached) && (now - cached.CapturedMs) < 6000)
                     {
-                        Text = g.WindowHandles.Count.ToString(),
-                        FontSize = 9.5,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = Brushes.White
+                        continue;
                     }
-                };
-                DockPanel.SetDock(countPill, System.Windows.Controls.Dock.Right);
-                dock.Children.Add(countPill);
-            }
+                }
 
-            if (!string.IsNullOrWhiteSpace(g.ExecutablePath))
-            {
-                var bmp = SharedIconCache.GetOrExtract(g.ExecutablePath, 64);
-                if (bmp is not null)
+                var snap = WindowThumbnailCapturer.CaptureThumbnail(leadHwnd, targetWidth: 224, targetHeight: 136);
+                if (snap is not null)
                 {
-                    var img = new Image
-                    {
-                        Source = bmp,
-                        Width = 28,
-                        Height = 28,
-                        Stretch = Stretch.Uniform,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(0, 0, 8, 0)
-                    };
-                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                    DockPanel.SetDock(img, System.Windows.Controls.Dock.Left);
-                    dock.Children.Add(img);
+                    captured.Add((leadHwnd, snap));
+                    anyNew = true;
                 }
             }
 
-            var texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            texts.Children.Add(new TextBlock
+            if (anyNew)
             {
-                Text = g.AppName,
-                FontSize = 11.8,
-                FontWeight = FontWeights.SemiBold,
-                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
-                Foreground = fg,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            texts.Children.Add(new TextBlock
-            {
-                Text = g.PrimaryTitle,
-                FontSize = 10,
-                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
-                Foreground = subtle,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 2, 0, 0)
-            });
-            dock.Children.Add(texts);
+                lock (_thumbCache)
+                {
+                    long ts = Environment.TickCount64;
+                    foreach (var (h, t) in captured) _thumbCache[h] = (t, ts);
+                }
 
-            var card = new Border
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (ver == _renderVersion && IsVisible)
+                    {
+                        RenderGroupCards(groups);
+                    }
+                });
+            }
+        });
+    }
+
+    private void RenderGroupCards(IReadOnlyList<StageAppGroup> groups)
+    {
+        GroupsStack.Children.Clear();
+
+        var frameBg = new LinearGradientBrush(
+            _isDarkMode ? Color.FromArgb(0xCC, 0x26, 0x2A, 0x36) : Color.FromArgb(0xDC, 0xF8, 0xFA, 0xFF),
+            _isDarkMode ? Color.FromArgb(0xBC, 0x18, 0x1B, 0x25) : Color.FromArgb(0xCC, 0xE6, 0xEC, 0xF5),
+            90);
+        frameBg.Freeze();
+        var stackBackBg = Freeze(_isDarkMode ? Color.FromArgb(0x90, 0x1C, 0x20, 0x2C) : Color.FromArgb(0xA8, 0xE2, 0xE8, 0xF2));
+        var cardBorder = Freeze(_isDarkMode ? Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x40, 0x00, 0x00, 0x00));
+        var flashBorder = Freeze(Color.FromRgb(0xFF, 0x45, 0x3A));
+        var badgeHalo = Freeze(_isDarkMode ? Color.FromArgb(0xEE, 0x26, 0x2A, 0x36) : Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF));
+        var captionBg = Freeze(_isDarkMode ? Color.FromArgb(0xB8, 0x12, 0x14, 0x1C) : Color.FromArgb(0xD4, 0xFF, 0xFF, 0xFF));
+        var fg = Freeze(_isDarkMode ? Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
+
+        foreach (var g in groups)
+        {
+            BitmapSource? thumb = null;
+            if (g.WindowHandles.Count > 0)
             {
-                CornerRadius = new CornerRadius(14),
-                Background = cardBg,
-                BorderBrush = g.IsFlashing ? Freeze(Color.FromRgb(0xFF, 0x45, 0x3A)) : cardBorder,
-                BorderThickness = new Thickness(g.IsFlashing ? 1.4 : 0.9),
-                Padding = new Thickness(10, 9, 10, 9),
-                Margin = new Thickness(0, 0, 0, 8),
+                lock (_thumbCache)
+                {
+                    if (_thumbCache.TryGetValue(g.WindowHandles[0], out var cached))
+                    {
+                        thumb = cached.Thumb;
+                    }
+                }
+            }
+
+            BitmapSource? iconBmp = !string.IsNullOrWhiteSpace(g.ExecutablePath)
+                ? SharedIconCache.GetOrExtract(g.ExecutablePath, 64)
+                : null;
+
+            var slotRoot = new Grid
+            {
+                Width = 164,
+                Height = 104,
+                Margin = new Thickness(0, 0, 0, 12),
                 Cursor = Cursors.Hand,
-                ToolTip = $"{g.AppName}（点击切换工作区，Shift+点击加入当前台前）",
-                Child = dock
+                ToolTip = $"{g.AppName} — {g.PrimaryTitle}\n点击切换工作区 · Shift+点击并入当前台前"
             };
-            card.Effect = new System.Windows.Media.Effects.DropShadowEffect
+
+            // Stacked shadow back-card when app has 2+ windows (authentic macOS Stage Manager pile!)
+            if (g.WindowHandles.Count > 1)
             {
-                BlurRadius = 14,
-                ShadowDepth = 3,
-                Opacity = 0.25,
+                var backCard = new Border
+                {
+                    Width = 148,
+                    Height = 86,
+                    CornerRadius = new CornerRadius(11),
+                    Background = stackBackBg,
+                    BorderBrush = cardBorder,
+                    BorderThickness = new Thickness(0.8),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 0, 2, 0)
+                };
+                slotRoot.Children.Add(backCard);
+            }
+
+            // Shadow layer ONLY (sibling of content so text & thumbnails stay razor-sharp!)
+            var shadowHost = new Border
+            {
+                Width = 154,
+                Height = 92,
+                CornerRadius = new CornerRadius(12),
+                Background = frameBg,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(4, 0, 0, 4)
+            };
+            shadowHost.Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                BlurRadius = 16,
+                ShadowDepth = 4,
+                Opacity = 0.34,
                 Color = Colors.Black
             };
+            slotRoot.Children.Add(shadowHost);
 
-            card.MouseEnter += (_, _) => card.Background = cardHover;
-            card.MouseLeave += (_, _) => card.Background = cardBg;
+            // Miniature window preview card
+            var previewGrid = new Grid();
+            if (thumb is not null)
+            {
+                var img = new Image
+                {
+                    Source = thumb,
+                    Stretch = Stretch.UniformToFill
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                previewGrid.Children.Add(img);
+            }
+            else if (iconBmp is not null)
+            {
+                var centerIcon = new Image
+                {
+                    Source = iconBmp,
+                    Width = 38,
+                    Height = 38,
+                    Stretch = Stretch.Uniform,
+                    Opacity = 0.85,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                RenderOptions.SetBitmapScalingMode(centerIcon, BitmapScalingMode.HighQuality);
+                previewGrid.Children.Add(centerIcon);
+            }
+
+            // Bottom subtle glass app-name pill
+            var captionPill = new Border
+            {
+                Background = captionBg,
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(7, 2, 7, 2),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(34, 0, 6, 6),
+                Child = new TextBlock
+                {
+                    Text = g.WindowHandles.Count > 1 ? $"{g.AppName} ({g.WindowHandles.Count})" : g.AppName,
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+                    Foreground = fg,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                }
+            };
+            previewGrid.Children.Add(captionPill);
+
+            var previewClipBorder = new Border
+            {
+                Width = 154,
+                Height = 92,
+                CornerRadius = new CornerRadius(12),
+                BorderBrush = g.IsFlashing ? flashBorder : cardBorder,
+                BorderThickness = new Thickness(g.IsFlashing ? 1.6 : 1.0),
+                ClipToBounds = true,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(4, 0, 0, 4),
+                Child = previewGrid
+            };
+            slotRoot.Children.Add(previewClipBorder);
+
+            // Signature macOS overlapping bottom-left App Icon badge
+            if (iconBmp is not null)
+            {
+                var badgeIcon = new Image
+                {
+                    Source = iconBmp,
+                    Width = 24,
+                    Height = 24,
+                    Stretch = Stretch.Uniform
+                };
+                RenderOptions.SetBitmapScalingMode(badgeIcon, BitmapScalingMode.HighQuality);
+
+                var badge = new Border
+                {
+                    Width = 30,
+                    Height = 30,
+                    CornerRadius = new CornerRadius(8),
+                    Background = badgeHalo,
+                    BorderBrush = cardBorder,
+                    BorderThickness = new Thickness(0.8),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 0, 0),
+                    Child = badgeIcon
+                };
+                slotRoot.Children.Add(badge);
+            }
+
+            // Smooth hover lift transform (GPU-only, zero layout pass!)
+            var scale = new ScaleTransform(1.0, 1.0);
+            slotRoot.RenderTransformOrigin = new Point(0.5, 0.5);
+            slotRoot.RenderTransform = scale;
+            slotRoot.MouseEnter += (_, _) =>
+            {
+                scale.ScaleX = 1.045;
+                scale.ScaleY = 1.045;
+                previewClipBorder.BorderBrush = Freeze(Color.FromRgb(0x0A, 0x84, 0xFF));
+            };
+            slotRoot.MouseLeave += (_, _) =>
+            {
+                scale.ScaleX = 1.0;
+                scale.ScaleY = 1.0;
+                previewClipBorder.BorderBrush = g.IsFlashing ? flashBorder : cardBorder;
+            };
 
             var groupCopy = g;
-            card.MouseLeftButtonUp += (_, e) =>
+            slotRoot.MouseLeftButtonUp += (_, e) =>
             {
                 e.Handled = true;
                 bool keepCurrent = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
                 SwitchToGroup(groupCopy, keepCurrent);
             };
 
-            GroupsStack.Children.Add(card);
+            GroupsStack.Children.Add(slotRoot);
         }
 
         if (!IsVisible) Show();
@@ -188,7 +343,7 @@ public partial class StageManagerWindow : Window
     {
         if (!keepCurrentStage && _lastForegroundHwnd != 0)
         {
-            var fgInfo = System.Linq.Enumerable.FirstOrDefault(_lastWindows, w => w.Hwnd == _lastForegroundHwnd);
+            var fgInfo = _lastWindows.FirstOrDefault(w => w.Hwnd == _lastForegroundHwnd);
             string? fgKey = fgInfo is not null ? StageManagerCoordinator.ResolveGroupKey(fgInfo) : null;
             if (!string.IsNullOrEmpty(fgKey) && !string.Equals(fgKey, targetGroup.GroupKey, StringComparison.OrdinalIgnoreCase))
             {
@@ -203,7 +358,6 @@ public partial class StageManagerWindow : Window
             }
         }
 
-        // Restore all windows of the chosen app group, activating the primary one last so it has focus
         for (int i = targetGroup.WindowHandles.Count - 1; i >= 0; i--)
         {
             WindowTracker.ActivateWindow(targetGroup.WindowHandles[i]);
@@ -216,9 +370,9 @@ public partial class StageManagerWindow : Window
         double monTop = _monitor.Bounds.Top / _monitor.DpiScale;
         double monH = _monitor.Bounds.Height / _monitor.DpiScale;
 
-        double h = ActualHeight > 40 ? ActualHeight : 260;
-        Left = monLeft + 4;
-        Top = Math.Max(monTop + 40, monTop + (monH - h) * 0.45);
+        double h = ActualHeight > 40 ? ActualHeight : 320;
+        Left = Math.Round(monLeft + 4);
+        Top = Math.Round(Math.Max(monTop + 40, monTop + (monH - h) * 0.44));
     }
 
     private static SolidColorBrush Freeze(Color c)

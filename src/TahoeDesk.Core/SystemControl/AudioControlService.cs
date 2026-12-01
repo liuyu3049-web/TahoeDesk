@@ -24,6 +24,8 @@ public sealed class AudioControlService
     private const uint ClsCtxAll = 23;
     private const int AudioSessionStateExpired = 2;
 
+    private static readonly Guid ClsidMMDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
+    private static readonly Guid ClsidPolicyConfigClient = new("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9");
     private static readonly Guid IidIAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
     private static readonly Guid IidIAudioSessionManager2 = new("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
     private static readonly Guid PkeyDeviceFriendlyNameFmt = new("A45C254E-DF1C-4EFD-8020-67D146A850E0");
@@ -34,6 +36,18 @@ public sealed class AudioControlService
     /// so the floating macOS Volume HUD does not redundantly pop over the open Control Center.
     /// </summary>
     public static readonly Guid InternalControlCenterContext = new("7A40E5D1-5C12-4F8B-9A41-92F0C47B6A01");
+
+    private static IMMDeviceEnumerator? CreateEnumerator()
+    {
+        var type = Type.GetTypeFromCLSID(ClsidMMDeviceEnumerator);
+        return type is not null ? Activator.CreateInstance(type) as IMMDeviceEnumerator : null;
+    }
+
+    private static IPolicyConfig? CreatePolicyConfig()
+    {
+        var type = Type.GetTypeFromCLSID(ClsidPolicyConfigClient);
+        return type is not null ? Activator.CreateInstance(type) as IPolicyConfig : null;
+    }
 
     public AudioState GetState()
     {
@@ -98,7 +112,8 @@ public sealed class AudioControlService
         IMMDeviceCollection? collection = null;
         try
         {
-            enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCoClass();
+            enumerator = CreateEnumerator();
+            if (enumerator is null) return results;
             string defaultId = string.Empty;
             if (enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleMultimedia, out defaultDev) == 0 && defaultDev is not null)
             {
@@ -164,17 +179,16 @@ public sealed class AudioControlService
         {
             ReleaseCom(collection);
             ReleaseCom(defaultDev);
-            ReleaseCom(enumerator);
         }
     }
 
     public bool SetDefaultOutputDevice(string deviceId)
     {
         if (string.IsNullOrWhiteSpace(deviceId)) return false;
-        IPolicyConfig? policy = null;
         try
         {
-            policy = (IPolicyConfig)new PolicyConfigClientCoClass();
+            var policy = CreatePolicyConfig();
+            if (policy is null) return false;
             int hr0 = policy.SetDefaultEndpoint(deviceId, ERoleConsole);
             int hr1 = policy.SetDefaultEndpoint(deviceId, ERoleMultimedia);
             int hr2 = policy.SetDefaultEndpoint(deviceId, ERoleCommunications);
@@ -183,10 +197,6 @@ public sealed class AudioControlService
         catch
         {
             return false;
-        }
-        finally
-        {
-            ReleaseCom(policy);
         }
     }
 
@@ -197,10 +207,11 @@ public sealed class AudioControlService
         IMMDevice? device = null;
         IAudioSessionManager2? mgr = null;
         IAudioSessionEnumerator? sessionEnum = null;
+        uint selfPid = (uint)Environment.ProcessId;
         try
         {
-            enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCoClass();
-            if (enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleMultimedia, out device) != 0 || device is null)
+            enumerator = CreateEnumerator();
+            if (enumerator is null || enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleMultimedia, out device) != 0 || device is null)
             {
                 return [];
             }
@@ -228,7 +239,7 @@ public sealed class AudioControlService
 
                     bool isSys = ctrl2.IsSystemSoundsSession() == 0;
                     ctrl2.GetProcessId(out uint pid);
-                    if (!isSys && pid == 0) continue;
+                    if (!isSys && (pid == 0 || pid == selfPid)) continue;
 
                     simpleVol.GetMasterVolume(out float scalar);
                     simpleVol.GetMute(out bool muted);
@@ -283,7 +294,6 @@ public sealed class AudioControlService
             ReleaseCom(sessionEnum);
             ReleaseCom(mgr);
             ReleaseCom(device);
-            ReleaseCom(enumerator);
         }
     }
 
@@ -317,8 +327,8 @@ public sealed class AudioControlService
         bool any = false;
         try
         {
-            enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCoClass();
-            if (enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleMultimedia, out device) != 0 || device is null)
+            enumerator = CreateEnumerator();
+            if (enumerator is null || enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleMultimedia, out device) != 0 || device is null)
             {
                 return false;
             }
@@ -364,7 +374,6 @@ public sealed class AudioControlService
             ReleaseCom(sessionEnum);
             ReleaseCom(mgr);
             ReleaseCom(device);
-            ReleaseCom(enumerator);
         }
     }
 
@@ -375,8 +384,8 @@ public sealed class AudioControlService
         IAudioEndpointVolume? endpoint = null;
         try
         {
-            enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCoClass();
-            if (enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleMultimedia, out device) != 0 || device is null)
+            enumerator = CreateEnumerator();
+            if (enumerator is null || enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleMultimedia, out device) != 0 || device is null)
             {
                 return fallback;
             }
@@ -398,7 +407,6 @@ public sealed class AudioControlService
         {
             ReleaseCom(endpoint);
             ReleaseCom(device);
-            ReleaseCom(enumerator);
         }
     }
 
