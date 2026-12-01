@@ -115,7 +115,7 @@ public sealed class DesktopWidgetsWindow
         {
             Text = "1",
             FontSize = 54,
-            FontWeight = FontWeights.Bold,
+            FontWeight = FontWeights.SemiBold,
             FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"),
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, -4, 0, -2)
@@ -139,7 +139,7 @@ public sealed class DesktopWidgetsWindow
         };
         _calRoot = new Border { Cursor = Cursors.SizeAll, Child = calStack };
         WireDrag(_calRoot);
-        _calWin = new WidgetCardWindow(SmallCardSize, SmallCardSize, _calRoot, isDarkMode);
+        _calWin = new WidgetCardWindow(SmallCardSize, SmallCardSize, _calRoot, isDarkMode, settings.OpacityPreset);
 
         // 2. Analog Clock Card (136x136)
         _clockDialBg = new Ellipse
@@ -243,7 +243,7 @@ public sealed class DesktopWidgetsWindow
         var clockGrid = new Grid { Children = { _clockDialBg, dialCanvas } };
         _clockRoot = new Border { Cursor = Cursors.SizeAll, Child = clockGrid };
         WireDrag(_clockRoot);
-        _clockWin = new WidgetCardWindow(SmallCardSize, SmallCardSize, _clockRoot, isDarkMode);
+        _clockWin = new WidgetCardWindow(SmallCardSize, SmallCardSize, _clockRoot, isDarkMode, settings.OpacityPreset);
 
         // 3. System Telemetry Card (282x138)
         var (cpuPanel, cpuTrack, cpuArc, cpuVal, cpuLbl) = CreateRingColumn("CPU", Color.FromRgb(0x0A, 0x84, 0xFF));
@@ -305,7 +305,7 @@ public sealed class DesktopWidgetsWindow
         };
         _sysRoot = new Border { Cursor = Cursors.SizeAll, Child = sysStack };
         WireDrag(_sysRoot);
-        _sysWin = new WidgetCardWindow(WideCardWidth, SystemCardHeight, _sysRoot, isDarkMode);
+        _sysWin = new WidgetCardWindow(WideCardWidth, SystemCardHeight, _sysRoot, isDarkMode, settings.OpacityPreset);
 
         // 4. Apple Notes Card (282x146) — Full-bleed flush golden header clipped 1:1 by DWM DWMWCP_ROUND!
         var notesHeaderBg = new LinearGradientBrush(
@@ -383,7 +383,7 @@ public sealed class DesktopWidgetsWindow
         _notesRoot.Children.Add(notesHeader);
         _notesRoot.Children.Add(_notesBodySurface);
 
-        _notesWin = new WidgetCardWindow(WideCardWidth, NotesCardHeight, _notesRoot, isDarkMode);
+        _notesWin = new WidgetCardWindow(WideCardWidth, NotesCardHeight, _notesRoot, isDarkMode, settings.OpacityPreset);
 
         // Timers
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -532,18 +532,18 @@ public sealed class DesktopWidgetsWindow
 
     private void ApplyTheme(bool isDark)
     {
-        foreach (var w in AllWindows()) w.ApplyTheme(isDark);
+        foreach (var w in AllWindows()) w.ApplyTheme(isDark, _settings.OpacityPreset);
 
-        // Crisp translucent frosted tint layered over Win11 60fps native Acrylic
-        var cardTint = Freeze(isDark ? Color.FromArgb(0x64, 0x16, 0x18, 0x22) : Color.FromArgb(0x78, 0xFC, 0xFD, 0xFF));
-        var notesTint = Freeze(isDark ? Color.FromArgb(0x74, 0x18, 0x1A, 0x22) : Color.FromArgb(0x8E, 0xFF, 0xFE, 0xF8));
+        // Keep WPF root surfaces transparent so Win11 always-on Acrylic shines cleanly without double opacity!
+        var cardTint = Brushes.Transparent;
+        var notesTint = Freeze(isDark ? Color.FromArgb(0x18, 0x18, 0x1A, 0x22) : Color.FromArgb(0x18, 0xFF, 0xFE, 0xF8));
         var fg = Freeze(isDark ? Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF5, 0x10, 0x12, 0x18));
-        var subtle = Freeze(isDark ? Color.FromArgb(0xDC, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xCC, 0x16, 0x18, 0x22));
-        var placeholderBrush = Freeze(isDark ? Color.FromArgb(0x7C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x72, 0x16, 0x18, 0x22));
-        var dialFill = Freeze(isDark ? Color.FromArgb(0x68, 0x10, 0x12, 0x1A) : Color.FromArgb(0xA8, 0xFF, 0xFF, 0xFF));
-        var dialBorder = Freeze(isDark ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x34, 0x00, 0x00, 0x00));
-        var ringTrack = Freeze(isDark ? Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0x00, 0x00, 0x00));
-        var pillBg = Freeze(isDark ? Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1E, 0x00, 0x00, 0x00));
+        var subtle = Freeze(isDark ? Color.FromArgb(0xDC, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xCC, 0x14, 0x16, 0x20));
+        var placeholderBrush = Freeze(isDark ? Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x82, 0x14, 0x16, 0x20));
+        var dialFill = Freeze(isDark ? Color.FromArgb(0x40, 0x10, 0x12, 0x1A) : Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF));
+        var dialBorder = Freeze(isDark ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x36, 0x00, 0x00, 0x00));
+        var ringTrack = Freeze(isDark ? Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x2A, 0x00, 0x00, 0x00));
+        var pillBg = Freeze(isDark ? Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00));
 
         _calRoot.Background = cardTint;
         _calDayNumberText.Foreground = fg;
@@ -657,6 +657,7 @@ public sealed class DesktopWidgetsWindow
         }
         if (_dragTargets.Count == 0) return;
 
+        foreach (var (w, _, _) in _dragTargets) w.SetDragging(true);
         _dragCaptureSource = el;
         el.CaptureMouse();
         e.Handled = true;
@@ -717,6 +718,7 @@ public sealed class DesktopWidgetsWindow
         int minTopPx = int.MaxValue;
         foreach (var (win, _, _) in _dragTargets)
         {
+            win.SetDragging(false);
             if (win.Hwnd != 0 && GetWindowRect(win.Hwnd, out RECT rc))
             {
                 if (rc.Left < minLeftPx) minLeftPx = rc.Left;
