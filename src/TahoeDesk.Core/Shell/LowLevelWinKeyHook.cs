@@ -38,6 +38,9 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private const uint INPUT_KEYBOARD = 1;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const ushort VK_UNASSIGNED_SUPPRESS = 0xFF;
+    private const int VK_SHIFT = 0x10;
+    private const int VK_CONTROL = 0x11;
+    private const int VK_MENU = 0x12;
 
     private readonly WinKeyStateMachine _stateMachine = new();
     private readonly LowLevelProc _keyboardProc;
@@ -50,6 +53,7 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private int _lastLeftDownX;
     private int _lastLeftDownY;
     private bool _swallowNextLeftUp;
+    private int _swallowedDigitVk;
     private bool _disposed;
 
     public LowLevelWinKeyHook()
@@ -59,10 +63,12 @@ public sealed class LowLevelWinKeyHook : IDisposable
     }
 
     public event Action? SingleWinPressed;
+    public event Action<int>? WinDigitPressed;
     public event Action<nint>? TitleBarDoubleClicked;
     public event Action<nint, ScreenRect>? TitleBarClientDoubleClicked;
 
     public bool Enabled { get; set; } = true;
+    public bool WinDigitShortcutsEnabled { get; set; } = true;
     public bool IsFullscreenActive { get; set; }
     public bool TitleBarDoubleClickEnabled { get; set; } = true;
 
@@ -85,11 +91,33 @@ public sealed class LowLevelWinKeyHook : IDisposable
 
             if (msg is WM_KEYDOWN or WM_SYSKEYDOWN)
             {
-                _stateMachine.OnKeyDown((int)info.vkCode, isInjected, Enabled, IsFullscreenActive);
+                int vk = (int)info.vkCode;
+                if (!isInjected && WinDigitShortcutsEnabled && !IsFullscreenActive
+                    && _stateMachine.IsWinHeld && vk is >= 0x31 and <= 0x39
+                    && (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0
+                    && (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0
+                    && (GetAsyncKeyState(VK_MENU) & 0x8000) == 0)
+                {
+                    _stateMachine.MarkChordOccurred();
+                    _swallowedDigitVk = vk;
+                    InjectDummySuppressionKey();
+                    int dockIndex = vk - 0x31;
+                    ThreadPool.QueueUserWorkItem(_ => WinDigitPressed?.Invoke(dockIndex));
+                    return (nint)1;
+                }
+
+                _stateMachine.OnKeyDown(vk, isInjected, Enabled, IsFullscreenActive);
             }
             else if (msg is WM_KEYUP or WM_SYSKEYUP)
             {
-                var action = _stateMachine.OnKeyUp((int)info.vkCode, isInjected, Enabled, IsFullscreenActive);
+                int vk = (int)info.vkCode;
+                if (!isInjected && _swallowedDigitVk != 0 && vk == _swallowedDigitVk)
+                {
+                    _swallowedDigitVk = 0;
+                    return (nint)1;
+                }
+
+                var action = _stateMachine.OnKeyUp(vk, isInjected, Enabled, IsFullscreenActive);
                 if (action == WinKeyAction.SuppressStartAndTrigger)
                 {
                     InjectDummySuppressionKey();
@@ -346,4 +374,7 @@ public sealed class LowLevelWinKeyHook : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint SendMessageTimeoutW(
         nint hWnd, uint msg, nint wParam, nint lParam, uint fuFlags, uint uTimeout, out nint lpdwResult);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 }

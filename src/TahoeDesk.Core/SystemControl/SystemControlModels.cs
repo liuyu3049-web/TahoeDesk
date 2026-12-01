@@ -5,6 +5,14 @@ namespace TahoeDesk.Core.SystemControl;
 
 public sealed record AudioEndpointInfo(string Id, string FriendlyName, bool IsDefault);
 
+public sealed record AppAudioSessionInfo(
+    uint ProcessId,
+    string DisplayName,
+    string? ExecutablePath,
+    int VolumePercent,
+    bool IsMuted,
+    bool IsSystemSounds);
+
 public sealed record AudioState(int VolumePercent, bool IsMuted, bool IsAvailable, IReadOnlyList<AudioEndpointInfo> Devices)
 {
     public static AudioState Unavailable => new(0, false, false, []);

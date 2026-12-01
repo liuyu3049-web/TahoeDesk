@@ -26,6 +26,42 @@ public sealed class RecycleBinService
         Process.Start(new ProcessStartInfo("explorer.exe", "shell:RecycleBinFolder") { UseShellExecute = true });
     }
 
+    public static bool MoveFilesToRecycleBin(System.Collections.Generic.IReadOnlyList<string> paths)
+    {
+        if (paths is null || paths.Count == 0) return false;
+        var valid = new System.Collections.Generic.List<string>(paths.Count);
+        foreach (string p in paths)
+        {
+            if (!string.IsNullOrWhiteSpace(p) && (System.IO.File.Exists(p) || System.IO.Directory.Exists(p)))
+            {
+                valid.Add(p);
+            }
+        }
+        if (valid.Count == 0) return false;
+
+        string doubleNullList = string.Join('\0', valid) + "\0\0";
+        var op = new SHFILEOPSTRUCTW
+        {
+            wFunc = 0x0003 /* FO_DELETE */,
+            pFrom = doubleNullList,
+            fFlags = 0x0040 /* FOF_ALLOWUNDO */ | 0x0010 /* FOF_NOCONFIRMATION */ | 0x0004 /* FOF_SILENT */ | 0x0400 /* FOF_NOERRORUI */
+        };
+        return SHFileOperationW(ref op) == 0 && !op.fAnyOperationsAborted;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHFILEOPSTRUCTW
+    {
+        public nint hwnd;
+        public uint wFunc;
+        [MarshalAs(UnmanagedType.LPWStr)] public string pFrom;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? pTo;
+        public ushort fFlags;
+        [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
+        public nint hNameMappings;
+        [MarshalAs(UnmanagedType.LPWStr)] public string? lpszProgressTitle;
+    }
+
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     private struct SHQUERYRBINFO
     {
@@ -39,4 +75,7 @@ public sealed class RecycleBinService
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHEmptyRecycleBinW(nint hwnd, string? pszRootPath, uint dwFlags);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHFileOperationW(ref SHFILEOPSTRUCTW lpFileOp);
 }

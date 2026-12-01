@@ -23,6 +23,16 @@ public enum DockAutoHideMode
     Smart
 }
 
+public enum HotCornerAction
+{
+    None,
+    MissionControl,
+    ShowDesktop,
+    Launchpad,
+    LockScreen,
+    NotificationCenter
+}
+
 public sealed record GlassSettings
 {
     public int SettingsSchemaVersion { get; init; } = 1;
@@ -38,6 +48,14 @@ public sealed record GlassSettings
     public bool HarmonizeDockIcons { get; init; } = false;
     public bool ShowMinimizedWindowsInDock { get; init; } = false;
     public bool InterceptWinKeyForLaunchpad { get; init; } = true;
+    public bool EnableWinNumberDockHotkeys { get; init; } = true;
+    public bool EnableDockWindowPreview { get; init; } = true;
+    public bool ShowVolumeHud { get; init; } = true;
+    public HotCornerAction HotCornerTopLeft { get; init; } = HotCornerAction.None;
+    public HotCornerAction HotCornerTopRight { get; init; } = HotCornerAction.None;
+    public HotCornerAction HotCornerBottomLeft { get; init; } = HotCornerAction.None;
+    public HotCornerAction HotCornerBottomRight { get; init; } = HotCornerAction.None;
+    public int HotCornerDelayMs { get; init; } = 250;
     public int LaunchpadColumns { get; init; } = 7;
     public int LaunchpadRows { get; init; } = 5;
     public int NotificationDurationSeconds { get; init; } = 5;
@@ -47,5 +65,5 @@ public sealed record GlassSettings
     public IReadOnlyList<string> PinnedTrayIconKeys { get; init; } = [];
     public IReadOnlyList<string> OverflowTrayOrderKeys { get; init; } = [];
 
-    public static GlassSettings Default => new() { SettingsSchemaVersion = 3 };
+    public static GlassSettings Default => new() { SettingsSchemaVersion = 4 };
 }

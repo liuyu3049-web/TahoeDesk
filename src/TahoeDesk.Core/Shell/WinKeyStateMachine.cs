@@ -18,6 +18,16 @@ public sealed class WinKeyStateMachine
     private int _activeWinVk;
     private bool _chordOccurred;
 
+    public bool IsWinHeld => _activeWinVk != 0;
+
+    public void MarkChordOccurred()
+    {
+        if (_activeWinVk != 0)
+        {
+            _chordOccurred = true;
+        }
+    }
+
     public WinKeyAction OnKeyDown(int vkCode, bool isInjected, bool enabled, bool isFullscreenActive)
     {
         if (isInjected)

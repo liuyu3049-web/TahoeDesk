@@ -164,7 +164,8 @@
                 <Button x:Name="ControlCenterButton"
                         Style="{StaticResource MenuBarButtonStyle}"
                         Padding="6,0"
-                        ToolTip="控制中心"
+                        ToolTip="控制中心（滚轮调节音量）"
+                        PreviewMouseWheel="OnControlCenterMouseWheel"
                         Click="OnControlCenterClick">
                     <Canvas Width="16" Height="13">
                         <Border Canvas.Top="0" Width="16" Height="5.5" CornerRadius="2.75" BorderBrush="{DynamicResource MenuBarForegroundBrush}" BorderThickness="1.2">

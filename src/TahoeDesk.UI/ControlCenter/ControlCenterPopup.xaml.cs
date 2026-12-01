@@ -24,7 +24,8 @@ public partial class ControlCenterPopup : Popup
     {
         Main,
         Wifi,
-        Bluetooth
+        Bluetooth,
+        Sound
     }
 
     private readonly AudioControlService _audio = new();
@@ -147,11 +148,13 @@ public partial class ControlCenterPopup : Popup
         MainBentoView.Visibility = page == SubPage.Main ? Visibility.Visible : Visibility.Collapsed;
         WifiSubPage.Visibility = page == SubPage.Wifi ? Visibility.Visible : Visibility.Collapsed;
         BluetoothSubPage.Visibility = page == SubPage.Bluetooth ? Visibility.Visible : Visibility.Collapsed;
+        SoundSubPage.Visibility = page == SubPage.Sound ? Visibility.Visible : Visibility.Collapsed;
 
         if (IsOpen)
         {
             if (page == SubPage.Wifi) _ = RefreshWifiListAsync();
             else if (page == SubPage.Bluetooth) _ = RefreshBluetoothListAsync();
+            else if (page == SubPage.Sound) _ = RefreshSoundSubPageAsync();
         }
     }
 
@@ -246,6 +249,7 @@ public partial class ControlCenterPopup : Popup
         if (!IsOpen || version != Volatile.Read(ref _refreshVersion)) return;
         if (_activePage == SubPage.Wifi) await RefreshWifiListAsync();
         else if (_activePage == SubPage.Bluetooth) await RefreshBluetoothListAsync();
+        else if (_activePage == SubPage.Sound) await RefreshSoundSubPageAsync();
     }
 
     private void ApplyAudioUi(AudioState audio)
@@ -534,6 +538,223 @@ public partial class ControlCenterPopup : Popup
     private void OnBackToMainClick(object sender, RoutedEventArgs e) => SwitchPage(SubPage.Main);
     private void OnOpenWifiSubPage(object sender, RoutedEventArgs e) => SwitchPage(SubPage.Wifi);
     private void OnOpenBluetoothSubPage(object sender, RoutedEventArgs e) => SwitchPage(SubPage.Bluetooth);
+    private void OnOpenSoundSubPage(object sender, RoutedEventArgs e) => SwitchPage(SubPage.Sound);
+
+    private void OnOpenSoundSettings(object sender, RoutedEventArgs e)
+    {
+        IsOpen = false;
+        LaunchUri("ms-settings:sound");
+    }
+
+    private async Task RefreshSoundSubPageAsync()
+    {
+        var devTask = Task.Run(() => _audio.GetOutputDevices());
+        var sessTask = Task.Run(() => _audio.GetAppSessions());
+        await Task.WhenAll(devTask, sessTask);
+        if (!IsOpen || _activePage != SubPage.Sound) return;
+
+        var fgBrush = Resources["CcFgBrush"] as Brush ?? Brushes.White;
+        var subBrush = Resources["CcSubtleBrush"] as Brush ?? Brushes.Gray;
+        var hoverBrush = Resources["CcHoverPillBrush"] as Brush ?? Brushes.Transparent;
+
+        AudioDevicesList.Children.Clear();
+        var devices = devTask.Result;
+        if (devices.Count == 0)
+        {
+            AudioDevicesList.Children.Add(new TextBlock
+            {
+                Text = "未检测到可用音频输出设备",
+                FontSize = 12,
+                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+                Foreground = subBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(8, 14, 8, 14)
+            });
+        }
+        else
+        {
+            foreach (var dev in devices)
+            {
+                var dock = new DockPanel { LastChildFill = true };
+                var check = new TextBlock
+                {
+                    Text = dev.IsDefault ? "✓" : string.Empty,
+                    FontSize = 12,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = ActiveBlueBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(8, 0, 2, 0)
+                };
+                DockPanel.SetDock(check, System.Windows.Controls.Dock.Right);
+                dock.Children.Add(check);
+
+                var badge = new Border
+                {
+                    Width = 22,
+                    Height = 22,
+                    CornerRadius = new CornerRadius(11),
+                    Background = dev.IsDefault ? ActiveBlueBrush : OffGrayBrush,
+                    Margin = new Thickness(0, 0, 8, 0),
+                    Child = new TextBlock
+                    {
+                        Text = "🔊",
+                        FontSize = 10,
+                        Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                DockPanel.SetDock(badge, System.Windows.Controls.Dock.Left);
+                dock.Children.Add(badge);
+
+                dock.Children.Add(new TextBlock
+                {
+                    Text = dev.FriendlyName,
+                    FontSize = 12,
+                    FontWeight = dev.IsDefault ? FontWeights.SemiBold : FontWeights.Normal,
+                    FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+                    Foreground = fgBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+
+                var row = new Border
+                {
+                    Padding = new Thickness(7, 6, 7, 6),
+                    Margin = new Thickness(0, 1, 0, 1),
+                    CornerRadius = new CornerRadius(9),
+                    Background = Brushes.Transparent,
+                    Cursor = Cursors.Hand,
+                    Child = dock
+                };
+                row.MouseEnter += (_, _) => row.Background = hoverBrush;
+                row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+                string devId = dev.Id;
+                row.MouseLeftButtonUp += async (_, e) =>
+                {
+                    e.Handled = true;
+                    if (dev.IsDefault) return;
+                    await Task.Run(() => _audio.SetDefaultOutputDevice(devId));
+                    await Task.Delay(120);
+                    await RefreshLiveStateAsync();
+                };
+                AudioDevicesList.Children.Add(row);
+            }
+        }
+
+        AudioSessionsList.Children.Clear();
+        var sessions = sessTask.Result;
+        if (sessions.Count == 0)
+        {
+            AudioSessionsList.Children.Add(new TextBlock
+            {
+                Text = "当前暂无独立发声应用",
+                FontSize = 12,
+                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+                Foreground = subBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(8, 16, 8, 16)
+            });
+            return;
+        }
+
+        foreach (var sess in sessions)
+        {
+            var stack = new StackPanel { Margin = new Thickness(4, 4, 4, 6) };
+            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 3), LastChildFill = true };
+
+            var pctLabel = new TextBlock
+            {
+                Text = sess.IsMuted ? "静音" : $"{sess.VolumePercent}%",
+                FontSize = 10.5,
+                Foreground = subBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            DockPanel.SetDock(pctLabel, System.Windows.Controls.Dock.Right);
+            top.Children.Add(pctLabel);
+
+            var muteBtn = new Button
+            {
+                Style = TryFindResource("CcRoundedButtonStyle") as Style,
+                Width = 22,
+                Height = 20,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0),
+                Content = new TextBlock
+                {
+                    Text = sess.IsMuted || sess.VolumePercent == 0 ? "🔇" : "🔊",
+                    FontSize = 11,
+                    Foreground = fgBrush
+                }
+            };
+            DockPanel.SetDock(muteBtn, System.Windows.Controls.Dock.Left);
+            top.Children.Add(muteBtn);
+
+            if (!string.IsNullOrWhiteSpace(sess.ExecutablePath))
+            {
+                var appIcon = SharedIconCache.GetOrExtract(sess.ExecutablePath, 48);
+                if (appIcon is not null)
+                {
+                    var ico = new Image
+                    {
+                        Source = appIcon,
+                        Width = 14,
+                        Height = 14,
+                        Stretch = Stretch.Uniform,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 6, 0)
+                    };
+                    DockPanel.SetDock(ico, System.Windows.Controls.Dock.Left);
+                    top.Children.Add(ico);
+                }
+            }
+
+            top.Children.Add(new TextBlock
+            {
+                Text = sess.DisplayName,
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+                Foreground = fgBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var slider = new Slider
+            {
+                Minimum = 0,
+                Maximum = 100,
+                Value = sess.VolumePercent,
+                IsMoveToPointEnabled = true
+            };
+
+            uint targetPid = sess.ProcessId;
+            bool isSys = sess.IsSystemSounds;
+            bool localMuted = sess.IsMuted;
+
+            muteBtn.Click += (_, _) =>
+            {
+                localMuted = !localMuted;
+                pctLabel.Text = localMuted ? "静音" : $"{(int)Math.Round(slider.Value)}%";
+                if (muteBtn.Content is TextBlock tb) tb.Text = localMuted ? "🔇" : "🔊";
+                _ = Task.Run(() => _audio.ToggleAppSessionMute(targetPid, isSys));
+            };
+
+            slider.ValueChanged += (_, ev) =>
+            {
+                int val = (int)Math.Round(ev.NewValue);
+                localMuted = false;
+                pctLabel.Text = $"{val}%";
+                if (muteBtn.Content is TextBlock tb) tb.Text = val == 0 ? "🔇" : "🔊";
+                _ = Task.Run(() => _audio.SetAppSessionVolume(targetPid, isSys, val));
+            };
+
+            stack.Children.Add(top);
+            stack.Children.Add(slider);
+            AudioSessionsList.Children.Add(stack);
+        }
+    }
 
     private async void OnWifiToggleClick(object sender, RoutedEventArgs e)
     {
@@ -648,7 +869,7 @@ public partial class ControlCenterPopup : Popup
                     {
                         int target = Interlocked.Exchange(ref _pendingVolume, -1);
                         if (target < 0) break;
-                        _audio.SetVolumePercent(target);
+                        _audio.SetVolumePercent(target, fromControlCenter: true);
                     }
                 }
                 finally
@@ -657,7 +878,7 @@ public partial class ControlCenterPopup : Popup
                     if (Volatile.Read(ref _pendingVolume) >= 0 && Interlocked.CompareExchange(ref _volumeWorkerActive, 1, 0) == 0)
                     {
                         int finalVal = Interlocked.Exchange(ref _pendingVolume, -1);
-                        if (finalVal >= 0) _audio.SetVolumePercent(finalVal);
+                        if (finalVal >= 0) _audio.SetVolumePercent(finalVal, fromControlCenter: true);
                         Interlocked.Exchange(ref _volumeWorkerActive, 0);
                     }
                 }
@@ -667,7 +888,7 @@ public partial class ControlCenterPopup : Popup
 
     private void OnMuteToggleClick(object sender, RoutedEventArgs e)
     {
-        _audio.ToggleMute();
+        _audio.ToggleMute(fromControlCenter: true);
         var state = _audio.GetState();
         VolumeValueText.Text = state.IsMuted ? "静音" : $"{state.VolumePercent}%";
         MuteGlyph.Text = state.IsMuted || state.VolumePercent == 0 ? "🔇" : (state.VolumePercent < 45 ? "🔉" : "🔊");

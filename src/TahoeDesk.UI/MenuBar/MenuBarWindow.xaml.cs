@@ -27,6 +27,7 @@ public partial class MenuBarWindow : Window
     private readonly MenuBarViewModel _vm = new();
     private readonly SystemStatusProvider _statusProvider = new();
     private readonly MenuCommandDispatcher _dispatcher = new();
+    private readonly TahoeDesk.Core.SystemControl.AudioControlService _audioQuickControl = new();
     private readonly TaskbarController _taskbarController;
     private readonly IWindowTracker _windowTracker;
     private readonly DxgiBackdropSampler _sampler;
@@ -859,6 +860,18 @@ public partial class MenuBarWindow : Window
         _calendarPopup.HorizontalOffset = -170;
         _calendarPopup.VerticalOffset = 4;
         _calendarPopup.IsOpen = true;
+    }
+
+    public void ToggleNotificationCalendarFromHotCorner()
+    {
+        OnClockClick(ClockButton, new RoutedEventArgs());
+    }
+
+    private void OnControlCenterMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        e.Handled = true;
+        int delta = e.Delta > 0 ? 4 : -4;
+        _ = System.Threading.Tasks.Task.Run(() => _audioQuickControl.StepVolumePercent(delta));
     }
 
     private static void LaunchUri(string uri)

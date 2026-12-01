@@ -55,6 +55,11 @@ public partial class DockWindow : Window
     private readonly WindowSnapshotCache<BitmapSource>? _snapshotCache;
     private readonly LiquidGlassMenuPopup _contextMenu = new();
     private readonly FolderStackPopup _folderStackPopup = new();
+    private readonly System.Windows.Threading.DispatcherTimer _previewHoverTimer;
+    private DockWindowPreviewWindow? _previewWindow;
+    private DockSlotVisual? _pendingPreviewSlot;
+    private double _pendingPreviewCenterCanvasX;
+    private double _pendingPreviewTopCanvasY;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
     private readonly List<DockSlotVisual> _slots = [];
@@ -93,6 +98,12 @@ public partial class DockWindow : Window
         _settings = settings;
         _isDarkMode = isDarkMode;
 
+        _previewHoverTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(300)
+        };
+        _previewHoverTimer.Tick += OnPreviewHoverTimerTick;
+
         CapsuleGlass.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
         UpdateCompactWindowBounds(360);
@@ -112,15 +123,38 @@ public partial class DockWindow : Window
         Loaded += (_, _) => CompositionTarget.Rendering += OnRenderFrame;
         Unloaded += (_, _) =>
         {
+            _previewHoverTimer.Stop();
+            _previewWindow?.Dispose();
+            _previewWindow = null;
             CompositionTarget.Rendering -= OnRenderFrame;
             CapsuleGlass.Dispose();
         };
     }
 
+    public Func<IReadOnlyList<WindowInfo>>? WindowListProvider { get; set; }
     public event Action? LaunchpadRequested;
     public event Action<GlassSettings>? SettingsUpdated;
     public event Action<string>? RemoveRecentAppRequested;
     public event Action<string>? ActivateTrayAppRequested;
+    public event Action? RecycleBinChanged;
+
+    public bool ActivateDockHotkeySlot(int zeroBasedIndex)
+    {
+        if (zeroBasedIndex < 0) return false;
+        int current = 0;
+        foreach (var item in _lastItems)
+        {
+            if (item.Kind is not (DockItemKind.Explorer or DockItemKind.Application)) continue;
+            if (current == zeroBasedIndex)
+            {
+                _previewWindow?.HidePreview();
+                HandleItemClick(item);
+                return true;
+            }
+            current++;
+        }
+        return false;
+    }
 
     public void ApplySettings(GlassSettings settings, bool isDarkMode)
     {
@@ -399,18 +433,56 @@ public partial class DockWindow : Window
             ShowContextMenu(container, cur);
         };
 
+        container.DragOver += (_, e) =>
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            var cur = slot.Model;
+            if (cur.Kind == DockItemKind.RecycleBin)
+            {
+                e.Effects = DragDropEffects.Move;
+                e.Handled = true;
+            }
+            else if (cur.Kind is DockItemKind.Application or DockItemKind.Explorer)
+            {
+                e.Effects = DragDropEffects.Copy;
+                e.Handled = true;
+            }
+        };
+
         container.Drop += (_, e) =>
         {
             var cur = slot.Model;
-            if (cur.Kind == DockItemKind.Application && !string.IsNullOrWhiteSpace(cur.TargetPath)
-                && e.Data.GetDataPresent(DataFormats.FileDrop))
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            var files = (string[])e.Data.GetData(DataFormats.FileDrop);
+            if (files is not { Length: > 0 }) return;
+
+            if (cur.Kind == DockItemKind.RecycleBin)
             {
-                var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                if (files is { Length: > 0 })
+                e.Handled = true;
+                if (RecycleBinService.MoveFilesToRecycleBin(files))
                 {
-                    e.Handled = true;
-                    LaunchAppWithFiles(cur.TargetPath, files);
+                    _bounceAnimator.TriggerBounce(cur.Id, _clock.Elapsed.TotalSeconds, hops: 1);
+                    _layoutDirty = true;
+                    RecycleBinChanged?.Invoke();
                 }
+            }
+            else if (cur.Kind == DockItemKind.Explorer)
+            {
+                e.Handled = true;
+                string first = files[0];
+                if (Directory.Exists(first))
+                {
+                    StartProcess("explorer.exe", $"\"{first}\"");
+                }
+                else if (File.Exists(first))
+                {
+                    StartProcess("explorer.exe", $"/select,\"{first}\"");
+                }
+            }
+            else if (cur.Kind == DockItemKind.Application && !string.IsNullOrWhiteSpace(cur.TargetPath))
+            {
+                e.Handled = true;
+                LaunchAppWithFiles(cur.TargetPath, files);
             }
         };
 
@@ -641,6 +713,9 @@ public partial class DockWindow : Window
         _rawPointerX = null;
         _pointerActive = false;
         _hoveredItemId = null;
+        _pendingPreviewSlot = null;
+        _previewHoverTimer.Stop();
+        _previewWindow?.ScheduleHide();
         HideInlineTooltip();
         _layoutDirty = true;
     }
@@ -720,7 +795,7 @@ public partial class DockWindow : Window
             _hasBottomOverlap,
             isPointerAtBottomEdge: isAtBottomEdge || _pointerActive,
             bottomEdgeDwellMs: _pointerActive ? DockAutoHideController.DefaultTriggerDelayMs : dwellMs,
-            isMenuOrDragActive: _contextMenu.IsOpen || _folderStackPopup.IsOpen || _draggingItem is not null);
+            isMenuOrDragActive: _contextMenu.IsOpen || _folderStackPopup.IsOpen || _draggingItem is not null || (_previewWindow?.IsVisible == true));
 
         double targetSlideY = shouldHide ? 104.0 : 0.0;
         if (Math.Abs(targetSlideY - _currentSlideY) > 0.15)
@@ -812,14 +887,109 @@ public partial class DockWindow : Window
 
         if (_pointerActive && hoveredVisual is not null && !_contextMenu.IsOpen)
         {
+            string prevHoverId = _hoveredItemId ?? string.Empty;
             _hoveredItemId = hoveredVisual.Model.Id;
-            ShowOrUpdateInlineTooltip(hoveredVisual.Model.Title, hoveredIconCenterX, hoveredIconTopY, canvasW);
+            UpdateWindowPreviewHover(hoveredVisual, hoveredIconCenterX, hoveredIconTopY, !string.Equals(prevHoverId, _hoveredItemId, StringComparison.Ordinal));
+
+            if (_previewWindow?.IsVisible == true && string.Equals(_previewWindow.ActiveItemId, _hoveredItemId, StringComparison.Ordinal))
+            {
+                HideInlineTooltip();
+            }
+            else
+            {
+                ShowOrUpdateInlineTooltip(hoveredVisual.Model.Title, hoveredIconCenterX, hoveredIconTopY, canvasW);
+            }
         }
         else if (_hoveredItemId is not null || InlineTooltipAnchor.Opacity > 0.01)
         {
             _hoveredItemId = null;
+            _pendingPreviewSlot = null;
+            _previewHoverTimer.Stop();
+            _previewWindow?.ScheduleHide();
             HideInlineTooltip();
         }
+    }
+
+    private void UpdateWindowPreviewHover(DockSlotVisual slot, double centerCanvasX, double topCanvasY, bool itemChanged)
+    {
+        if (!_settings.EnableDockWindowPreview || slot.Model.OpenWindowHandles.Count == 0
+            || slot.Model.Kind is not (DockItemKind.Application or DockItemKind.Explorer))
+        {
+            _pendingPreviewSlot = null;
+            _previewHoverTimer.Stop();
+            if (_previewWindow?.IsVisible == true && itemChanged)
+            {
+                _previewWindow.ScheduleHide();
+            }
+            return;
+        }
+
+        _pendingPreviewSlot = slot;
+        _pendingPreviewCenterCanvasX = centerCanvasX;
+        _pendingPreviewTopCanvasY = topCanvasY;
+
+        if (_previewWindow?.IsVisible == true)
+        {
+            _previewWindow.CancelPendingHide();
+            if (!string.Equals(_previewWindow.ActiveItemId, slot.Model.Id, StringComparison.Ordinal))
+            {
+                // Switching smoothly between running apps while preview is already open
+                ShowWindowPreviewForSlot(slot, centerCanvasX, topCanvasY);
+            }
+            return;
+        }
+
+        if (itemChanged || !_previewHoverTimer.IsEnabled)
+        {
+            _previewHoverTimer.Stop();
+            _previewHoverTimer.Start();
+        }
+    }
+
+    private void OnPreviewHoverTimerTick(object? sender, EventArgs e)
+    {
+        _previewHoverTimer.Stop();
+        if (!_pointerActive || _pendingPreviewSlot is null || _contextMenu.IsOpen || _folderStackPopup.IsOpen) return;
+        ShowWindowPreviewForSlot(_pendingPreviewSlot, _pendingPreviewCenterCanvasX, _pendingPreviewTopCanvasY);
+    }
+
+    private void ShowWindowPreviewForSlot(DockSlotVisual slot, double centerCanvasX, double topCanvasY)
+    {
+        var model = slot.Model;
+        if (model.OpenWindowHandles.Count == 0) return;
+
+        var allWindows = WindowListProvider?.Invoke() ?? [];
+        var handleSet = new HashSet<nint>(model.OpenWindowHandles);
+        var matched = allWindows.Where(w => handleSet.Contains(w.Hwnd)).ToList();
+        if (matched.Count == 0)
+        {
+            foreach (nint h in model.OpenWindowHandles)
+            {
+                matched.Add(new WindowInfo(h, 0, model.TargetPath ?? string.Empty, model.Title, model.Title, string.Empty, false, false, false));
+            }
+        }
+
+        _previewWindow ??= CreatePreviewWindow();
+
+        var source = PresentationSource.FromVisual(this);
+        double dpi = source?.CompositionTarget?.TransformToDevice.M11 ?? _monitor.DpiScale;
+        Point canvasOriginPx = IconsCanvas.PointToScreen(new Point(0, 0));
+        double anchorCenterXDip = (canvasOriginPx.X / dpi) + centerCanvasX;
+        double anchorTopYDip = (canvasOriginPx.Y / dpi) + Math.Max(0, topCanvasY);
+
+        BitmapSource? icon = !string.IsNullOrWhiteSpace(model.TargetPath)
+            ? SharedIconCache.GetOrExtract(model.TargetPath, 64)
+            : null;
+
+        HideInlineTooltip();
+        _previewWindow.ShowForWindows(_monitor, model.Id, matched, icon, anchorCenterXDip, anchorTopYDip, _isDarkMode);
+    }
+
+    private DockWindowPreviewWindow CreatePreviewWindow()
+    {
+        var w = new DockWindowPreviewWindow();
+        w.WindowSelected += hwnd => WindowTracker.ActivateWindow(hwnd);
+        return w;
     }
 
     private void ShowOrUpdateInlineTooltip(string text, double iconCenterX, double iconTopY, double canvasW)
@@ -858,6 +1028,8 @@ public partial class DockWindow : Window
 
     private void HandleItemClick(DockItemModel model, UIElement? anchor = null)
     {
+        _previewHoverTimer.Stop();
+        _previewWindow?.HidePreview();
         _bounceAnimator.TriggerBounce(model.Id, _clock.Elapsed.TotalSeconds, hops: model.IsRunning ? 1 : 2);
         _layoutDirty = true;
 
@@ -916,6 +1088,8 @@ public partial class DockWindow : Window
 
     private void ShowContextMenu(UIElement anchor, DockItemModel model)
     {
+        _previewHoverTimer.Stop();
+        _previewWindow?.HidePreview();
         HideInlineTooltip();
         var entries = new List<PopupMenuEntry>();
 

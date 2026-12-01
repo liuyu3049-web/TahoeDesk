@@ -16,6 +16,7 @@ using TahoeDesk.Core.MenuEngine;
 using TahoeDesk.Core.Notifications;
 using TahoeDesk.Core.Search;
 using TahoeDesk.Core.Shell;
+using TahoeDesk.Core.SystemControl;
 using TahoeDesk.UI.Dock;
 using TahoeDesk.UI.Glass;
 using TahoeDesk.UI.Launchpad;
@@ -45,6 +46,8 @@ public partial class App : Application
     private LowLevelWinKeyHook? _winKeyHook;
     private GlobalHotkeyManager? _hotkeyManager;
     private WindowsToastWatcher? _toastWatcher;
+    private HotCornerService? _hotCornerService;
+    private AudioVolumeWatcher? _volumeWatcher;
     private RecycleBinService? _recycleBinService;
     private readonly WindowSnapshotCache<BitmapSource> _snapshotCache = new(16);
     private readonly List<DisplayShellPair> _shells = [];
@@ -52,6 +55,8 @@ public partial class App : Application
     private SpotlightWindow? _spotlightWindow;
     private QuickSettingsWindow? _settingsWindow;
     private NotificationBannerWindow? _notificationBanner;
+    private VolumeHudWindow? _volumeHud;
+    private readonly MenuCommandDispatcher _systemCommandDispatcher = new();
     private readonly NotificationCooldownTracker _notificationCooldown = new(cooldownMs: 8000);
     private IReadOnlyList<InstalledAppEntry> _cachedApps = [];
     private IReadOnlyList<IndexedFileEntry> _cachedFiles = [];
@@ -193,10 +198,12 @@ public partial class App : Application
             menuBar.SpotlightRequested += () => ToggleSpotlight(monitor);
             menuBar.WindowFlashDetected += HandleWindowFlashDetected;
 
+            dock.WindowListProvider = () => _windowTracker?.GetTopLevelWindows() ?? [];
             dock.LaunchpadRequested += () => ToggleLaunchpad(monitor);
             dock.SettingsUpdated += ApplyUpdatedSettings;
             dock.RemoveRecentAppRequested += RemoveRecentApp;
             dock.ActivateTrayAppRequested += HandleActivateTrayApp;
+            dock.RecycleBinChanged += RefreshDockItems;
 
             menuBar.Show();
             dock.Show();
@@ -240,12 +247,27 @@ public partial class App : Application
             }
         }
 
-        // Register global Spotlight hotkey (Alt+Space) on primary MenuBar HWND and start Win-key Launchpad + titlebar double-click hook
+        // Register global Spotlight hotkey (Alt+Space) on primary MenuBar HWND and start Win-key Launchpad + Win+1..9 + titlebar double-click hook
         _hotkeyManager.Register(primary.MenuBar.Hwnd, id: 1, _settings.SpotlightHotkey, () => ToggleSpotlight(GetCursorMonitor()));
+        _winKeyHook.WinDigitShortcutsEnabled = _settings.EnableWinNumberDockHotkeys;
         _winKeyHook.SingleWinPressed += () => Dispatcher.InvokeAsync(() => ToggleLaunchpad(GetCursorMonitor()));
+        _winKeyHook.WinDigitPressed += idx => Dispatcher.InvokeAsync(() => HandleWinDigitDockHotkey(idx));
         _winKeyHook.TitleBarDoubleClicked += hwnd => Dispatcher.InvokeAsync(() => HandleTitleBarDoubleClicked(hwnd));
         _winKeyHook.TitleBarClientDoubleClicked += (hwnd, preRect) => _ = HandleTitleBarClientDoubleClickedAsync(hwnd, preRect);
         _winKeyHook.Start();
+
+        // macOS Hot Corners (0% CPU when all 4 corners are None)
+        _hotCornerService = new HotCornerService
+        {
+            IsFullscreenProvider = () => _winKeyHook is { IsFullscreenActive: true }
+        };
+        _hotCornerService.CornerTriggered += action => Dispatcher.InvokeAsync(() => HandleHotCornerTriggered(action));
+        SyncHotCornerConfig();
+
+        // Event-driven CoreAudio volume watcher for macOS Liquid Glass Volume HUD (0% idle CPU)
+        _volumeWatcher = new AudioVolumeWatcher();
+        _volumeWatcher.VolumeChanged += HandleSystemVolumeChanged;
+        _volumeWatcher.Start();
 
         _windowTracker.Start();
 
@@ -381,10 +403,12 @@ public partial class App : Application
                 menuBar.SpotlightRequested += () => ToggleSpotlight(monitor);
                 menuBar.WindowFlashDetected += HandleWindowFlashDetected;
 
+                dock.WindowListProvider = () => _windowTracker?.GetTopLevelWindows() ?? [];
                 dock.LaunchpadRequested += () => ToggleLaunchpad(monitor);
                 dock.SettingsUpdated += ApplyUpdatedSettings;
                 dock.RemoveRecentAppRequested += RemoveRecentApp;
                 dock.ActivateTrayAppRequested += HandleActivateTrayApp;
+                dock.RecycleBinChanged += RefreshDockItems;
 
                 menuBar.Show();
                 dock.Show();
@@ -408,6 +432,7 @@ public partial class App : Application
             _trayProxyHost.ResyncAllTrayIcons();
             var trayItems = _trayProxyHost.GetCurrentItems();
             foreach (var s in _shells) s.MenuBar.UpdateTrayItems(trayItems);
+            SyncHotCornerConfig();
             _ = RefreshDockItemsAsync();
             OnForegroundChanged(_windowTracker.GetForegroundWindowInfo());
         }
@@ -737,7 +762,9 @@ public partial class App : Application
         if (_winKeyHook is not null)
         {
             _winKeyHook.Enabled = updated.InterceptWinKeyForLaunchpad;
+            _winKeyHook.WinDigitShortcutsEnabled = updated.EnableWinNumberDockHotkeys;
         }
+        SyncHotCornerConfig();
         _spotlightWindow?.ApplySettings(updated, isDark);
         _launchpadWindow?.ApplySettings(updated, isDark);
         foreach (var s in _shells)
@@ -1108,6 +1135,65 @@ public partial class App : Application
         _spotlightWindow?.ToggleOnMonitor(monitor);
     }
 
+    private void SyncHotCornerConfig()
+    {
+        if (_hotCornerService is null) return;
+        var bounds = _shells.Select(s => s.Monitor.Bounds).ToList();
+        _hotCornerService.UpdateConfig(HotCornerConfig.FromSettings(_settings), bounds);
+    }
+
+    private void HandleHotCornerTriggered(HotCornerAction action)
+    {
+        if (_cleanedUp || _shells.Count == 0) return;
+        var mon = GetCursorMonitor();
+        switch (action)
+        {
+            case HotCornerAction.MissionControl:
+                _systemCommandDispatcher.Dispatch(0, new MenuInvokeAction(MenuActionKind.KeyboardShortcut, Shortcut: "Win+Tab"));
+                break;
+            case HotCornerAction.ShowDesktop:
+                _systemCommandDispatcher.Dispatch(0, new MenuInvokeAction(MenuActionKind.KeyboardShortcut, Shortcut: "Win+D"));
+                break;
+            case HotCornerAction.Launchpad:
+                ToggleLaunchpad(mon);
+                break;
+            case HotCornerAction.LockScreen:
+                HotCornerService.LockScreenNow();
+                break;
+            case HotCornerAction.NotificationCenter:
+                var shell = _shells.FirstOrDefault(s => s.Monitor.Bounds == mon.Bounds)
+                    ?? _shells.FirstOrDefault(s => s.Monitor.IsPrimary)
+                    ?? _shells[0];
+                shell.MenuBar.ToggleNotificationCalendarFromHotCorner();
+                break;
+        }
+    }
+
+    private void HandleWinDigitDockHotkey(int zeroBasedIndex)
+    {
+        if (_cleanedUp || _shells.Count == 0) return;
+        var mon = GetCursorMonitor();
+        var shell = _shells.FirstOrDefault(s => s.Monitor.Bounds == mon.Bounds)
+            ?? _shells.FirstOrDefault(s => s.Monitor.IsPrimary)
+            ?? _shells[0];
+        shell.Dock.ActivateDockHotkeySlot(zeroBasedIndex);
+    }
+
+    private void HandleSystemVolumeChanged(int percent, bool isMuted, Guid context)
+    {
+        if (_cleanedUp || _shells.Count == 0) return;
+        if (!_settings.ShowVolumeHud) return;
+        if (context == AudioControlService.InternalControlCenterContext) return;
+        if (_winKeyHook is { IsFullscreenActive: true }) return;
+
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_cleanedUp || _shells.Count == 0) return;
+            _volumeHud ??= new VolumeHudWindow();
+            _volumeHud.ShowVolume(GetCursorMonitor(), percent, isMuted, ResolveIsDarkMode(_settings));
+        });
+    }
+
     private MonitorContext GetCursorMonitor()
     {
         if (GetCursorPos(out POINT pt))
@@ -1285,8 +1371,11 @@ public partial class App : Application
         try { _winKeyHook?.Dispose(); } catch { }
         try { _hotkeyManager?.Dispose(); } catch { }
         try { _toastWatcher?.Dispose(); } catch { }
+        try { _hotCornerService?.Dispose(); } catch { }
+        try { _volumeWatcher?.Dispose(); } catch { }
         try { _windowTracker?.Dispose(); } catch { }
         try { _notificationBanner?.Close(); } catch { }
+        try { _volumeHud?.Close(); } catch { }
         try { _menuCoordinator?.Dispose(); } catch { }
         // Wallpaper-Engine-safe shutdown sequence:
         // 1. Destroy our proxy Shell_TrayWnd FIRST so no app can message a dying proxy window.

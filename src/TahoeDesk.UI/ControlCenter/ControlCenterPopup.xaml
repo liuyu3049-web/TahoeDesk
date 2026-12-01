@@ -261,6 +261,17 @@
                             <TextBlock x:Name="MuteGlyph" Text="🔊" FontSize="12" Foreground="{DynamicResource CcFgBrush}" />
                         </Button>
                         <TextBlock Text="声音" FontSize="11.5" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI, Segoe UI" Foreground="{DynamicResource CcFgBrush}" VerticalAlignment="Center" />
+                        <Button x:Name="SoundSubPageBtn"
+                                DockPanel.Dock="Right"
+                                Style="{StaticResource CcRoundedButtonStyle}"
+                                Width="22"
+                                Height="20"
+                                HorizontalContentAlignment="Center"
+                                Margin="4,0,0,0"
+                                ToolTip="输出设备与分应用音量"
+                                Click="OnOpenSoundSubPage">
+                            <TextBlock Text="›" FontSize="15" Foreground="{DynamicResource CcSubtleBrush}" Margin="0,-2,0,0" />
+                        </Button>
                         <TextBlock x:Name="VolumeValueText" DockPanel.Dock="Right" HorizontalAlignment="Right" Text="10%" FontSize="11" Foreground="{DynamicResource CcSubtleBrush}" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
                     </DockPanel>
                     <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="10" IsMoveToPointEnabled="True" ValueChanged="OnVolumeChanged" />
@@ -378,6 +389,51 @@
                     HorizontalContentAlignment="Center"
                     Click="OnOpenBluetoothSettings">
                 <TextBlock Text="蓝牙设置与配对新设备…" FontSize="12" FontFamily="Microsoft YaHei UI, Segoe UI" Foreground="{DynamicResource CcFgBrush}" />
+            </Button>
+        </StackPanel>
+
+        <!-- VIEW 4: Dedicated Sound Output & Per-App Volume Mixer Sub-Page -->
+        <StackPanel x:Name="SoundSubPage" Visibility="Collapsed" Margin="26,22,26,22">
+            <DockPanel Margin="0,0,0,12">
+                <Button DockPanel.Dock="Left"
+                        Style="{StaticResource CcRoundedButtonStyle}"
+                        Padding="6,4"
+                        Click="OnBackToMainClick">
+                    <TextBlock Text="‹ 返回" FontSize="12.5" FontFamily="Microsoft YaHei UI, Segoe UI" Foreground="{DynamicResource CcSubtleBrush}" />
+                </Button>
+                <TextBlock Text="声音输出与音量合成器" FontSize="13.5" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI, Segoe UI" Foreground="{DynamicResource CcFgBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </DockPanel>
+
+            <TextBlock Text="输出设备" FontSize="11" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI, Segoe UI" Foreground="{DynamicResource CcSubtleBrush}" Margin="4,0,0,5" />
+            <Border CornerRadius="14"
+                    Background="{DynamicResource CcCardBgBrush}"
+                    BorderBrush="{DynamicResource CcCardBorderBrush}"
+                    BorderThickness="0.8"
+                    Padding="8,6"
+                    Margin="0,0,0,10">
+                <ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="AudioDevicesList" />
+                </ScrollViewer>
+            </Border>
+
+            <TextBlock Text="应用音量" FontSize="11" FontWeight="SemiBold" FontFamily="Microsoft YaHei UI, Segoe UI" Foreground="{DynamicResource CcSubtleBrush}" Margin="4,0,0,5" />
+            <Border CornerRadius="14"
+                    Background="{DynamicResource CcCardBgBrush}"
+                    BorderBrush="{DynamicResource CcCardBorderBrush}"
+                    BorderThickness="0.8"
+                    Padding="8,6">
+                <ScrollViewer MaxHeight="170" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="AudioSessionsList" />
+                </ScrollViewer>
+            </Border>
+
+            <Button Style="{StaticResource CcRoundedButtonStyle}"
+                    Background="{DynamicResource CcBtnBgBrush}"
+                    Height="32"
+                    Margin="0,10,0,0"
+                    HorizontalContentAlignment="Center"
+                    Click="OnOpenSoundSettings">
+                <TextBlock Text="打开系统声音设置…" FontSize="12" FontFamily="Microsoft YaHei UI, Segoe UI" Foreground="{DynamicResource CcFgBrush}" />
             </Button>
         </StackPanel>
     </Grid>

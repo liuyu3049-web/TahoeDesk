@@ -47,6 +47,14 @@ public partial class QuickSettingsWindow : Window
         HarmonizeIconsCheck.IsChecked = settings.HarmonizeDockIcons;
         RecentAppsCheck.IsChecked = settings.ShowRecentApps;
         WinKeyLaunchpadCheck.IsChecked = settings.InterceptWinKeyForLaunchpad;
+        WinNumberDockCheck.IsChecked = settings.EnableWinNumberDockHotkeys;
+        DockPreviewCheck.IsChecked = settings.EnableDockWindowPreview;
+        ShowVolumeHudCheck.IsChecked = settings.ShowVolumeHud;
+        SelectComboByTag(HotCornerTLCombo, settings.HotCornerTopLeft.ToString());
+        SelectComboByTag(HotCornerTRCombo, settings.HotCornerTopRight.ToString());
+        SelectComboByTag(HotCornerBLCombo, settings.HotCornerBottomLeft.ToString());
+        SelectComboByTag(HotCornerBRCombo, settings.HotCornerBottomRight.ToString());
+        SelectComboByTag(HotCornerDelayCombo, settings.HotCornerDelayMs.ToString());
         SelectComboByTag(LaunchpadColsCombo, settings.LaunchpadColumns.ToString());
         SelectComboByTag(LaunchpadRowsCombo, settings.LaunchpadRows.ToString());
         SelectComboByTag(NotificationDurationCombo, settings.NotificationDurationSeconds.ToString());
@@ -116,6 +124,11 @@ public partial class QuickSettingsWindow : Window
         int lpCols = int.TryParse((LaunchpadColsCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int c) ? c : _current.LaunchpadColumns;
         int lpRows = int.TryParse((LaunchpadRowsCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int r) ? r : _current.LaunchpadRows;
         int notifSec = int.TryParse((NotificationDurationCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int ns) ? ns : _current.NotificationDurationSeconds;
+        var hcTL = Enum.TryParse<HotCornerAction>((HotCornerTLCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var tl) ? tl : _current.HotCornerTopLeft;
+        var hcTR = Enum.TryParse<HotCornerAction>((HotCornerTRCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var tr) ? tr : _current.HotCornerTopRight;
+        var hcBL = Enum.TryParse<HotCornerAction>((HotCornerBLCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var bl) ? bl : _current.HotCornerBottomLeft;
+        var hcBR = Enum.TryParse<HotCornerAction>((HotCornerBRCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var br) ? br : _current.HotCornerBottomRight;
+        int hcDelay = int.TryParse((HotCornerDelayCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int hd) ? hd : _current.HotCornerDelayMs;
 
         _current = _current with
         {
@@ -129,6 +142,14 @@ public partial class QuickSettingsWindow : Window
             HarmonizeDockIcons = HarmonizeIconsCheck.IsChecked == true,
             ShowRecentApps = RecentAppsCheck.IsChecked == true,
             InterceptWinKeyForLaunchpad = WinKeyLaunchpadCheck.IsChecked == true,
+            EnableWinNumberDockHotkeys = WinNumberDockCheck.IsChecked == true,
+            EnableDockWindowPreview = DockPreviewCheck.IsChecked == true,
+            ShowVolumeHud = ShowVolumeHudCheck.IsChecked == true,
+            HotCornerTopLeft = hcTL,
+            HotCornerTopRight = hcTR,
+            HotCornerBottomLeft = hcBL,
+            HotCornerBottomRight = hcBR,
+            HotCornerDelayMs = hcDelay,
             LaunchpadColumns = lpCols,
             LaunchpadRows = lpRows,
             NotificationDurationSeconds = notifSec
