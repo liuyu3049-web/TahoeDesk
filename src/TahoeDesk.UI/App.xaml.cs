@@ -24,7 +24,10 @@ using TahoeDesk.UI.MenuBar;
 using TahoeDesk.UI.Notifications;
 using TahoeDesk.UI.Settings;
 using TahoeDesk.UI.Spotlight;
+using TahoeDesk.UI.StageManager;
+using TahoeDesk.UI.Switcher;
 using TahoeDesk.UI.Tray;
+using TahoeDesk.UI.Widgets;
 using Microsoft.Win32;
 
 namespace TahoeDesk.UI;
@@ -55,7 +58,12 @@ public partial class App : Application
     private SpotlightWindow? _spotlightWindow;
     private QuickSettingsWindow? _settingsWindow;
     private NotificationBannerWindow? _notificationBanner;
+    private NotificationCenterWindow? _notificationCenter;
     private VolumeHudWindow? _volumeHud;
+    private DesktopWidgetsWindow? _desktopWidgets;
+    private StageManagerWindow? _stageManager;
+    private AppSwitcherWindow? _appSwitcher;
+    private readonly NotificationHistoryStore _notificationHistory = new(maxItems: 40);
     private readonly MenuCommandDispatcher _systemCommandDispatcher = new();
     private readonly NotificationCooldownTracker _notificationCooldown = new(cooldownMs: 8000);
     private IReadOnlyList<InstalledAppEntry> _cachedApps = [];
@@ -196,6 +204,7 @@ public partial class App : Application
                 Shutdown(0);
             };
             menuBar.SpotlightRequested += () => ToggleSpotlight(monitor);
+            menuBar.NotificationCenterRequested += () => ToggleNotificationCenter(monitor);
             menuBar.WindowFlashDetected += HandleWindowFlashDetected;
 
             dock.WindowListProvider = () => _windowTracker?.GetTopLevelWindows() ?? [];
@@ -247,14 +256,22 @@ public partial class App : Application
             }
         }
 
-        // Register global Spotlight hotkey (Alt+Space) on primary MenuBar HWND and start Win-key Launchpad + Win+1..9 + titlebar double-click hook
+        // Register global Spotlight hotkey (Alt+Space) on primary MenuBar HWND and start Win-key Launchpad + Win+1..9 + Alt+Tab + titlebar double-click hook
         _hotkeyManager.Register(primary.MenuBar.Hwnd, id: 1, _settings.SpotlightHotkey, () => ToggleSpotlight(GetCursorMonitor()));
         _winKeyHook.WinDigitShortcutsEnabled = _settings.EnableWinNumberDockHotkeys;
+        _winKeyHook.MacAppSwitcherEnabled = _settings.EnableMacAppSwitcher;
         _winKeyHook.SingleWinPressed += () => Dispatcher.InvokeAsync(() => ToggleLaunchpad(GetCursorMonitor()));
         _winKeyHook.WinDigitPressed += idx => Dispatcher.InvokeAsync(() => HandleWinDigitDockHotkey(idx));
+        _winKeyHook.AltTabStepRequested += rev => Dispatcher.InvokeAsync(() => HandleAltTabStep(rev));
+        _winKeyHook.AltTabCommitted += () => Dispatcher.InvokeAsync(() => _appSwitcher?.CommitSelection());
+        _winKeyHook.AltTabCancelled += () => Dispatcher.InvokeAsync(() => _appSwitcher?.CancelSwitcher());
+        _winKeyHook.AltTabQuickAction += key => Dispatcher.InvokeAsync(() => _appSwitcher?.HandleQuickKey(key));
         _winKeyHook.TitleBarDoubleClicked += hwnd => Dispatcher.InvokeAsync(() => HandleTitleBarDoubleClicked(hwnd));
         _winKeyHook.TitleBarClientDoubleClicked += (hwnd, preRect) => _ = HandleTitleBarClientDoubleClickedAsync(hwnd, preRect);
         _winKeyHook.Start();
+
+        // Sync optional Phase 2/3 modules (Desktop Widgets & Stage Manager: 0 bytes RAM when disabled!)
+        SyncOptionalModules();
 
         // macOS Hot Corners (0% CPU when all 4 corners are None)
         _hotCornerService = new HotCornerService
@@ -284,6 +301,13 @@ public partial class App : Application
         _toastWatcher = new WindowsToastWatcher();
         _toastWatcher.ToastReceived += HandleWindowsToastReceived;
         _toastWatcher.Start();
+        _ = Task.Run(() =>
+        {
+            foreach (var (payload, ts) in _toastWatcher.ReadRecentNotifications(12).Reverse())
+            {
+                _notificationHistory.Add(payload.AppName, payload.Body, null, 0, payload.PrimaryId, ts);
+            }
+        });
 
         _dockDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         _dockDebounceTimer.Tick += (_, _) =>
@@ -401,6 +425,7 @@ public partial class App : Application
                     Shutdown(0);
                 };
                 menuBar.SpotlightRequested += () => ToggleSpotlight(monitor);
+                menuBar.NotificationCenterRequested += () => ToggleNotificationCenter(monitor);
                 menuBar.WindowFlashDetected += HandleWindowFlashDetected;
 
                 dock.WindowListProvider = () => _windowTracker?.GetTopLevelWindows() ?? [];
@@ -433,6 +458,7 @@ public partial class App : Application
             var trayItems = _trayProxyHost.GetCurrentItems();
             foreach (var s in _shells) s.MenuBar.UpdateTrayItems(trayItems);
             SyncHotCornerConfig();
+            SyncOptionalModules();
             _ = RefreshDockItemsAsync();
             OnForegroundChanged(_windowTracker.GetForegroundWindowInfo());
         }
@@ -745,6 +771,10 @@ public partial class App : Application
             await Dispatcher.InvokeAsync(() =>
             {
                 foreach (var s in _shells) s.Dock.UpdateItems(items);
+                if (_stageManager is not null && _windowTracker is not null)
+                {
+                    _stageManager.UpdateWindows(_windowTracker.GetTopLevelWindows(), _lastForegroundHwnd);
+                }
             });
         }
         catch { }
@@ -763,8 +793,10 @@ public partial class App : Application
         {
             _winKeyHook.Enabled = updated.InterceptWinKeyForLaunchpad;
             _winKeyHook.WinDigitShortcutsEnabled = updated.EnableWinNumberDockHotkeys;
+            _winKeyHook.MacAppSwitcherEnabled = updated.EnableMacAppSwitcher;
         }
         SyncHotCornerConfig();
+        SyncOptionalModules();
         _spotlightWindow?.ApplySettings(updated, isDark);
         _launchpadWindow?.ApplySettings(updated, isDark);
         foreach (var s in _shells)
@@ -900,6 +932,15 @@ public partial class App : Application
         bool bypassCooldownForDistinctBody = false)
     {
         if (_cleanedUp || _shells.Count == 0) return;
+
+        string displayTitle = string.IsNullOrWhiteSpace(appName) ? "新消息" : appName;
+        string subtitle = !string.IsNullOrWhiteSpace(directBody)
+            ? directBody
+            : NotificationCooldownTracker.FormatMessageSubtitle(displayTitle, tooltip);
+
+        // Always record into Notification Center history drawer (even if floating banners are muted)
+        _notificationHistory.Add(displayTitle, subtitle, exePath, targetHwnd);
+
         if (_settings.NotificationDurationSeconds == 0) return;
         if (_winKeyHook is { IsFullscreenActive: true }) return;
 
@@ -910,10 +951,6 @@ public partial class App : Application
             return;
         }
 
-        string displayTitle = string.IsNullOrWhiteSpace(appName) ? "新消息" : appName;
-        string subtitle = !string.IsNullOrWhiteSpace(directBody)
-            ? directBody
-            : NotificationCooldownTracker.FormatMessageSubtitle(displayTitle, tooltip);
         int durationSec = _settings.NotificationDurationSeconds;
 
         Dispatcher.InvokeAsync(() =>
@@ -1161,12 +1198,87 @@ public partial class App : Application
                 HotCornerService.LockScreenNow();
                 break;
             case HotCornerAction.NotificationCenter:
-                var shell = _shells.FirstOrDefault(s => s.Monitor.Bounds == mon.Bounds)
-                    ?? _shells.FirstOrDefault(s => s.Monitor.IsPrimary)
-                    ?? _shells[0];
-                shell.MenuBar.ToggleNotificationCalendarFromHotCorner();
+                ToggleNotificationCenter(mon);
                 break;
         }
+    }
+
+    private void ToggleNotificationCenter(MonitorContext monitor)
+    {
+        if (_cleanedUp || _shells.Count == 0) return;
+        var shell = _shells.FirstOrDefault(s => s.Monitor.Bounds == monitor.Bounds)
+            ?? _shells.FirstOrDefault(s => s.Monitor.IsPrimary)
+            ?? _shells[0];
+
+        if (_notificationCenter is null)
+        {
+            _notificationCenter = new NotificationCenterWindow(_notificationHistory);
+            _notificationCenter.NotificationClicked += HandleNotificationBannerClicked;
+        }
+        _notificationCenter.ToggleOnMonitor(shell.Monitor, shell.MenuBar.Height, shell.MenuBar.Hwnd, ResolveIsDarkMode(_settings));
+    }
+
+    private void SyncOptionalModules()
+    {
+        if (_cleanedUp || _shells.Count == 0) return;
+        var primary = _shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells[0];
+        bool isDark = ResolveIsDarkMode(_settings);
+
+        // Desktop Widgets (0 bytes RAM when disabled)
+        if (_settings.ShowDesktopWidgets)
+        {
+            if (_desktopWidgets is null)
+            {
+                _desktopWidgets = new DesktopWidgetsWindow(primary.Monitor, _settings, isDark);
+                _desktopWidgets.SettingsUpdated += ApplyUpdatedSettings;
+                _desktopWidgets.Show();
+            }
+            else
+            {
+                _desktopWidgets.ApplySettings(primary.Monitor, _settings, isDark);
+            }
+        }
+        else if (_desktopWidgets is not null)
+        {
+            try { _desktopWidgets.Close(); } catch { }
+            _desktopWidgets = null;
+        }
+
+        // Stage Manager (0 bytes RAM when disabled)
+        if (_settings.EnableStageManager)
+        {
+            if (_stageManager is null)
+            {
+                _stageManager = new StageManagerWindow(primary.Monitor, isDark);
+            }
+            else
+            {
+                _stageManager.UpdateMonitorAndTheme(primary.Monitor, isDark);
+            }
+            if (_windowTracker is not null)
+            {
+                _stageManager.UpdateWindows(_windowTracker.GetTopLevelWindows(), _lastForegroundHwnd);
+            }
+        }
+        else if (_stageManager is not null)
+        {
+            try { _stageManager.Close(); } catch { }
+            _stageManager = null;
+        }
+
+        // macOS App Switcher (close & free when disabled)
+        if (!_settings.EnableMacAppSwitcher && _appSwitcher is not null)
+        {
+            try { _appSwitcher.Close(); } catch { }
+            _appSwitcher = null;
+        }
+    }
+
+    private void HandleAltTabStep(bool reverse)
+    {
+        if (_cleanedUp || _shells.Count == 0 || !_settings.EnableMacAppSwitcher || _windowTracker is null) return;
+        _appSwitcher ??= new AppSwitcherWindow();
+        _appSwitcher.StepSwitcher(GetCursorMonitor(), _windowTracker.GetTopLevelWindows(), reverse, ResolveIsDarkMode(_settings));
     }
 
     private void HandleWinDigitDockHotkey(int zeroBasedIndex)
@@ -1375,7 +1487,11 @@ public partial class App : Application
         try { _volumeWatcher?.Dispose(); } catch { }
         try { _windowTracker?.Dispose(); } catch { }
         try { _notificationBanner?.Close(); } catch { }
+        try { _notificationCenter?.Close(); } catch { }
         try { _volumeHud?.Close(); } catch { }
+        try { _desktopWidgets?.Close(); } catch { }
+        try { _stageManager?.Close(); } catch { }
+        try { _appSwitcher?.Close(); } catch { }
         try { _menuCoordinator?.Dispose(); } catch { }
         // Wallpaper-Engine-safe shutdown sequence:
         // 1. Destroy our proxy Shell_TrayWnd FIRST so no app can message a dying proxy window.

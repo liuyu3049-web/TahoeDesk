@@ -51,6 +51,15 @@ public sealed record GlassSettings
     public bool EnableWinNumberDockHotkeys { get; init; } = true;
     public bool EnableDockWindowPreview { get; init; } = true;
     public bool ShowVolumeHud { get; init; } = true;
+    public bool ShowDesktopWidgets { get; init; } = false;
+    public bool WidgetClockEnabled { get; init; } = true;
+    public bool WidgetSystemMonitorEnabled { get; init; } = true;
+    public bool WidgetNotesEnabled { get; init; } = true;
+    public string DesktopNotesText { get; init; } = string.Empty;
+    public double WidgetLeftRatio { get; init; } = 0.025;
+    public double WidgetTopRatio { get; init; } = 0.06;
+    public bool EnableStageManager { get; init; } = false;
+    public bool EnableMacAppSwitcher { get; init; } = false;
     public HotCornerAction HotCornerTopLeft { get; init; } = HotCornerAction.None;
     public HotCornerAction HotCornerTopRight { get; init; } = HotCornerAction.None;
     public HotCornerAction HotCornerBottomLeft { get; init; } = HotCornerAction.None;

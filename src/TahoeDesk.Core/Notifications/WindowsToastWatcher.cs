@@ -288,6 +288,60 @@ public sealed class WindowsToastWatcher : IDisposable
         }
     }
 
+    /// <summary>
+    /// Reads existing unread Windows 11 toast notifications from wpndatabase.db (read-only)
+    /// to pre-populate the Notification Center drawer on startup.
+    /// </summary>
+    public IReadOnlyList<(WindowsToastPayload Payload, DateTimeOffset ArrivalTime)> ReadRecentNotifications(int limit = 15)
+    {
+        var results = new List<(WindowsToastPayload, DateTimeOffset)>();
+        if (!File.Exists(_dbPath)) return results;
+
+        nint db = 0;
+        try
+        {
+            if (sqlite3_open_v2(_dbPath, out db, SQLITE_OPEN_READONLY, 0) != SQLITE_OK || db == 0) return results;
+            sqlite3_busy_timeout(db, 200);
+
+            const string sql =
+                "SELECT n.ArrivalTime, COALESCE(h.PrimaryId, ''), n.Payload " +
+                "FROM Notification n " +
+                "LEFT JOIN NotificationHandler h ON n.HandlerId = h.RecordId " +
+                "WHERE n.Type = 'toast' " +
+                "ORDER BY n.ArrivalTime DESC LIMIT ?1";
+
+            if (sqlite3_prepare_v2(db, sql, -1, out nint stmt, 0) != SQLITE_OK || stmt == 0) return results;
+            try
+            {
+                sqlite3_bind_int64(stmt, 1, Math.Clamp(limit, 1, 50));
+                while (sqlite3_step(stmt) == SQLITE_ROW)
+                {
+                    long ft = sqlite3_column_int64(stmt, 0);
+                    string primaryId = ReadUtf8(sqlite3_column_text(stmt, 1), sqlite3_column_bytes(stmt, 1));
+                    string xml = ReadUtf8(sqlite3_column_blob(stmt, 2), sqlite3_column_bytes(stmt, 2));
+                    var parsed = ParseToastXml(primaryId, xml);
+                    if (parsed is null) continue;
+
+                    DateTimeOffset ts;
+                    try { ts = ft > 0 ? DateTimeOffset.FromFileTime(ft) : DateTimeOffset.Now; }
+                    catch { ts = DateTimeOffset.Now; }
+                    results.Add((parsed, ts));
+                }
+            }
+            finally
+            {
+                sqlite3_finalize(stmt);
+            }
+        }
+        catch { }
+        finally
+        {
+            if (db != 0) sqlite3_close(db);
+        }
+
+        return results;
+    }
+
     public static WindowsToastPayload? ParseToastXml(string? primaryId, string? xmlPayload)
     {
         var texts = ExtractXmlTextNodes(xmlPayload);

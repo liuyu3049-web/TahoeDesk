@@ -50,6 +50,12 @@ public partial class QuickSettingsWindow : Window
         WinNumberDockCheck.IsChecked = settings.EnableWinNumberDockHotkeys;
         DockPreviewCheck.IsChecked = settings.EnableDockWindowPreview;
         ShowVolumeHudCheck.IsChecked = settings.ShowVolumeHud;
+        DesktopWidgetsCheck.IsChecked = settings.ShowDesktopWidgets;
+        WidgetClockCheck.IsChecked = settings.WidgetClockEnabled;
+        WidgetSystemCheck.IsChecked = settings.WidgetSystemMonitorEnabled;
+        WidgetNotesCheck.IsChecked = settings.WidgetNotesEnabled;
+        StageManagerCheck.IsChecked = settings.EnableStageManager;
+        MacAppSwitcherCheck.IsChecked = settings.EnableMacAppSwitcher;
         SelectComboByTag(HotCornerTLCombo, settings.HotCornerTopLeft.ToString());
         SelectComboByTag(HotCornerTRCombo, settings.HotCornerTopRight.ToString());
         SelectComboByTag(HotCornerBLCombo, settings.HotCornerBottomLeft.ToString());
@@ -145,6 +151,12 @@ public partial class QuickSettingsWindow : Window
             EnableWinNumberDockHotkeys = WinNumberDockCheck.IsChecked == true,
             EnableDockWindowPreview = DockPreviewCheck.IsChecked == true,
             ShowVolumeHud = ShowVolumeHudCheck.IsChecked == true,
+            ShowDesktopWidgets = DesktopWidgetsCheck.IsChecked == true,
+            WidgetClockEnabled = WidgetClockCheck.IsChecked == true,
+            WidgetSystemMonitorEnabled = WidgetSystemCheck.IsChecked == true,
+            WidgetNotesEnabled = WidgetNotesCheck.IsChecked == true,
+            EnableStageManager = StageManagerCheck.IsChecked == true,
+            EnableMacAppSwitcher = MacAppSwitcherCheck.IsChecked == true,
             HotCornerTopLeft = hcTL,
             HotCornerTopRight = hcTR,
             HotCornerBottomLeft = hcBL,

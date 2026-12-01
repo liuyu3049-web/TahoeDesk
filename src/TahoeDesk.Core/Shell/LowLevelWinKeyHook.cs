@@ -41,6 +41,12 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private const int VK_SHIFT = 0x10;
     private const int VK_CONTROL = 0x11;
     private const int VK_MENU = 0x12;
+    private const int VK_LMENU = 0xA4;
+    private const int VK_RMENU = 0xA5;
+    private const int VK_TAB = 0x09;
+    private const int VK_ESCAPE = 0x1B;
+    private const int VK_Q = 0x51;
+    private const int VK_H = 0x48;
 
     private readonly WinKeyStateMachine _stateMachine = new();
     private readonly LowLevelProc _keyboardProc;
@@ -54,6 +60,7 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private int _lastLeftDownY;
     private bool _swallowNextLeftUp;
     private int _swallowedDigitVk;
+    private bool _altTabSessionActive;
     private bool _disposed;
 
     public LowLevelWinKeyHook()
@@ -64,11 +71,16 @@ public sealed class LowLevelWinKeyHook : IDisposable
 
     public event Action? SingleWinPressed;
     public event Action<int>? WinDigitPressed;
+    public event Action<bool>? AltTabStepRequested;
+    public event Action? AltTabCommitted;
+    public event Action? AltTabCancelled;
+    public event Action<char>? AltTabQuickAction;
     public event Action<nint>? TitleBarDoubleClicked;
     public event Action<nint, ScreenRect>? TitleBarClientDoubleClicked;
 
     public bool Enabled { get; set; } = true;
     public bool WinDigitShortcutsEnabled { get; set; } = true;
+    public bool MacAppSwitcherEnabled { get; set; }
     public bool IsFullscreenActive { get; set; }
     public bool TitleBarDoubleClickEnabled { get; set; } = true;
 
@@ -92,6 +104,35 @@ public sealed class LowLevelWinKeyHook : IDisposable
             if (msg is WM_KEYDOWN or WM_SYSKEYDOWN)
             {
                 int vk = (int)info.vkCode;
+                if (!isInjected && MacAppSwitcherEnabled && !IsFullscreenActive)
+                {
+                    bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                    bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                    if (altDown && !ctrlDown && !_stateMachine.IsWinHeld && vk == VK_TAB)
+                    {
+                        bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                        _altTabSessionActive = true;
+                        ThreadPool.QueueUserWorkItem(_ => AltTabStepRequested?.Invoke(shiftDown));
+                        return (nint)1;
+                    }
+
+                    if (_altTabSessionActive)
+                    {
+                        if (vk == VK_ESCAPE)
+                        {
+                            _altTabSessionActive = false;
+                            ThreadPool.QueueUserWorkItem(_ => AltTabCancelled?.Invoke());
+                            return (nint)1;
+                        }
+                        if (vk is VK_Q or VK_H)
+                        {
+                            char ch = vk == VK_Q ? 'Q' : 'H';
+                            ThreadPool.QueueUserWorkItem(_ => AltTabQuickAction?.Invoke(ch));
+                            return (nint)1;
+                        }
+                    }
+                }
+
                 if (!isInjected && WinDigitShortcutsEnabled && !IsFullscreenActive
                     && _stateMachine.IsWinHeld && vk is >= 0x31 and <= 0x39
                     && (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0
@@ -111,6 +152,16 @@ public sealed class LowLevelWinKeyHook : IDisposable
             else if (msg is WM_KEYUP or WM_SYSKEYUP)
             {
                 int vk = (int)info.vkCode;
+                if (!isInjected && _altTabSessionActive && vk is VK_MENU or VK_LMENU or VK_RMENU)
+                {
+                    _altTabSessionActive = false;
+                    ThreadPool.QueueUserWorkItem(_ => AltTabCommitted?.Invoke());
+                }
+                else if (!isInjected && _altTabSessionActive && vk is VK_TAB or VK_Q or VK_H)
+                {
+                    return (nint)1;
+                }
+
                 if (!isInjected && _swallowedDigitVk != 0 && vk == _swallowedDigitVk)
                 {
                     _swallowedDigitVk = 0;

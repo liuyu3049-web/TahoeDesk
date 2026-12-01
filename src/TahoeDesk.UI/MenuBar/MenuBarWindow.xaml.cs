@@ -130,6 +130,7 @@ public partial class MenuBarWindow : Window
 
     public event Action? SpotlightRequested;
     public event Action? ControlCenterRequested;
+    public event Action? NotificationCenterRequested;
     public event Action? SettingsRequested;
     public event Action? RestoreNativeTaskbarRequested;
     public event Action<GlassSettings>? SettingsUpdated;
@@ -849,6 +850,15 @@ public partial class MenuBarWindow : Window
         _menuPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
+        _batteryPopup.IsOpen = false;
+
+        if (NotificationCenterRequested is not null)
+        {
+            _calendarPopup.IsOpen = false;
+            NotificationCenterRequested.Invoke();
+            return;
+        }
+
         if (_calendarPopup.IsOpen)
         {
             _calendarPopup.IsOpen = false;
