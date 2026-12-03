@@ -207,12 +207,16 @@ public partial class MenuBarWindow : Window
         });
     }
 
+    private bool _useDarkTopBarInk;
+
     private void UpdateTopBarInk(bool showGlassBackground, bool isDarkMode)
     {
         // Authentic macOS behavior: transparent Menu Bar ALWAYS renders crisp pure white text & icons
         // over a subtle top readability scrim; solid frosted glass bar adapts to Light/Dark mode.
         TopReadabilityScrim.Visibility = showGlassBackground ? Visibility.Collapsed : Visibility.Visible;
         bool useDarkInk = showGlassBackground && !isDarkMode;
+        bool inkChanged = _useDarkTopBarInk != useDarkInk;
+        _useDarkTopBarInk = useDarkInk;
 
         var fgBrush = new System.Windows.Media.SolidColorBrush(
             useDarkInk
@@ -240,6 +244,11 @@ public partial class MenuBarWindow : Window
         Resources["MenuBarActiveBrush"] = activeBrush;
         Resources["MenuBarInverseDotBrush"] = invBrush;
         _lastBatteryPercent = -1; // Force BatteryFillBar to pick up updated theme ink on next tick
+
+        if (inkChanged && _lastTrayItems.Count > 0)
+        {
+            RebuildTrayVisuals();
+        }
     }
 
     private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
@@ -352,11 +361,11 @@ public partial class MenuBarWindow : Window
         if (status.HasBattery)
         {
             BatteryPercentText.Text = $"{status.BatteryPercent}";
-            BatteryFillBar.Width = Math.Max(2, 25.0 * status.BatteryPercent / 100.0);
+            BatteryFillBar.Width = Math.Max(2, 24.0 * status.BatteryPercent / 100.0);
             if (status.IsCharging)
             {
                 BatteryFillBar.Background = BatteryChargingBrush;
-                BatteryFillBar.Opacity = 0.78;
+                BatteryFillBar.Opacity = 0.50;
             }
             else if (status.BatteryPercent <= 20)
             {
@@ -586,13 +595,14 @@ public partial class MenuBarWindow : Window
         UIElement iconEl;
         if (item.IconBitmap is not null)
         {
+            var monoBmp = MenuBarMonochromeIconConverter.Convert(item.IconBitmap, _useDarkTopBarInk);
             var img = new Image
             {
-                Source = item.IconBitmap,
-                Width = 16,
-                Height = 16,
+                Source = monoBmp,
+                Width = 15,
+                Height = 15,
                 Stretch = Stretch.Uniform,
-                Opacity = item.IsBlinkOffPhase ? 0.25 : 1.0,
+                Opacity = item.IsBlinkOffPhase ? 0.25 : 0.96,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };

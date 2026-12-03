@@ -61,6 +61,7 @@
                 IsHitTestVisible="False">
             <Grid x:Name="InlineTooltipAnchor"
                   Width="320"
+                  Visibility="Collapsed"
                   Opacity="0"
                   IsHitTestVisible="False">
                 <Grid.RenderTransform>
@@ -69,24 +70,36 @@
                 <StackPanel x:Name="InlineTooltip"
                             HorizontalAlignment="Center"
                             IsHitTestVisible="False">
-                    <Border x:Name="InlineTooltipPill"
-                            Background="#D4EAECE8"
-                            BorderBrush="#66FFFFFF"
-                            BorderThickness="0.8"
-                            CornerRadius="12"
-                            Padding="11,4">
-                        <TextBlock x:Name="InlineTooltipText"
-                                   Foreground="#F214161C"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   FontFamily="Microsoft YaHei UI, Segoe UI"
-                                   TextOptions.TextFormattingMode="Ideal"
-                                   TextOptions.TextRenderingMode="Grayscale"
-                                   HorizontalAlignment="Center" />
-                    </Border>
+                    <Grid x:Name="InlineTooltipPillHost" SizeChanged="OnTooltipPillSizeChanged">
+                        <!-- Real GPU macOS Tahoe Liquid Glass pill backdrop (0% idle CPU when hidden!) -->
+                        <glass:LiquidGlassSurface x:Name="TooltipGlass"
+                                                  IsClippedBackdrop="True"
+                                                  BackdropSampleMode="DockBackdrop"
+                                                  IsHitTestVisible="False">
+                            <glass:LiquidGlassSurface.Clip>
+                                <RectangleGeometry x:Name="TooltipGlassClip" Rect="0,0,80,26" RadiusX="12" RadiusY="12" />
+                            </glass:LiquidGlassSurface.Clip>
+                        </glass:LiquidGlassSurface>
+
+                        <Border x:Name="InlineTooltipPill"
+                                Background="#2CFFFFFF"
+                                BorderBrush="#7EFFFFFF"
+                                BorderThickness="0.9"
+                                CornerRadius="12"
+                                Padding="11,4">
+                            <TextBlock x:Name="InlineTooltipText"
+                                       Foreground="#F214161C"
+                                       FontSize="12"
+                                       FontWeight="Medium"
+                                       FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
+                                       TextOptions.TextFormattingMode="Display"
+                                       TextOptions.TextRenderingMode="Grayscale"
+                                       HorizontalAlignment="Center" />
+                        </Border>
+                    </Grid>
                     <Polygon x:Name="InlineTooltipArrow"
                              Points="0,0 10,0 5,5"
-                             Fill="#D4EAECE8"
+                             Fill="#88ECEEE8"
                              HorizontalAlignment="Center"
                              Margin="0,-0.5,0,0" />
                 </StackPanel>

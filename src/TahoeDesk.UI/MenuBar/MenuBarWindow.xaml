@@ -10,9 +10,10 @@
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         ShowActivated="False"
-        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="Grayscale"
-        UseLayoutRounding="False"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
         Topmost="True">
     <Window.Resources>
         <ResourceDictionary Source="/Themes/LiquidGlassStyles.xaml" />
@@ -98,13 +99,13 @@
                         Click="OnImeClick"
                         MouseRightButtonUp="OnImeRightClick">
                     <Border BorderBrush="{DynamicResource MenuBarForegroundBrush}"
-                            BorderThickness="1.2"
-                            CornerRadius="4"
-                            Padding="4.5,0.5"
+                            BorderThickness="1"
+                            CornerRadius="3.5"
+                            Padding="4,0.5"
                             VerticalAlignment="Center">
                         <TextBlock Text="{Binding InputMethodLabel}"
-                                   FontSize="11"
-                                   FontWeight="SemiBold"
+                                   FontSize="10.5"
+                                   FontWeight="Medium"
                                    VerticalAlignment="Center" />
                     </Border>
                 </Button>
@@ -116,10 +117,10 @@
                         Click="OnBatteryClick"
                         Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border Width="29"
-                                Height="14"
+                        <Border Width="28"
+                                Height="13.5"
                                 BorderBrush="{DynamicResource MenuBarForegroundBrush}"
-                                BorderThickness="1.25"
+                                BorderThickness="1.15"
                                 CornerRadius="3.5"
                                 Padding="1">
                             <Grid ClipToBounds="True">
@@ -130,8 +131,8 @@
                                         CornerRadius="2"
                                         Width="22" />
                                 <TextBlock x:Name="BatteryPercentText"
-                                           FontSize="9.8"
-                                           FontWeight="Bold"
+                                           FontSize="9.5"
+                                           FontWeight="SemiBold"
                                            Foreground="{DynamicResource MenuBarForegroundBrush}"
                                            HorizontalAlignment="Center"
                                            VerticalAlignment="Center"
@@ -140,7 +141,7 @@
                             </Grid>
                         </Border>
                         <Border Width="2"
-                                Height="5.5"
+                                Height="5"
                                 Margin="1,0,0,0"
                                 CornerRadius="0,1.2,1.2,0"
                                 Background="{DynamicResource MenuBarForegroundBrush}"
@@ -199,8 +200,8 @@
                         Padding="8,0"
                         Click="OnClockClick">
                     <TextBlock Text="{Binding FormattedClock}"
-                               FontSize="13"
-                               FontWeight="SemiBold"
+                               FontSize="12.5"
+                               FontWeight="Medium"
                                Typography.NumeralAlignment="Tabular"
                                VerticalAlignment="Center" />
                 </Button>

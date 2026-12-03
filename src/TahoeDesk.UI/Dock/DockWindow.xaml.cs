@@ -105,6 +105,7 @@ public partial class DockWindow : Window
         _previewHoverTimer.Tick += OnPreviewHoverTimerTick;
 
         CapsuleGlass.AttachSampler(sampler);
+        TooltipGlass.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
         UpdateCompactWindowBounds(360);
 
@@ -128,6 +129,7 @@ public partial class DockWindow : Window
             _previewWindow = null;
             CompositionTarget.Rendering -= OnRenderFrame;
             CapsuleGlass.Dispose();
+            TooltipGlass.Dispose();
         };
     }
 
@@ -164,6 +166,8 @@ public partial class DockWindow : Window
         _isDarkMode = isDarkMode;
         CapsuleGlass.OpacityPreset = settings.OpacityPreset;
         CapsuleGlass.IsDarkMode = isDarkMode;
+        TooltipGlass.OpacityPreset = settings.OpacityPreset;
+        TooltipGlass.IsDarkMode = isDarkMode;
         _contextMenu.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
         _folderStackPopup.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
         ApplyTooltipTheme(isDarkMode);
@@ -1032,6 +1036,10 @@ public partial class DockWindow : Window
         InlineTooltipTranslate.X = Math.Round(targetX);
         InlineTooltipTranslate.Y = Math.Round(targetY);
 
+        if (InlineTooltipAnchor.Visibility != Visibility.Visible)
+        {
+            InlineTooltipAnchor.Visibility = Visibility.Visible;
+        }
         if (InlineTooltipAnchor.Opacity < 0.99)
         {
             InlineTooltipAnchor.Opacity = 1.0;
@@ -1044,17 +1052,30 @@ public partial class DockWindow : Window
         {
             InlineTooltipAnchor.Opacity = 0.0;
         }
+        if (InlineTooltipAnchor.Visibility != Visibility.Collapsed)
+        {
+            InlineTooltipAnchor.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnTooltipPillSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width > 2 && e.NewSize.Height > 2)
+        {
+            TooltipGlassClip.Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height);
+        }
     }
 
     private void ApplyTooltipTheme(bool isDarkMode)
     {
-        var pillBg = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0xD8, 0x22, 0x25, 0x2E) : Color.FromArgb(0xD6, 0xEC, 0xEE, 0xEA));
-        var pillBorder = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0x4A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x6E, 0xFF, 0xFF, 0xFF));
-        var pillFg = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF2, 0x14, 0x16, 0x1C));
-        InlineTooltipPill.Background = pillBg;
+        var pillTint = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0x28, 0x16, 0x18, 0x20) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+        var pillBorder = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0x5A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
+        var pillFg = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF2, 0x12, 0x14, 0x1A));
+        var arrowFill = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0x8A, 0x22, 0x26, 0x30) : Color.FromArgb(0x8A, 0xEC, 0xEE, 0xEA));
+        InlineTooltipPill.Background = pillTint;
         InlineTooltipPill.BorderBrush = pillBorder;
         InlineTooltipText.Foreground = pillFg;
-        InlineTooltipArrow.Fill = pillBg;
+        InlineTooltipArrow.Fill = arrowFill;
     }
 
     private void UpdateCapsuleHeight()
