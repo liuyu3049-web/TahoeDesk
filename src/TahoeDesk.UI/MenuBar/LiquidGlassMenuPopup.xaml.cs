@@ -49,7 +49,6 @@ public partial class LiquidGlassMenuPopup : Popup
 
         Opened += (_, _) =>
         {
-            WindowInteropHelperEx.ExcludeVisualFromCapture(Child);
             _dismissHook?.Start();
         };
         Closed += (_, _) =>

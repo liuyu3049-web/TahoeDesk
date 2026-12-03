@@ -19,6 +19,17 @@
     </Window.Resources>
 
     <Grid x:Name="RootGrid" Background="#01000000" MouseLeftButtonDown="OnBarBackgroundClick">
+        <!-- Subtle top-edge macOS vignette scrim so pure white Menu Bar icons/text stay razor-sharp even over bright clouds -->
+        <Border x:Name="TopReadabilityScrim" IsHitTestVisible="False">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#44000000" Offset="0" />
+                    <GradientStop Color="#1C000000" Offset="0.65" />
+                    <GradientStop Color="#00000000" Offset="1" />
+                </LinearGradientBrush>
+            </Border.Background>
+        </Border>
+
         <!-- Optional macOS Tahoe translucent frosted backdrop over the real wallpaper (never reflects app titlebars below!) -->
         <Border x:Name="BarFrostBackdrop"
                 BorderThickness="0,0,0,1"
@@ -82,14 +93,20 @@
 
                 <Button x:Name="ImeButton"
                         Style="{StaticResource MenuBarButtonStyle}"
-                        Padding="6,0"
+                        Padding="5,0"
                         ToolTip="左键切换中/英文 · 右键切换输入法"
                         Click="OnImeClick"
                         MouseRightButtonUp="OnImeRightClick">
-                    <TextBlock Text="{Binding InputMethodLabel}"
-                               FontSize="12"
-                               FontWeight="Medium"
-                               VerticalAlignment="Center" />
+                    <Border BorderBrush="{DynamicResource MenuBarForegroundBrush}"
+                            BorderThickness="1.2"
+                            CornerRadius="4"
+                            Padding="4.5,0.5"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding InputMethodLabel}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </Border>
                 </Button>
 
                 <Button x:Name="BatteryButton"
@@ -102,7 +119,7 @@
                         <Border Width="29"
                                 Height="14"
                                 BorderBrush="{DynamicResource MenuBarForegroundBrush}"
-                                BorderThickness="1.1"
+                                BorderThickness="1.25"
                                 CornerRadius="3.5"
                                 Padding="1">
                             <Grid ClipToBounds="True">
@@ -113,7 +130,7 @@
                                         CornerRadius="2"
                                         Width="22" />
                                 <TextBlock x:Name="BatteryPercentText"
-                                           FontSize="9.5"
+                                           FontSize="9.8"
                                            FontWeight="Bold"
                                            Foreground="{DynamicResource MenuBarForegroundBrush}"
                                            HorizontalAlignment="Center"
@@ -127,7 +144,7 @@
                                 Margin="1,0,0,0"
                                 CornerRadius="0,1.2,1.2,0"
                                 Background="{DynamicResource MenuBarForegroundBrush}"
-                                Opacity="0.72"
+                                Opacity="0.82"
                                 VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
@@ -139,11 +156,11 @@
                         Click="OnWifiBarClick">
                     <Path Data="M1,6 A11,11 0 0 1 15,6 M3.5,8.5 A7.5,7.5 0 0 1 12.5,8.5 M6,11 A4,4 0 0 1 10,11 M8,13.5 A0.8,0.8 0 1 1 8,13.49"
                           Stroke="{DynamicResource MenuBarForegroundBrush}"
-                          StrokeThickness="1.5"
+                          StrokeThickness="1.7"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
-                          Width="15"
-                          Height="13"
+                          Width="15.5"
+                          Height="13.5"
                           Stretch="Uniform" />
                 </Button>
 
@@ -151,13 +168,13 @@
                         Padding="6,0"
                         ToolTip="聚焦搜索 (Alt+Space)"
                         Click="OnSpotlightClick">
-                    <Path Data="M6.5,1 A5.5,5.5 0 1 0 6.5,12 A5.5,5.5 0 1 0 6.5,1 M10.5,10.5 L14.5,14.5"
+                    <Path Data="M6.5,1 A5.5,5.5 0 1 0 6.5,12 A5.5,5.5 0 1 0 6.5,1 M10.6,10.6 L14.5,14.5"
                           Stroke="{DynamicResource MenuBarForegroundBrush}"
-                          StrokeThickness="1.5"
+                          StrokeThickness="1.85"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
-                          Width="13"
-                          Height="13"
+                          Width="14"
+                          Height="14"
                           Stretch="Uniform" />
                 </Button>
 
@@ -167,12 +184,12 @@
                         ToolTip="控制中心（滚轮调节音量）"
                         PreviewMouseWheel="OnControlCenterMouseWheel"
                         Click="OnControlCenterClick">
-                    <Canvas Width="16" Height="13">
-                        <Border Canvas.Top="0" Width="16" Height="5.5" CornerRadius="2.75" BorderBrush="{DynamicResource MenuBarForegroundBrush}" BorderThickness="1.2">
-                            <Ellipse Width="3.5" Height="3.5" Fill="{DynamicResource MenuBarForegroundBrush}" HorizontalAlignment="Left" Margin="0.5,0,0,0" />
+                    <Canvas Width="16" Height="14">
+                        <Border Canvas.Top="0" Width="16" Height="6" CornerRadius="3" BorderBrush="{DynamicResource MenuBarForegroundBrush}" BorderThickness="1.35">
+                            <Ellipse Width="3.4" Height="3.4" Fill="{DynamicResource MenuBarForegroundBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0.8,0,0,0" />
                         </Border>
-                        <Border Canvas.Top="7.5" Width="16" Height="5.5" CornerRadius="2.75" Background="{DynamicResource MenuBarForegroundBrush}">
-                            <Ellipse Width="3.5" Height="3.5" Fill="{DynamicResource MenuBarInverseDotBrush}" HorizontalAlignment="Right" Margin="0,0,1,0" />
+                        <Border Canvas.Top="8" Width="16" Height="6" CornerRadius="3" Background="{DynamicResource MenuBarForegroundBrush}">
+                            <Ellipse Width="3.8" Height="3.8" Fill="{DynamicResource MenuBarInverseDotBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,1.1,0" />
                         </Border>
                     </Canvas>
                 </Button>
@@ -182,6 +199,8 @@
                         Padding="8,0"
                         Click="OnClockClick">
                     <TextBlock Text="{Binding FormattedClock}"
+                               FontSize="13"
+                               FontWeight="SemiBold"
                                Typography.NumeralAlignment="Tabular"
                                VerticalAlignment="Center" />
                 </Button>

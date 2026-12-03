@@ -728,7 +728,7 @@ public partial class App : Application
 
         EvaluatePerMonitorVisibility(fg);
 
-        if (_menuCoordinator is not null && fg.Hwnd != 0)
+        if (_menuCoordinator is not null && fg.Hwnd != 0 && !IsIgnoredMenuBarHelperProcess(fg.ProcessName))
         {
             string displayName = FriendlyAppNameResolver.Resolve(fg.ProcessName, fg.ClassName, fg.WindowTitle);
             _ = _menuCoordinator.OnForegroundChangedAsync(fg.Hwnd, fg.ProcessId, fg.ProcessName, displayName);
@@ -878,6 +878,7 @@ public partial class App : Application
 
         string? exePath = TryGetProcessPathById(pid);
         string procStem = string.IsNullOrWhiteSpace(exePath) ? string.Empty : Path.GetFileNameWithoutExtension(exePath);
+        if (IsIgnoredBackgroundNoiseProcess(procStem)) return;
         string appName = FriendlyAppNameResolver.Resolve(procStem, string.Empty, string.Empty);
 
         // Try to grab the flashing window's title (helpful for Antigravity / Codex approval or task-finished prompts)
@@ -895,7 +896,7 @@ public partial class App : Application
         ShowTopRightMessageNotification(pid, exePath, appName, winTitle, null, hwnd, directBody: null);
     }
 
-    private static readonly HashSet<string> IgnoredTrayAlertProcesses = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> IgnoredBackgroundNoiseProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
         "explorer",
         "ShellExperienceHost",
@@ -903,8 +904,75 @@ public partial class App : Application
         "StartMenuExperienceHost",
         "SearchHost",
         "SystemSettings",
-        "SndVol"
+        "SndVol",
+        "wpscloudsvr",
+        "wpscenter",
+        "wpsnotify",
+        "ksolaunch",
+        "OneDrive",
+        "SecurityHealthSystray",
+        "SecurityHealthHost",
+        "RtkAudUService64",
+        "igfxTray",
+        "igfxEM",
+        "nvcontainer",
+        "PhoneExperienceHost",
+        "GameBar",
+        "Widgets",
+        "FlClash",
+        "FlClashCore",
+        "clash-verge",
+        "v2rayN",
+        "mihomo",
+        "steamwebhelper"
     };
+
+    private static readonly HashSet<string> IgnoredMenuBarHelperProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "wpscloudsvr",
+        "wpscenter",
+        "wpsnotify",
+        "ksolaunch",
+        "ShellExperienceHost",
+        "ShellHost",
+        "StartMenuExperienceHost",
+        "SearchHost",
+        "LockApp"
+    };
+
+    private static readonly string[] IgnoredToastKeywords =
+    [
+        "Windows.SystemToast",
+        "Microsoft.Windows.SecHealthUI",
+        "Microsoft.SkyDrive",
+        "Microsoft.Windows.ShellExperienceHost",
+        "wpscloudsvr",
+        "WPS云服务",
+        "OneDrive",
+        "Windows 安全中心",
+        "Windows Security",
+        "FlClash",
+        "Clash"
+    ];
+
+    private static bool IsIgnoredBackgroundNoiseProcess(string? procName)
+        => !string.IsNullOrWhiteSpace(procName) && IgnoredBackgroundNoiseProcesses.Contains(procName.Trim());
+
+    private static bool IsIgnoredMenuBarHelperProcess(string? procName)
+        => !string.IsNullOrWhiteSpace(procName) && IgnoredMenuBarHelperProcesses.Contains(procName.Trim());
+
+    private static bool IsIgnoredToast(WindowsToastPayload toast)
+    {
+        foreach (var kw in IgnoredToastKeywords)
+        {
+            if ((!string.IsNullOrWhiteSpace(toast.PrimaryId) && toast.PrimaryId.Contains(kw, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(toast.AppName) && toast.AppName.Contains(kw, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private void HandleTrayMessageAlert(TrayFlashAlert alert)
     {
@@ -912,7 +980,7 @@ public partial class App : Application
         string procName = string.IsNullOrWhiteSpace(alert.ExePath)
             ? string.Empty
             : Path.GetFileNameWithoutExtension(alert.ExePath);
-        if (!string.IsNullOrEmpty(procName) && IgnoredTrayAlertProcesses.Contains(procName))
+        if (IsIgnoredBackgroundNoiseProcess(procName))
         {
             return;
         }
@@ -929,6 +997,7 @@ public partial class App : Application
     {
         if (_cleanedUp || _shells.Count == 0) return;
         if (_settings.NotificationDurationSeconds == 0) return;
+        if (IsIgnoredToast(toast)) return;
 
         // Match the toast's AppName (e.g. "Antigravity", "Codex") against open top-level windows or installed apps
         // so we show the crisp real app icon and clicking the banner jumps straight to that window!

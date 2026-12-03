@@ -101,8 +101,11 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     private long _firstMissMs;
     private GlassOpacityPreset _frozenPreset;
     private bool _frozenDarkMode;
+    private int _frozenLeftPx;
+    private int _frozenTopPx;
     private int _frozenWidthPx;
     private int _frozenHeightPx;
+    private int _frozenStableFrames;
     private const long MinBackdropRefreshIntervalMs = 66; // ~15 Hz staggered cap for live DXGI
     private const long StaticWallpaperRefreshIntervalMs = 1000; // 1 Hz check when backed by static wallpaper (15x less idle CPU!)
     private const long TransientMissGraceMs = 1500; // Keep last valid glass frame across brief DXGI misses (prevents Dock flicker!)
@@ -238,6 +241,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
 
             _boundSurfacePtr = 0;
             _hasValidFrame = false;
+            _frozenStableFrames = 0;
         }
     }
 
@@ -261,22 +265,29 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         int widthPx = Math.Max(4, (int)Math.Round(ActualWidth * dpiMatrix.M11));
         int heightPx = Math.Max(4, (int)Math.Round(ActualHeight * dpiMatrix.M22));
 
+        int leftPx = (int)Math.Round(topLeftPx.X);
+        int topPx = (int)Math.Round(topLeftPx.Y);
+
         // Overlay cards lock onto the clean pre-popup DXGI frame captured when they opened so they
         // remain 100% visible in screenshots & remote desktop with ZERO self-capture feedback loop
-        // AND unhook CompositionTarget.Rendering for 0 Hz idle CPU while open!
+        // AND unhook CompositionTarget.Rendering for 0 Hz idle CPU once their final screen (X, Y) settles!
         if (IsOverlayCard && _hasValidFrame
+            && _frozenLeftPx == leftPx && _frozenTopPx == topPx
             && _frozenWidthPx == widthPx && _frozenHeightPx == heightPx
             && _frozenPreset == OpacityPreset && _frozenDarkMode == IsDarkMode)
         {
-            UnhookRendering();
+            if (++_frozenStableFrames >= 2)
+            {
+                UnhookRendering();
+            }
             return;
         }
 
         var rectPx = new ScreenRect(
-            (int)Math.Round(topLeftPx.X),
-            (int)Math.Round(topLeftPx.Y),
-            (int)Math.Round(topLeftPx.X) + widthPx,
-            (int)Math.Round(topLeftPx.Y) + heightPx);
+            leftPx,
+            topPx,
+            leftPx + widthPx,
+            topPx + heightPx);
 
         float radiusPx = (float)(CornerRadius * dpiMatrix.M11);
         float shadowPadPx = IsClippedBackdrop ? -1f : (float)(ShadowPadding * dpiMatrix.M11);
@@ -290,10 +301,13 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
             _firstMissMs = 0;
             if (IsOverlayCard)
             {
+                _frozenLeftPx = leftPx;
+                _frozenTopPx = topPx;
                 _frozenWidthPx = widthPx;
                 _frozenHeightPx = heightPx;
                 _frozenPreset = OpacityPreset;
                 _frozenDarkMode = IsDarkMode;
+                _frozenStableFrames = 0;
             }
             nint ptr = _renderer.SharedD3D9SurfacePtr;
             if (frameUpdated || _boundSurfacePtr != ptr || !_hasValidFrame)

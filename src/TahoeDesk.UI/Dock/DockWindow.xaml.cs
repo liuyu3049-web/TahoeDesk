@@ -166,6 +166,7 @@ public partial class DockWindow : Window
         CapsuleGlass.IsDarkMode = isDarkMode;
         _contextMenu.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
         _folderStackPopup.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
+        ApplyTooltipTheme(isDarkMode);
         UpdateCapsuleHeight();
         if (rebuildNeeded && _lastItems.Count > 0)
         {
@@ -1045,6 +1046,17 @@ public partial class DockWindow : Window
         }
     }
 
+    private void ApplyTooltipTheme(bool isDarkMode)
+    {
+        var pillBg = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0xD8, 0x22, 0x25, 0x2E) : Color.FromArgb(0xD6, 0xEC, 0xEE, 0xEA));
+        var pillBorder = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0x4A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x6E, 0xFF, 0xFF, 0xFF));
+        var pillFg = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF2, 0x14, 0x16, 0x1C));
+        InlineTooltipPill.Background = pillBg;
+        InlineTooltipPill.BorderBrush = pillBorder;
+        InlineTooltipText.Foreground = pillFg;
+        InlineTooltipArrow.Fill = pillBg;
+    }
+
     private void UpdateCapsuleHeight()
     {
         CapsuleHost.Height = _settings.DockIconSize + 18;
@@ -1054,21 +1066,34 @@ public partial class DockWindow : Window
     {
         _previewHoverTimer.Stop();
         _previewWindow?.HidePreview();
-        _bounceAnimator.TriggerBounce(model.Id, _clock.Elapsed.TotalSeconds, hops: model.IsRunning ? 1 : 2);
-        _layoutDirty = true;
 
         switch (model.Kind)
         {
             case DockItemKind.Launchpad:
+                _bounceAnimator.TriggerBounce(model.Id, _clock.Elapsed.TotalSeconds, hops: 1);
+                _layoutDirty = true;
                 LaunchpadRequested?.Invoke();
                 return;
             case DockItemKind.RecycleBin:
+                _bounceAnimator.TriggerBounce(model.Id, _clock.Elapsed.TotalSeconds, hops: 1);
+                _layoutDirty = true;
                 _recycleBinService.Open();
                 return;
             case DockItemKind.Explorer:
-                if (model.OpenWindowHandles.Count > 0) ActivateOrAnimateRestore(model.OpenWindowHandles[0], anchor);
-                else StartProcess("explorer.exe", "shell:MyComputerFolder");
+            {
+                var liveHandles = ResolveLiveWindowHandles(model);
+                if (liveHandles.Count > 0)
+                {
+                    ToggleOrActivateAppWindows(model, liveHandles);
+                }
+                else
+                {
+                    _bounceAnimator.TriggerBounce(model.Id, _clock.Elapsed.TotalSeconds, hops: 2);
+                    _layoutDirty = true;
+                    StartProcess("explorer.exe", "shell:MyComputerFolder");
+                }
                 return;
+            }
             case DockItemKind.Folder:
                 if (!string.IsNullOrWhiteSpace(model.TargetPath))
                 {
@@ -1084,30 +1109,135 @@ public partial class DockWindow : Window
                 }
                 return;
             case DockItemKind.MinimizedWindow:
-                if (model.OpenWindowHandles.Count > 0) ActivateOrAnimateRestore(model.OpenWindowHandles[0], anchor);
-                return;
-            case DockItemKind.Application:
                 if (model.OpenWindowHandles.Count > 0)
                 {
-                    ActivateOrAnimateRestore(model.OpenWindowHandles[0], anchor);
+                    _bounceAnimator.TriggerBounce(model.Id, _clock.Elapsed.TotalSeconds, hops: 1);
+                    _layoutDirty = true;
+                    WindowTracker.ActivateWindow(model.OpenWindowHandles[0]);
+                }
+                return;
+            case DockItemKind.Application:
+            {
+                var liveHandles = ResolveLiveWindowHandles(model);
+                if (liveHandles.Count > 0)
+                {
+                    ToggleOrActivateAppWindows(model, liveHandles);
                 }
                 else if (model.IsRunning && !string.IsNullOrWhiteSpace(model.TargetPath) && ActivateTrayAppRequested is not null)
                 {
+                    _bounceAnimator.TriggerBounce(model.Id, _clock.Elapsed.TotalSeconds, hops: 1);
+                    _layoutDirty = true;
                     // App is running in system tray (e.g. WeChat closed with X): restore existing tray instance instead of spawning a new window!
                     ActivateTrayAppRequested.Invoke(model.TargetPath);
                 }
                 else if (!string.IsNullOrWhiteSpace(model.TargetPath))
                 {
+                    _bounceAnimator.TriggerBounce(model.Id, _clock.Elapsed.TotalSeconds, hops: 2);
+                    _layoutDirty = true;
                     StartProcess(model.TargetPath, null);
                 }
                 return;
+            }
         }
     }
 
-    private static void ActivateOrAnimateRestore(nint hwnd, UIElement? anchor)
+    private List<nint> ResolveLiveWindowHandles(DockItemModel model)
     {
-        _ = anchor;
-        WindowTracker.ActivateWindow(hwnd);
+        var handles = new List<nint>();
+        var allWindows = WindowListProvider?.Invoke();
+        if (allWindows is not null && allWindows.Count > 0)
+        {
+            if (model.Kind == DockItemKind.Explorer)
+            {
+                foreach (var w in allWindows)
+                {
+                    if (string.Equals(w.ClassName, "CabinetWClass", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(System.IO.Path.GetFileNameWithoutExtension(w.ExecutablePath), "explorer", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (WindowTracker.IsValidWindow(w.Hwnd) && !handles.Contains(w.Hwnd))
+                        {
+                            handles.Add(w.Hwnd);
+                        }
+                    }
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(model.TargetPath))
+            {
+                foreach (var w in allWindows)
+                {
+                    if (string.Equals(w.ExecutablePath, model.TargetPath, StringComparison.OrdinalIgnoreCase)
+                        && WindowTracker.IsValidWindow(w.Hwnd)
+                        && !handles.Contains(w.Hwnd))
+                    {
+                        handles.Add(w.Hwnd);
+                    }
+                }
+            }
+        }
+
+        foreach (nint h in model.OpenWindowHandles)
+        {
+            if (WindowTracker.IsValidWindow(h) && !handles.Contains(h))
+            {
+                handles.Add(h);
+            }
+        }
+
+        return handles;
+    }
+
+    private void ToggleOrActivateAppWindows(DockItemModel model, IReadOnlyList<nint> liveHandles)
+    {
+        nint fgHwnd = WindowTracker.GetCurrentForegroundHwnd();
+        bool isForegroundActive = fgHwnd != 0
+            && !WindowTracker.IsWindowMinimized(fgHwnd)
+            && (liveHandles.Contains(fgHwnd)
+                || (model.Kind == DockItemKind.Application && WindowTracker.IsWindowOwnedByExecutable(fgHwnd, model.TargetPath)));
+
+        if (isForegroundActive)
+        {
+            // Click-again on the already-focused Dock app -> cleanly minimize all visible windows of this app!
+            bool minimizedAny = false;
+            foreach (nint h in liveHandles)
+            {
+                if (!WindowTracker.IsWindowMinimized(h))
+                {
+                    WindowTracker.MinimizeWindow(h);
+                    minimizedAny = true;
+                }
+            }
+            if (!minimizedAny)
+            {
+                WindowTracker.MinimizeWindow(fgHwnd);
+            }
+            return;
+        }
+
+        // Otherwise restore/focus the app window (preferring a non-minimized window if one exists, else restoring minimized!)
+        _bounceAnimator.TriggerBounce(model.Id, _clock.Elapsed.TotalSeconds, hops: 1);
+        _layoutDirty = true;
+
+        nint target = liveHandles[0];
+        foreach (nint h in liveHandles)
+        {
+            if (!WindowTracker.IsWindowMinimized(h))
+            {
+                target = h;
+                break;
+            }
+        }
+
+        if (!WindowTracker.ActivateWindow(target))
+        {
+            // Retry next valid window if lead window refused focus
+            foreach (nint h in liveHandles)
+            {
+                if (h != target && WindowTracker.ActivateWindow(h))
+                {
+                    break;
+                }
+            }
+        }
     }
 
     private void ShowContextMenu(UIElement anchor, DockItemModel model)
@@ -1163,6 +1293,7 @@ public partial class DockWindow : Window
             entries.Add(new(model.Title, OnClick: () => HandleItemClick(model)));
         }
 
+        _sampler.CaptureFreshFrameForMonitor(_monitor.Bounds);
         _contextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
         _contextMenu.PlacementTarget = anchor;
         _contextMenu.VerticalOffset = -8;

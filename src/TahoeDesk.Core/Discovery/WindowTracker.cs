@@ -318,14 +318,78 @@ public sealed class WindowTracker : IWindowTracker
         return new ForegroundWindowInfo(hwnd, pid, className, procName, new(rc.Left, rc.Top, rc.Right, rc.Bottom), minimized, cloaked, title, maximized);
     }
 
+    public static nint GetCurrentForegroundHwnd() => GetForegroundWindow();
+
+    public static bool IsWindowMinimized(nint hwnd) => hwnd != 0 && IsWindow(hwnd) && IsIconic(hwnd);
+
+    public static bool IsValidWindow(nint hwnd) => hwnd != 0 && IsWindow(hwnd);
+
+    public static bool IsWindowOwnedByExecutable(nint hwnd, string? exePath)
+    {
+        if (hwnd == 0 || string.IsNullOrWhiteSpace(exePath) || !IsWindow(hwnd)) return false;
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0) return false;
+        string actual = QueryProcessPath(pid);
+        return !string.IsNullOrWhiteSpace(actual) && string.Equals(actual, exePath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool MinimizeWindow(nint hwnd)
+    {
+        if (hwnd == 0 || !IsWindow(hwnd)) return false;
+        if (IsIconic(hwnd)) return true;
+        return ShowWindow(hwnd, 6 /* SW_MINIMIZE */);
+    }
+
     public static bool ActivateWindow(nint hwnd)
     {
         if (hwnd == 0 || !IsWindow(hwnd)) return false;
+
         if (IsIconic(hwnd))
         {
             ShowWindow(hwnd, 9 /* SW_RESTORE */);
+            if (IsIconic(hwnd))
+            {
+                SendMessageTimeoutW(hwnd, 0x0112 /* WM_SYSCOMMAND */, (nint)0xF120 /* SC_RESTORE */, 0, 0x0002 /* SMTO_ABORTIFHUNG */, 150, out _);
+            }
         }
-        return SetForegroundWindow(hwnd);
+        else if (!IsWindowVisible(hwnd))
+        {
+            ShowWindow(hwnd, 5 /* SW_SHOW */);
+        }
+
+        uint curTid = GetCurrentThreadId();
+        nint fgHwnd = GetForegroundWindow();
+        uint fgTid = fgHwnd != 0 ? GetWindowThreadProcessId(fgHwnd, out _) : 0;
+        uint targetTid = GetWindowThreadProcessId(hwnd, out _);
+
+        bool attachedFg = false;
+        bool attachedTarget = false;
+        try
+        {
+            if (fgTid != 0 && fgTid != curTid)
+            {
+                attachedFg = AttachThreadInput(curTid, fgTid, true);
+            }
+            if (targetTid != 0 && targetTid != curTid && targetTid != fgTid)
+            {
+                attachedTarget = AttachThreadInput(curTid, targetTid, true);
+            }
+
+            AllowSetForegroundWindow(unchecked((uint)-1));
+            BringWindowToTop(hwnd);
+            bool ok = SetForegroundWindow(hwnd);
+            if (!ok)
+            {
+                ShowWindow(hwnd, IsIconic(hwnd) ? 9 : 5);
+                ok = SetForegroundWindow(hwnd);
+            }
+            return ok;
+        }
+        finally
+        {
+            if (attachedTarget) AttachThreadInput(curTid, targetTid, false);
+            if (attachedFg) AttachThreadInput(curTid, fgTid, false);
+        }
     }
 
     private void RegisterHook(uint eventMin, uint eventMax)
@@ -523,6 +587,24 @@ public sealed class WindowTracker : IWindowTracker
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ShowWindow(nint hwnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool BringWindowToTop(nint hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool fAttach);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint SendMessageTimeoutW(nint hWnd, uint Msg, nint wParam, nint lParam, uint fuFlags, uint uTimeout, out nint lpdwResult);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

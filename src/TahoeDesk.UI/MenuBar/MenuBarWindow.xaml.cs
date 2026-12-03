@@ -209,22 +209,23 @@ public partial class MenuBarWindow : Window
 
     private void UpdateTopBarInk(bool showGlassBackground, bool isDarkMode)
     {
-        bool useDarkInk = showGlassBackground
-            ? !isDarkMode
-            : WallpaperLuminanceSampler.ShouldUseDarkInkForTopBar();
+        // Authentic macOS behavior: transparent Menu Bar ALWAYS renders crisp pure white text & icons
+        // over a subtle top readability scrim; solid frosted glass bar adapts to Light/Dark mode.
+        TopReadabilityScrim.Visibility = showGlassBackground ? Visibility.Collapsed : Visibility.Visible;
+        bool useDarkInk = showGlassBackground && !isDarkMode;
 
         var fgBrush = new System.Windows.Media.SolidColorBrush(
             useDarkInk
-                ? System.Windows.Media.Color.FromArgb(0xF0, 0x10, 0x11, 0x16)
-                : System.Windows.Media.Color.FromArgb(0xF8, 0xFF, 0xFF, 0xFF));
+                ? System.Windows.Media.Color.FromArgb(0xF4, 0x10, 0x11, 0x16)
+                : System.Windows.Media.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
         var hoverBrush = new System.Windows.Media.SolidColorBrush(
             useDarkInk
                 ? System.Windows.Media.Color.FromArgb(0x1E, 0x00, 0x00, 0x00)
-                : System.Windows.Media.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
+                : System.Windows.Media.Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
         var activeBrush = new System.Windows.Media.SolidColorBrush(
             useDarkInk
                 ? System.Windows.Media.Color.FromArgb(0x32, 0x00, 0x00, 0x00)
-                : System.Windows.Media.Color.FromArgb(0x4D, 0xFF, 0xFF, 0xFF));
+                : System.Windows.Media.Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
         var invBrush = new System.Windows.Media.SolidColorBrush(
             useDarkInk
                 ? System.Windows.Media.Color.FromRgb(0xF5, 0xF5, 0xF7)
