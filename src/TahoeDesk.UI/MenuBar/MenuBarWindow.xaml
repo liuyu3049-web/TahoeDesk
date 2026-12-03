@@ -119,35 +119,37 @@
                         Click="OnBatteryClick"
                         Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border Width="28"
-                                Height="13.5"
+                        <TextBlock x:Name="BatteryPercentText"
+                                   FontSize="11.5"
+                                   FontWeight="Medium"
+                                   Foreground="{DynamicResource MenuBarForegroundBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,4.5,0"
+                                   Typography.NumeralAlignment="Tabular" />
+                        <Border Width="22"
+                                Height="11.5"
                                 BorderBrush="{DynamicResource MenuBarForegroundBrush}"
                                 BorderThickness="1.15"
-                                CornerRadius="3.5"
-                                Padding="1">
-                            <Grid ClipToBounds="True">
-                                <Border x:Name="BatteryFillBar"
-                                        Background="{DynamicResource MenuBarForegroundBrush}"
-                                        Opacity="0.34"
-                                        HorizontalAlignment="Left"
-                                        CornerRadius="2"
-                                        Width="22" />
-                                <TextBlock x:Name="BatteryPercentText"
-                                           FontSize="9.5"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource MenuBarForegroundBrush}"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"
-                                           Margin="0,-0.5,0,0"
-                                           Typography.NumeralAlignment="Tabular" />
-                            </Grid>
+                                CornerRadius="3"
+                                Padding="1.2"
+                                VerticalAlignment="Center">
+                            <Border x:Name="BatteryFillBar"
+                                    Background="{DynamicResource MenuBarForegroundBrush}"
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Stretch"
+                                    CornerRadius="1.5"
+                                    RenderTransformOrigin="0,0.5">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="BatteryFillScale" ScaleX="1" />
+                                </Border.RenderTransform>
+                            </Border>
                         </Border>
-                        <Border Width="2"
-                                Height="5"
+                        <Border Width="1.8"
+                                Height="4.5"
                                 Margin="1,0,0,0"
                                 CornerRadius="0,1.2,1.2,0"
                                 Background="{DynamicResource MenuBarForegroundBrush}"
-                                Opacity="0.82"
+                                Opacity="0.85"
                                 VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
@@ -188,11 +190,12 @@
                         PreviewMouseWheel="OnControlCenterMouseWheel"
                         Click="OnControlCenterClick">
                     <Canvas Width="16" Height="14">
-                        <Border Canvas.Top="0" Width="16" Height="6" CornerRadius="3" BorderBrush="{DynamicResource MenuBarForegroundBrush}" BorderThickness="1.35">
-                            <Ellipse Width="3.4" Height="3.4" Fill="{DynamicResource MenuBarForegroundBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0.8,0,0,0" />
+                        <!-- Authentic macOS SF Symbol switch.2: dual translucent outlined pills with pure monochrome knobs -->
+                        <Border Canvas.Top="0.5" Width="16" Height="6" CornerRadius="3" BorderBrush="{DynamicResource MenuBarForegroundBrush}" BorderThickness="1.25" Background="#16FFFFFF">
+                            <Ellipse Width="3.8" Height="3.8" Fill="{DynamicResource MenuBarForegroundBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0.6,0,0,0" />
                         </Border>
-                        <Border Canvas.Top="8" Width="16" Height="6" CornerRadius="3" Background="{DynamicResource MenuBarForegroundBrush}">
-                            <Ellipse Width="3.8" Height="3.8" Fill="{DynamicResource MenuBarInverseDotBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,1.1,0" />
+                        <Border Canvas.Top="8" Width="16" Height="6" CornerRadius="3" BorderBrush="{DynamicResource MenuBarForegroundBrush}" BorderThickness="1.25" Background="#16FFFFFF">
+                            <Ellipse Width="3.8" Height="3.8" Fill="{DynamicResource MenuBarForegroundBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0.6,0" />
                         </Border>
                     </Canvas>
                 </Button>

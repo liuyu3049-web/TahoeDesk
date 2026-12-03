@@ -359,18 +359,18 @@ public partial class MenuBarWindow : Window
         BatteryButton.Visibility = status.HasBattery ? Visibility.Visible : Visibility.Collapsed;
         if (status.HasBattery)
         {
-            BatteryPercentText.Text = $"{status.BatteryPercent}";
-            BatteryFillBar.Width = Math.Max(2, 24.0 * status.BatteryPercent / 100.0);
-            // Authentic macOS monochrome white Menu Bar battery (only turn subtle red when critically low <= 15%)
+            BatteryPercentText.Text = $"{status.BatteryPercent}%";
+            BatteryFillScale.ScaleX = Math.Clamp(status.BatteryPercent / 100.0, 0.08, 1.0);
+            // Authentic macOS Menu Bar solid monochrome battery fill (full edge-to-edge at 100%)
             if (status.BatteryPercent <= 15 && !status.IsCharging)
             {
                 BatteryFillBar.Background = BatteryLowBrush;
-                BatteryFillBar.Opacity = 0.72;
+                BatteryFillBar.Opacity = 0.92;
             }
             else
             {
                 BatteryFillBar.Background = Resources["MenuBarForegroundBrush"] as Brush ?? Brushes.White;
-                BatteryFillBar.Opacity = status.IsCharging ? 0.40 : 0.30;
+                BatteryFillBar.Opacity = 0.96;
             }
             BatteryButton.ToolTip = status.IsCharging
                 ? $"电池 {status.BatteryPercent}%（正在充电）"
