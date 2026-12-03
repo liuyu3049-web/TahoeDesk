@@ -41,7 +41,6 @@ public partial class MenuBarWindow : Window
     private readonly DispatcherTimer _statusTimer;
     private readonly DispatcherTimer _imeTimer;
 
-    private static readonly SolidColorBrush BatteryChargingBrush = CreateFrozenBrush(Color.FromRgb(0x34, 0xC7, 0x59));
     private static readonly SolidColorBrush BatteryLowBrush = CreateFrozenBrush(Color.FromRgb(0xFF, 0x3B, 0x30));
 
     private static SolidColorBrush CreateFrozenBrush(Color c)
@@ -362,20 +361,16 @@ public partial class MenuBarWindow : Window
         {
             BatteryPercentText.Text = $"{status.BatteryPercent}";
             BatteryFillBar.Width = Math.Max(2, 24.0 * status.BatteryPercent / 100.0);
-            if (status.IsCharging)
-            {
-                BatteryFillBar.Background = BatteryChargingBrush;
-                BatteryFillBar.Opacity = 0.50;
-            }
-            else if (status.BatteryPercent <= 20)
+            // Authentic macOS monochrome white Menu Bar battery (only turn subtle red when critically low <= 15%)
+            if (status.BatteryPercent <= 15 && !status.IsCharging)
             {
                 BatteryFillBar.Background = BatteryLowBrush;
-                BatteryFillBar.Opacity = 0.80;
+                BatteryFillBar.Opacity = 0.72;
             }
             else
             {
                 BatteryFillBar.Background = Resources["MenuBarForegroundBrush"] as Brush ?? Brushes.White;
-                BatteryFillBar.Opacity = 0.34;
+                BatteryFillBar.Opacity = status.IsCharging ? 0.40 : 0.30;
             }
             BatteryButton.ToolTip = status.IsCharging
                 ? $"电池 {status.BatteryPercent}%（正在充电）"
@@ -599,8 +594,8 @@ public partial class MenuBarWindow : Window
             var img = new Image
             {
                 Source = monoBmp,
-                Width = 15,
-                Height = 15,
+                Width = 14,
+                Height = 14,
                 Stretch = Stretch.Uniform,
                 Opacity = item.IsBlinkOffPhase ? 0.25 : 0.96,
                 HorizontalAlignment = HorizontalAlignment.Center,

@@ -136,8 +136,53 @@ internal static class MenuBarMonochromeIconConverter
                 }
             }
 
-            var wb = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null);
-            wb.WritePixels(new Int32Rect(0, 0, w, h), output, stride, 0);
+            // Tight-crop the final visible glyph into a centered normalized square so background-keyed
+            // tile icons (WeChat, 中建通, Antigravity) render at the EXACT same optical size as silhouette icons!
+            int gMinX = w, gMaxX = -1, gMinY = h, gMaxY = -1;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < w; x++)
+                {
+                    if (output[row + x * 4 + 3] >= 36)
+                    {
+                        if (x < gMinX) gMinX = x;
+                        if (x > gMaxX) gMaxX = x;
+                        if (y < gMinY) gMinY = y;
+                        if (y > gMaxY) gMaxY = y;
+                    }
+                }
+            }
+
+            WriteableBitmap wb;
+            if (gMaxX >= gMinX && gMaxY >= gMinY)
+            {
+                int gW = gMaxX - gMinX + 1;
+                int gH = gMaxY - gMinY + 1;
+                int side = Math.Max(gW, gH);
+                int outSize = side + 2; // 1px transparent safety margin for crisp bilinear filtering
+                int outStride = outSize * 4;
+                var normalized = new byte[outStride * outSize];
+                int dstOffX = 1 + (side - gW) / 2;
+                int dstOffY = 1 + (side - gH) / 2;
+
+                for (int y = 0; y < gH; y++)
+                {
+                    Buffer.BlockCopy(
+                        output, (gMinY + y) * stride + gMinX * 4,
+                        normalized, (dstOffY + y) * outStride + dstOffX * 4,
+                        gW * 4);
+                }
+
+                wb = new WriteableBitmap(outSize, outSize, 96, 96, PixelFormats.Pbgra32, null);
+                wb.WritePixels(new Int32Rect(0, 0, outSize, outSize), normalized, outStride, 0);
+            }
+            else
+            {
+                wb = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null);
+                wb.WritePixels(new Int32Rect(0, 0, w, h), output, stride, 0);
+            }
+
             wb.Freeze();
             Cache[key] = wb;
             return wb;
