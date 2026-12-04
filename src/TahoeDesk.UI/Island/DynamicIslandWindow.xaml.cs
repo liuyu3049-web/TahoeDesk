@@ -40,7 +40,6 @@ public partial class DynamicIslandWindow : Window
         InitializeComponent();
         _monitor = monitor;
         ExpandedGlass.AttachSampler(sampler);
-        ApplySettings(settings);
 
         SourceInitialized += (_, _) =>
         {
@@ -70,6 +69,7 @@ public partial class DynamicIslandWindow : Window
         };
 
         SizeChanged += (_, _) => PositionTopCenter();
+        ApplySettings(settings);
     }
 
     public event Action<string[]>? FilesDroppedOnIsland;
