@@ -258,6 +258,8 @@ public partial class App : Application
                 _taskbarNative.RegisterTopAppBar(s.MenuBar.Hwnd, secHeightPx, s.Monitor.Bounds);
             }
         }
+        // Re-hide primary & secondary native taskbars after secondary AppBar registrations
+        _taskbarController.HandleTaskbarShownEvent();
 
         // Register global Spotlight hotkey (Alt+Space) on primary MenuBar HWND and start Win-key Launchpad + Win+1..9 + Alt+Tab + titlebar double-click hook
         _hotkeyManager.Register(primary.MenuBar.Hwnd, id: 1, _settings.SpotlightHotkey, () => ToggleSpotlight(GetCursorMonitor()));
@@ -511,6 +513,12 @@ public partial class App : Application
         SelfHealTopAppBarsIfNeeded();
 
         // Always evaluate per-monitor fullscreen & maximize states independently (catches maximize/un-maximize on same HWND!)
+        if (_taskbarController is not null && _taskbarNative is not null
+            && !_taskbarController.IsTrayPeekActive && _taskbarNative.IsAnyNativeTaskbarVisible())
+        {
+            _taskbarController.HandleTaskbarShownEvent();
+        }
+
         EvaluatePerMonitorVisibility(fg);
     }
 
@@ -726,6 +734,12 @@ public partial class App : Application
             _stageManager.UpdateWindows(snapshot, _lastForegroundHwnd, mruSnap);
         }
 
+        if (_taskbarController is not null && _taskbarNative is not null
+            && !_taskbarController.IsTrayPeekActive && _taskbarNative.IsAnyNativeTaskbarVisible())
+        {
+            _taskbarController.HandleTaskbarShownEvent();
+        }
+
         EvaluatePerMonitorVisibility(fg);
 
         if (_menuCoordinator is not null && fg.Hwnd != 0 && !IsIgnoredMenuBarHelperProcess(fg.ProcessName))
@@ -869,6 +883,8 @@ public partial class App : Application
 
     private void HandleWindowFlashDetected(nint hwnd)
     {
+        // When an app flashes (e.g. WeChat login/notification), Explorer may try to re-show Shell_SecondaryTrayWnd — suppress immediately!
+        _taskbarController?.HandleTaskbarShownEvent();
         if (_windowTracker is null || hwnd == 0) return;
         bool newlyFlashing = _windowTracker.MarkWindowFlashing(hwnd);
         if (!newlyFlashing) return;

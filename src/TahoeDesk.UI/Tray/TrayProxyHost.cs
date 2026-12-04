@@ -50,7 +50,10 @@ public sealed class TrayProxyHost : IDisposable
     private readonly TrayIconRegistry _registry = new();
     private readonly Dictionary<TrayIconKey, (long Revision, BitmapSource? Bitmap)> _bitmapCache = new();
     private readonly Dictionary<TrayIconKey, BitmapSource> _lastValidBitmaps = new();
-    private readonly Dictionary<TrayIconKey, long> _lastIconModifyTicks = new();
+    private readonly Dictionary<TrayIconKey, long> _iconFirstSeenTicks = new();
+    private readonly Dictionary<TrayIconKey, ulong> _lastIconBitmapHash = new();
+    private readonly Dictionary<TrayIconKey, long> _lastDistinctChangeTicks = new();
+    private readonly Dictionary<TrayIconKey, int> _rapidDistinctChangeCount = new();
     private readonly Dictionary<TrayIconKey, long> _flashingUntilTicks = new();
     private readonly HashSet<TrayIconKey> _blinkOffKeys = new();
     private readonly WndProcDelegate _wndProcDelegate;
@@ -325,13 +328,25 @@ public sealed class TrayProxyHost : IDisposable
                     {
                         _bitmapCache.Remove(updated.Key);
                         _lastValidBitmaps.Remove(updated.Key);
-                        _lastIconModifyTicks.Remove(updated.Key);
+                        _iconFirstSeenTicks.Remove(updated.Key);
+                        _lastIconBitmapHash.Remove(updated.Key);
+                        _lastDistinctChangeTicks.Remove(updated.Key);
+                        _rapidDistinctChangeCount.Remove(updated.Key);
                         _flashingUntilTicks.Remove(updated.Key);
                         _blinkOffKeys.Remove(updated.Key);
                     }
                     else if (updated is not null)
                     {
                         long nowTicks = Environment.TickCount64;
+                        if (cmd.Kind == TrayCommandKind.Add || !_iconFirstSeenTicks.ContainsKey(updated.Key))
+                        {
+                            _iconFirstSeenTicks[updated.Key] = nowTicks;
+                            _rapidDistinctChangeCount.Remove(updated.Key);
+                        }
+
+                        // 8-second startup/login grace window prevents WeChat/QQ/IM login icon initialization
+                        // from firing false unread-message banners when there are zero unread messages!
+                        bool pastLoginGrace = (nowTicks - _iconFirstSeenTicks[updated.Key]) >= 8000;
                         bool iconFlagSet = (cmd.Flags & NotifyIconFlags.Icon) != 0;
 
                         if (iconFlagSet || !_lastValidBitmaps.ContainsKey(updated.Key))
@@ -341,8 +356,12 @@ public sealed class TrayProxyHost : IDisposable
                                 updated.Key.OwnerHwnd,
                                 out bool isBlankFrame);
 
+                            bool visualChanged = false;
                             if (bmp is not null)
                             {
+                                ulong hash = ComputeQuickBitmapHash(bmp);
+                                visualChanged = !_lastIconBitmapHash.TryGetValue(updated.Key, out ulong prevHash) || prevHash != hash;
+                                _lastIconBitmapHash[updated.Key] = hash;
                                 _bitmapCache[updated.Key] = (updated.IconRevision, bmp);
                                 _lastValidBitmaps[updated.Key] = bmp;
                                 _blinkOffKeys.Remove(updated.Key);
@@ -353,24 +372,36 @@ public sealed class TrayProxyHost : IDisposable
                                 // keep the valid icon (NEVER turn into a black dot!) and show subtle blink phase!
                                 _bitmapCache[updated.Key] = (updated.IconRevision, kept);
                                 _blinkOffKeys.Add(updated.Key);
-                                _flashingUntilTicks[updated.Key] = nowTicks + 1600;
-                                NotifyOwnerPidFlashing(updated, kept);
-                            }
-
-                            if (cmd.Kind == TrayCommandKind.Modify && iconFlagSet && cmd.OwnerHwnd != 0)
-                            {
-                                if (_lastIconModifyTicks.TryGetValue(updated.Key, out long prevTicks) && (nowTicks - prevTicks) <= 1500)
+                                if (pastLoginGrace)
                                 {
                                     _flashingUntilTicks[updated.Key] = nowTicks + 1600;
-                                    if (bmp is not null && !isBlankFrame)
-                                    {
-                                        // App alternates between two non-blank icons -> toggle gentle blink indicator
-                                        if (!_blinkOffKeys.Add(updated.Key)) _blinkOffKeys.Remove(updated.Key);
-                                    }
-                                    _lastValidBitmaps.TryGetValue(updated.Key, out var validIcon);
-                                    NotifyOwnerPidFlashing(updated, bmp ?? validIcon);
+                                    NotifyOwnerPidFlashing(updated, kept);
                                 }
-                                _lastIconModifyTicks[updated.Key] = nowTicks;
+                            }
+
+                            // Only treat non-blank NIM_MODIFY icon updates as a real message flash when:
+                            // (1) past the 8s login grace period, (2) the icon pixels ACTUALLY changed
+                            // (ignoring WeChat repeatedly re-sending the exact same green icon!), AND
+                            // (3) at least 2 distinct alternating frames occur within 1.2s (not a 1-time status change).
+                            if (cmd.Kind == TrayCommandKind.Modify && iconFlagSet && cmd.OwnerHwnd != 0 && pastLoginGrace && visualChanged && !isBlankFrame)
+                            {
+                                if (_lastDistinctChangeTicks.TryGetValue(updated.Key, out long prevTicks) && (nowTicks - prevTicks) <= 1200)
+                                {
+                                    int count = _rapidDistinctChangeCount.TryGetValue(updated.Key, out int c) ? c + 1 : 1;
+                                    _rapidDistinctChangeCount[updated.Key] = count;
+                                    if (count >= 2)
+                                    {
+                                        _flashingUntilTicks[updated.Key] = nowTicks + 1600;
+                                        if (!_blinkOffKeys.Add(updated.Key)) _blinkOffKeys.Remove(updated.Key);
+                                        _lastValidBitmaps.TryGetValue(updated.Key, out var validIcon);
+                                        NotifyOwnerPidFlashing(updated, bmp ?? validIcon);
+                                    }
+                                }
+                                else
+                                {
+                                    _rapidDistinctChangeCount[updated.Key] = 0;
+                                }
+                                _lastDistinctChangeTicks[updated.Key] = nowTicks;
                             }
                         }
                     }
@@ -433,6 +464,33 @@ public sealed class TrayProxyHost : IDisposable
         if (changed)
         {
             RaiseIconsChanged();
+        }
+    }
+
+    private static ulong ComputeQuickBitmapHash(BitmapSource bmp)
+    {
+        try
+        {
+            int w = bmp.PixelWidth;
+            int h = bmp.PixelHeight;
+            if (w <= 0 || h <= 0) return 0;
+            int stride = w * 4;
+            var buf = new byte[stride * h];
+            bmp.CopyPixels(buf, stride, 0);
+            ulong hash = 14695981039346656037UL;
+            // Sample every pixel (typically 16x16 or 32x32 = 1-4 KB, <0.01ms)
+            for (int i = 0; i < buf.Length; i += 4)
+            {
+                // Quantize slightly to ignore 1-LSB rendering jitter while catching any real icon change
+                ulong px = (uint)((buf[i] & 0xF0) | ((buf[i + 1] & 0xF0) << 8) | ((buf[i + 2] & 0xF0) << 16) | ((buf[i + 3] & 0xF0) << 24));
+                hash ^= px;
+                hash *= 1099511628211UL;
+            }
+            return hash;
+        }
+        catch
+        {
+            return 0;
         }
     }
 
@@ -591,7 +649,10 @@ public sealed class TrayProxyHost : IDisposable
         {
             _bitmapCache.Remove(k);
             _lastValidBitmaps.Remove(k);
-            _lastIconModifyTicks.Remove(k);
+            _iconFirstSeenTicks.Remove(k);
+            _lastIconBitmapHash.Remove(k);
+            _lastDistinctChangeTicks.Remove(k);
+            _rapidDistinctChangeCount.Remove(k);
             _flashingUntilTicks.Remove(k);
             _blinkOffKeys.Remove(k);
         }
