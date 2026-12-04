@@ -682,7 +682,9 @@ public partial class App : Application
             if (s.MenuBar.Visibility != vis) s.MenuBar.Visibility = vis;
             if (s.Dock.Visibility != vis) s.Dock.Visibility = vis;
             s.Dock.SetBottomOverlap(monMaximized || monFullscreen);
-            if (!monFullscreen)
+            bool hasCaptureOverlay = visibleWindows.Any(w => w.IsCaptureOverlay)
+                || (fg.Hwnd != 0 && (WindowTracker.IsWindowTopmost(fg.Hwnd) || WindowTracker.IsKnownCaptureOverlay(fg.ClassName, fg.ProcessName, isTopmost: true)));
+            if (!monFullscreen && !hasCaptureOverlay)
             {
                 s.MenuBar.EnsureTopmost();
                 s.Dock.EnsureTopmost();

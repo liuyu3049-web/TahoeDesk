@@ -1,7 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- macOS font priority: genuine SF Pro (Latin/digits) + PingFang SC (CJK) if installed, clean TrueType Segoe UI + Microsoft YaHei UI fallback -->
-    <FontFamily x:Key="MacUiFont">SF Pro Text, SF Pro Display, SF Pro, PingFang SC, Segoe UI, Microsoft YaHei UI</FontFamily>
+    <!-- macOS font priority: SF Pro + PingFang SC if installed, otherwise exact Windows 11 native taskbar font (Segoe UI Variable Text + Microsoft YaHei UI) -->
+    <FontFamily x:Key="MacUiFont">SF Pro Text, SF Pro Display, SF Pro, PingFang SC, Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
 
     <SolidColorBrush x:Key="MenuBarForegroundBrush" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="MenuBarHoverBrush" Color="#33FFFFFF" />

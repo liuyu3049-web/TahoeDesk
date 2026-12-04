@@ -320,6 +320,9 @@ public sealed class WindowTracker : IWindowTracker
 
     public static nint GetCurrentForegroundHwnd() => GetForegroundWindow();
 
+    public static bool IsWindowTopmost(nint hwnd)
+        => hwnd != 0 && IsWindow(hwnd) && (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+
     public static bool IsWindowMinimized(nint hwnd) => hwnd != 0 && IsWindow(hwnd) && IsIconic(hwnd);
 
     public static bool IsValidWindow(nint hwnd) => hwnd != 0 && IsWindow(hwnd);

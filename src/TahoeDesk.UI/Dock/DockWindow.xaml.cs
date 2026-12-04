@@ -185,6 +185,9 @@ public partial class DockWindow : Window
     public void EnsureTopmost()
     {
         if (!IsVisible) return;
+        // Never promote above an active topmost window (e.g. screenshot overlays like WeChat Alt+A / Snipaste / Win+Shift+S!)
+        nint fg = WindowTracker.GetCurrentForegroundHwnd();
+        if (fg != 0 && WindowTracker.IsWindowTopmost(fg)) return;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != 0)
         {
