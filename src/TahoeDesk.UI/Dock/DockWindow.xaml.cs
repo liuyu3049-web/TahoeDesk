@@ -181,6 +181,16 @@ public partial class DockWindow : Window
 
     public void SetYieldForTray(bool yield) => _yieldForTray = yield;
     public void SetBottomOverlap(bool overlap) => _hasBottomOverlap = overlap;
+
+    public void EnsureTopmost()
+    {
+        if (!IsVisible) return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != 0)
+        {
+            WindowInteropHelperEx.EnsureTopmost(hwnd);
+        }
+    }
     public void DismissPopups() => Dispatcher.InvokeAsync(() =>
     {
         _contextMenu.IsOpen = false;
@@ -699,6 +709,10 @@ public partial class DockWindow : Window
         bool insideCapsuleX = Math.Abs(relCenter) <= (_currentCapsuleWidth * 0.5 + 8.0);
         if (insideCapsuleX)
         {
+            if (!_pointerActive)
+            {
+                EnsureTopmost();
+            }
             _rawPointerX = relCenter;
             _pointerActive = true;
             _layoutDirty = true;
@@ -803,6 +817,10 @@ public partial class DockWindow : Window
             isMenuOrDragActive: _contextMenu.IsOpen || _folderStackPopup.IsOpen || _draggingItem is not null || (_previewWindow?.IsVisible == true));
 
         double targetSlideY = shouldHide ? 104.0 : 0.0;
+        if (!shouldHide && _currentSlideY > 5.0)
+        {
+            EnsureTopmost();
+        }
         if (Math.Abs(targetSlideY - _currentSlideY) > 0.15)
         {
             double slideAlpha = 1.0 - Math.Exp(-14.0 * Math.Clamp(dt, 0.001, 0.05));

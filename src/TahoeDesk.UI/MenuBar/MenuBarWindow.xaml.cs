@@ -206,6 +206,16 @@ public partial class MenuBarWindow : Window
         });
     }
 
+    public void EnsureTopmost()
+    {
+        if (!IsVisible) return;
+        var hwnd = Hwnd;
+        if (hwnd != 0)
+        {
+            WindowInteropHelperEx.EnsureTopmost(hwnd);
+        }
+    }
+
     private bool _useDarkTopBarInk;
 
     private void UpdateTopBarInk(bool showGlassBackground, bool isDarkMode)

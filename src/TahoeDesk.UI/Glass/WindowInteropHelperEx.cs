@@ -12,6 +12,11 @@ public static class WindowInteropHelperEx
     private const int GWL_EXSTYLE = -20;
     private const nint WS_EX_TOOLWINDOW = 0x00000080;
     private const nint WS_EX_NOACTIVATE = 0x08000000;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_NOSENDCHANGING = 0x0400;
+    private static readonly nint HWND_TOPMOST = new(-1);
 
     public static void ApplyShellOverlayStyles(nint hwnd)
     {
@@ -20,6 +25,16 @@ public static class WindowInteropHelperEx
         nint style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         style |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+    }
+
+    /// <summary>
+    /// Re-asserts HWND_TOPMOST without stealing focus or triggering layout.
+    /// Prevents apps like WPS Office / Electron / Qt from slipping above the Dock or MenuBar in Z-order.
+    /// </summary>
+    public static void EnsureTopmost(nint hwnd)
+    {
+        if (hwnd == 0) return;
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
     }
 
     // Intentionally kept as a no-op: WDA_EXCLUDEFROMCAPTURE hides TahoeDesk's MenuBar/Dock/Popups
@@ -57,4 +72,8 @@ public static class WindowInteropHelperEx
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowDisplayAffinity(nint hWnd, uint dwAffinity);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 }

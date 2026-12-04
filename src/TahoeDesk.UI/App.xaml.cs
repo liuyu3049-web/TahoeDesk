@@ -682,6 +682,11 @@ public partial class App : Application
             if (s.MenuBar.Visibility != vis) s.MenuBar.Visibility = vis;
             if (s.Dock.Visibility != vis) s.Dock.Visibility = vis;
             s.Dock.SetBottomOverlap(monMaximized || monFullscreen);
+            if (!monFullscreen)
+            {
+                s.MenuBar.EnsureTopmost();
+                s.Dock.EnsureTopmost();
+            }
         }
 
         if (_winKeyHook is not null)
