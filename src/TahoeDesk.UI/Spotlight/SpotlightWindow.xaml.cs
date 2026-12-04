@@ -20,11 +20,15 @@ namespace TahoeDesk.UI.Spotlight;
 public partial class SpotlightWindow : Window
 {
     private readonly SpotlightSearchEngine _engine = new();
+    private ClipboardHistoryStore? _clipboardStore;
+    private ClipboardWatcher? _clipboardWatcher;
 
     private IReadOnlyList<InstalledAppEntry> _apps = [];
     private IReadOnlyList<IndexedFileEntry> _files = [];
     private IReadOnlyList<SpotlightResult> _results = [];
     private readonly List<Border> _rowVisuals = [];
+    private SpotlightFilterMode _filterMode = SpotlightFilterMode.All;
+    private nint _previousForegroundHwnd;
     private int _selectedIndex;
     private bool _isDarkMode = true;
 
@@ -42,6 +46,13 @@ public partial class SpotlightWindow : Window
     }
 
     public event Action<string>? SystemCommandRequested;
+    public event Action<nint, ClipboardEntry>? ClipboardPasteRequested;
+
+    public void AttachClipboard(ClipboardHistoryStore store, ClipboardWatcher watcher)
+    {
+        _clipboardStore = store;
+        _clipboardWatcher = watcher;
+    }
 
     public void UpdateIndex(IReadOnlyList<InstalledAppEntry> apps, IReadOnlyList<IndexedFileEntry> files)
     {
@@ -72,28 +83,61 @@ public partial class SpotlightWindow : Window
         _results = [];
     }
 
-    public void ToggleOnMonitor(MonitorContext monitor)
+    public void ToggleOnMonitor(MonitorContext monitor, SpotlightFilterMode initialFilter = SpotlightFilterMode.All, nint previousForegroundHwnd = 0)
     {
-        if (IsVisible)
+        if (IsVisible && _filterMode == initialFilter)
         {
             HideAndReleaseVisuals();
             return;
         }
 
+        _previousForegroundHwnd = previousForegroundHwnd != 0 ? previousForegroundHwnd : WindowTracker.GetCurrentForegroundHwnd();
+        _filterMode = initialFilter;
         Left = (monitor.Bounds.Left / monitor.DpiScale) + (monitor.WidthDip - Width) * 0.5;
         Top = (monitor.Bounds.Top / monitor.DpiScale) + Math.Max(72, monitor.HeightDip * 0.20);
 
         QueryBox.Text = string.Empty;
         PlaceholderText.Visibility = Visibility.Visible;
-        ResultsPane.Visibility = Visibility.Collapsed;
-        ResultsListPanel.Children.Clear();
-        _rowVisuals.Clear();
-        _results = [];
-        _selectedIndex = 0;
+        UpdateFilterPillVisuals();
+        RefreshSearchResults();
 
         Show();
         Activate();
         QueryBox.Focus();
+    }
+
+    private void SetFilter(SpotlightFilterMode mode)
+    {
+        _filterMode = mode;
+        UpdateFilterPillVisuals();
+        RefreshSearchResults();
+        QueryBox.Focus();
+    }
+
+    private void OnFilterAllClick(object sender, MouseButtonEventArgs e) => SetFilter(SpotlightFilterMode.All);
+    private void OnFilterAppsClick(object sender, MouseButtonEventArgs e) => SetFilter(SpotlightFilterMode.Apps);
+    private void OnFilterClipClick(object sender, MouseButtonEventArgs e) => SetFilter(SpotlightFilterMode.Clipboard);
+    private void OnFilterCmdClick(object sender, MouseButtonEventArgs e) => SetFilter(SpotlightFilterMode.Commands);
+
+    private void UpdateFilterPillVisuals()
+    {
+        var activeBg = Resources["SpotSelectedBrush"] as Brush ?? Brushes.DodgerBlue;
+        var idleBg = Resources["SpotBadgeBgBrush"] as Brush ?? Brushes.Transparent;
+        var subtleFg = Resources["SpotSubtleBrush"] as Brush ?? Brushes.Gray;
+
+        void StylePill(Border b, bool active)
+        {
+            b.Background = active ? activeBg : idleBg;
+            if (b.Child is TextBlock tb)
+            {
+                tb.Foreground = active ? Brushes.White : subtleFg;
+            }
+        }
+
+        StylePill(FilterAllPill, _filterMode == SpotlightFilterMode.All);
+        StylePill(FilterAppsPill, _filterMode == SpotlightFilterMode.Apps);
+        StylePill(FilterClipPill, _filterMode == SpotlightFilterMode.Clipboard);
+        StylePill(FilterCmdPill, _filterMode == SpotlightFilterMode.Commands);
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
@@ -103,10 +147,14 @@ public partial class SpotlightWindow : Window
 
     private void OnQueryTextChanged(object sender, TextChangedEventArgs e)
     {
-        string q = QueryBox.Text;
-        PlaceholderText.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
+        PlaceholderText.Visibility = string.IsNullOrEmpty(QueryBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        RefreshSearchResults();
+    }
 
-        if (string.IsNullOrWhiteSpace(q))
+    private void RefreshSearchResults()
+    {
+        string q = QueryBox.Text;
+        if (string.IsNullOrWhiteSpace(q) && _filterMode is SpotlightFilterMode.All or SpotlightFilterMode.Apps)
         {
             ResultsPane.Visibility = Visibility.Collapsed;
             _results = [];
@@ -114,7 +162,8 @@ public partial class SpotlightWindow : Window
             return;
         }
 
-        _results = _engine.Search(q, _apps, _files, maxResults: 12);
+        var clipItems = _clipboardStore?.GetSnapshot();
+        _results = _engine.Search(q, _apps, _files, maxResults: 14, clipboardItems: clipItems, filter: _filterMode);
         _selectedIndex = 0;
         RenderResults();
     }
@@ -223,17 +272,67 @@ public partial class SpotlightWindow : Window
         if (_selectedIndex >= 0 && _selectedIndex < _results.Count)
         {
             var cur = _results[_selectedIndex];
-            PreviewIconHost.Content = BuildResultIcon(cur, size: cur.Kind == SpotlightResultKind.Calculator ? 48 : 64);
-            PreviewTitle.FontSize = cur.Kind == SpotlightResultKind.Calculator ? 34 : 20;
-            PreviewTitle.Text = cur.Title;
-            PreviewSubtitle.Text = cur.Subtitle;
-            PreviewHint.Text = cur.Kind switch
+            if (cur.Kind == SpotlightResultKind.Clipboard && _clipboardStore?.FindById(cur.Payload) is { } clip)
             {
-                SpotlightResultKind.Calculator => "Enter 复制计算结果到剪贴板",
-                SpotlightResultKind.SystemCommand => "Enter 立即执行系统命令",
-                SpotlightResultKind.WebSearch => "Enter 使用默认浏览器搜索",
-                _ => "Enter 打开 · Ctrl+Enter 在资源管理器中显示"
+                if (clip.Kind == ClipboardEntryKind.Image && clip.ImagePngBytes is { Length: > 0 } png)
+                {
+                    PreviewIconHost.Content = BuildClipboardImagePreview(png);
+                    PreviewTitle.FontSize = 15;
+                    PreviewTitle.Text = clip.PreviewTitle;
+                    PreviewSubtitle.Text = $"捕获于 {clip.CapturedAt:HH:mm:ss}";
+                }
+                else
+                {
+                    PreviewIconHost.Content = BuildResultIcon(cur, size: 42);
+                    PreviewTitle.FontSize = 13.5;
+                    string snippet = clip.FullText ?? clip.PreviewTitle;
+                    PreviewTitle.Text = snippet.Length > 220 ? snippet[..220] + "…" : snippet;
+                    PreviewSubtitle.Text = $"{(clip.FullText?.Length ?? 0)} 个字符 · {clip.CapturedAt:HH:mm:ss}";
+                }
+                PreviewHint.Text = "Enter 复制并自动粘贴到上一个窗口";
+            }
+            else
+            {
+                bool isMathOrUnit = cur.Kind is SpotlightResultKind.Calculator or SpotlightResultKind.UnitConversion;
+                PreviewIconHost.Content = BuildResultIcon(cur, size: isMathOrUnit ? 48 : 64);
+                PreviewTitle.FontSize = isMathOrUnit ? 30 : 20;
+                PreviewTitle.Text = cur.Title;
+                PreviewSubtitle.Text = cur.Subtitle;
+                PreviewHint.Text = cur.Kind switch
+                {
+                    SpotlightResultKind.Calculator or SpotlightResultKind.UnitConversion => "Enter 复制结果到剪贴板",
+                    SpotlightResultKind.SystemCommand => "Enter 立即执行系统命令",
+                    SpotlightResultKind.WebSearch => "Enter 使用默认浏览器搜索",
+                    _ => "Enter 打开 · Ctrl+Enter 在资源管理器中显示"
+                };
+            }
+        }
+    }
+
+    private static UIElement BuildClipboardImagePreview(byte[] pngBytes)
+    {
+        try
+        {
+            using var ms = new MemoryStream(pngBytes, writable: false);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+
+            return new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                ClipToBounds = true,
+                MaxWidth = 240,
+                MaxHeight = 148,
+                Child = new Image { Source = bmp, Stretch = Stretch.Uniform }
             };
+        }
+        catch
+        {
+            return new TextBlock { Text = "🖼", FontSize = 40 };
         }
     }
 
@@ -258,7 +357,7 @@ public partial class SpotlightWindow : Window
             };
         }
 
-        if (item.Kind == SpotlightResultKind.Calculator)
+        if (item.Kind is SpotlightResultKind.Calculator or SpotlightResultKind.UnitConversion)
         {
             return new Border
             {
@@ -268,9 +367,28 @@ public partial class SpotlightWindow : Window
                 Background = new LinearGradientBrush(Color.FromRgb(0xFF, 0x9F, 0x0A), Color.FromRgb(0xFF, 0x6B, 0x00), 90),
                 Child = new TextBlock
                 {
-                    Text = "=",
-                    FontSize = size * 0.56,
+                    Text = item.Kind == SpotlightResultKind.UnitConversion ? "⇄" : "=",
+                    FontSize = size * 0.54,
                     FontWeight = FontWeights.Bold,
+                    Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+        }
+
+        if (item.Kind == SpotlightResultKind.Clipboard)
+        {
+            return new Border
+            {
+                Width = size,
+                Height = size,
+                CornerRadius = new CornerRadius(size * 0.24),
+                Background = new LinearGradientBrush(Color.FromRgb(0x30, 0xD1, 0x58), Color.FromRgb(0x0A, 0x84, 0xFF), 90),
+                Child = new TextBlock
+                {
+                    Text = "📋",
+                    FontSize = size * 0.48,
                     Foreground = Brushes.White,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
@@ -332,6 +450,14 @@ public partial class SpotlightWindow : Window
             return;
         }
 
+        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
+        {
+            if (e.Key == Key.D1) { SetFilter(SpotlightFilterMode.All); e.Handled = true; return; }
+            if (e.Key == Key.D2) { SetFilter(SpotlightFilterMode.Apps); e.Handled = true; return; }
+            if (e.Key == Key.D3) { SetFilter(SpotlightFilterMode.Clipboard); e.Handled = true; return; }
+            if (e.Key == Key.D4) { SetFilter(SpotlightFilterMode.Commands); e.Handled = true; return; }
+        }
+
         if (_results.Count == 0) return;
 
         if (e.Key == Key.Down)
@@ -362,7 +488,20 @@ public partial class SpotlightWindow : Window
         switch (item.Kind)
         {
             case SpotlightResultKind.Calculator:
-                try { Clipboard.SetDataObject(item.Payload, true); } catch { }
+            case SpotlightResultKind.UnitConversion:
+                try
+                {
+                    _clipboardWatcher?.SuppressBriefly();
+                    Clipboard.SetDataObject(item.Payload, true);
+                }
+                catch { }
+                return;
+            case SpotlightResultKind.Clipboard:
+                if (_clipboardStore?.FindById(item.Payload) is { } clip)
+                {
+                    _clipboardWatcher?.SuppressBriefly(1000);
+                    ClipboardPasteRequested?.Invoke(_previousForegroundHwnd, clip);
+                }
                 return;
             case SpotlightResultKind.SystemCommand:
                 SystemCommandRequested?.Invoke(item.Payload);
@@ -405,6 +544,8 @@ public partial class SpotlightWindow : Window
     private static string KindLabel(SpotlightResultKind kind) => kind switch
     {
         SpotlightResultKind.Calculator => "计算",
+        SpotlightResultKind.UnitConversion => "换算",
+        SpotlightResultKind.Clipboard => "剪贴板",
         SpotlightResultKind.Application => "应用",
         SpotlightResultKind.SystemCommand => "命令",
         SpotlightResultKind.File => "文件",

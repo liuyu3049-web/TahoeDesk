@@ -10,6 +10,7 @@ namespace TahoeDesk.UI.Glass;
 public static class WindowInteropHelperEx
 {
     private const int GWL_EXSTYLE = -20;
+    private const nint WS_EX_TRANSPARENT = 0x00000020;
     private const nint WS_EX_TOOLWINDOW = 0x00000080;
     private const nint WS_EX_NOACTIVATE = 0x08000000;
     private const uint SWP_NOSIZE = 0x0001;
@@ -24,6 +25,14 @@ public static class WindowInteropHelperEx
 
         nint style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         style |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+    }
+
+    public static void MakeClickThrough(nint hwnd)
+    {
+        if (hwnd == 0) return;
+        nint style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        style |= WS_EX_TRANSPARENT;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
     }
 

@@ -14,6 +14,13 @@ public static class WallpaperLuminanceSampler
     private static string? _cachedPath;
     private static DateTime _cachedWriteUtc;
     private static bool _cachedDarkInk;
+    private static Color _cachedAccentColor = Color.FromRgb(0x4A, 0x80, 0xD8);
+
+    public static Color GetWallpaperAccentColor()
+    {
+        ShouldUseDarkInkForTopBar();
+        return _cachedAccentColor;
+    }
 
     public static bool ShouldUseDarkInkForTopBar()
     {
@@ -57,18 +64,51 @@ public static class WallpaperLuminanceSampler
 
             var bgra = new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
             int w = bgra.PixelWidth;
-            int h = Math.Max(1, (int)Math.Ceiling(bgra.PixelHeight * 0.04));
+            int totalH = bgra.PixelHeight;
+            int h = Math.Max(1, (int)Math.Ceiling(totalH * 0.04));
             int stride = w * 4;
-            var pixels = new byte[stride * h];
-            bgra.CopyPixels(new System.Windows.Int32Rect(0, 0, w, h), pixels, stride, 0);
+            var allPixels = new byte[stride * totalH];
+            bgra.CopyPixels(new System.Windows.Int32Rect(0, 0, w, totalH), allPixels, stride, 0);
 
             long sumR = 0, sumG = 0, sumB = 0;
             int count = w * h;
-            for (int i = 0; i < pixels.Length; i += 4)
+            for (int i = 0; i < count * 4; i += 4)
             {
-                sumB += pixels[i];
-                sumG += pixels[i + 1];
-                sumR += pixels[i + 2];
+                sumB += allPixels[i];
+                sumG += allPixels[i + 1];
+                sumR += allPixels[i + 2];
+            }
+
+            // Sample harmonious dominant accent color across the whole wallpaper (favoring mid-tone vibrant pixels)
+            double accR = 0, accG = 0, accB = 0, accW = 0;
+            for (int y = 0; y < totalH; y += 2)
+            {
+                int rowOff = y * stride;
+                for (int x = 0; x < w; x += 2)
+                {
+                    int idx = rowOff + x * 4;
+                    byte b = allPixels[idx];
+                    byte g = allPixels[idx + 1];
+                    byte r = allPixels[idx + 2];
+                    int maxC = Math.Max(r, Math.Max(g, b));
+                    int minC = Math.Min(r, Math.Min(g, b));
+                    double sat = maxC > 0 ? (maxC - minC) / (double)maxC : 0;
+                    double luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+                    double weight = 0.15 + sat * sat * 2.5 * (1.0 - Math.Abs(luma - 0.5) * 1.1);
+                    if (weight < 0.05) weight = 0.05;
+                    accR += r * weight;
+                    accG += g * weight;
+                    accB += b * weight;
+                    accW += weight;
+                }
+            }
+
+            if (accW > 0)
+            {
+                _cachedAccentColor = Color.FromRgb(
+                    (byte)Math.Clamp(Math.Round(accR / accW), 0, 255),
+                    (byte)Math.Clamp(Math.Round(accG / accW), 0, 255),
+                    (byte)Math.Clamp(Math.Round(accB / accW), 0, 255));
             }
 
             bool darkInk = count > 0 && LuminanceClassifier.ShouldUseDarkInk(

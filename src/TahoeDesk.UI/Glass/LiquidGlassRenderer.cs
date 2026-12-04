@@ -160,7 +160,12 @@ public sealed class LiquidGlassRenderer : IDisposable
                 SpecularStrength = glassParams.SpecularStrength,
                 IsDarkMode = glassParams.IsDarkMode ? 1.0f : 0.0f,
                 ActiveBoxWidthPx = activeBoxWidthPx,
-                SampleMode = effectiveSampleMode
+                SampleMode = effectiveSampleMode,
+                CustomTint = new Vector4(
+                    glassParams.CustomTintR,
+                    glassParams.CustomTintG,
+                    glassParams.CustomTintB,
+                    glassParams.CustomTintWeight)
             };
 
             ctx.UpdateSubresource(in cb, pipeline.ConstantBuffer);
@@ -366,5 +371,6 @@ public sealed class LiquidGlassRenderer : IDisposable
         public float ActiveBoxWidthPx;
         public float SampleMode;
         public Vector2 _Pad;
+        public Vector4 CustomTint;
     }
 }

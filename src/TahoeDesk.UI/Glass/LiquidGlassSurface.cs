@@ -88,6 +88,17 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     }
 
     private static int _surfaceStaggerCounter;
+    private static GlassTintStyle _globalTintStyle = GlassTintStyle.Clear;
+    private static Color _globalAccentColor = Color.FromRgb(0x4A, 0x80, 0xD8);
+    private static int _globalTintVersion;
+
+    public static void ConfigureGlobalTint(GlassTintStyle style, Color wallpaperAccent)
+    {
+        if (_globalTintStyle == style && _globalAccentColor == wallpaperAccent) return;
+        _globalTintStyle = style;
+        _globalAccentColor = wallpaperAccent;
+        System.Threading.Interlocked.Increment(ref _globalTintVersion);
+    }
 
     private readonly D3DImage _d3dImage = new();
     private readonly System.Diagnostics.Stopwatch _throttleClock = System.Diagnostics.Stopwatch.StartNew();
@@ -101,6 +112,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     private long _firstMissMs;
     private GlassOpacityPreset _frozenPreset;
     private bool _frozenDarkMode;
+    private int _frozenTintVersion;
     private int _frozenLeftPx;
     private int _frozenTopPx;
     private int _frozenWidthPx;
@@ -271,10 +283,12 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         // Overlay cards lock onto the clean pre-popup DXGI frame captured when they opened so they
         // remain 100% visible in screenshots & remote desktop with ZERO self-capture feedback loop
         // AND unhook CompositionTarget.Rendering for 0 Hz idle CPU once their final screen (X, Y) settles!
+        int currentTintVer = System.Threading.Volatile.Read(ref _globalTintVersion);
         if (IsOverlayCard && _hasValidFrame
             && _frozenLeftPx == leftPx && _frozenTopPx == topPx
             && _frozenWidthPx == widthPx && _frozenHeightPx == heightPx
-            && _frozenPreset == OpacityPreset && _frozenDarkMode == IsDarkMode)
+            && _frozenPreset == OpacityPreset && _frozenDarkMode == IsDarkMode
+            && _frozenTintVersion == currentTintVer)
         {
             if (++_frozenStableFrames >= 2)
             {
@@ -292,7 +306,30 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         float radiusPx = (float)(CornerRadius * dpiMatrix.M11);
         float shadowPadPx = IsClippedBackdrop ? -1f : (float)(ShadowPadding * dpiMatrix.M11);
         float activeBoxWidthPx = ActiveBoxWidth > 1.0 ? (float)(ActiveBoxWidth * dpiMatrix.M11) : 0f;
-        var renderParams = GlassRenderParams.FromPreset(OpacityPreset, IsDarkMode, radiusPx, IsOverlayCard);
+        bool effectiveDark = _globalTintStyle == GlassTintStyle.Dark || IsDarkMode;
+        var renderParams = GlassRenderParams.FromPreset(OpacityPreset, effectiveDark, radiusPx, IsOverlayCard);
+        if (_globalTintStyle == GlassTintStyle.Tinted)
+        {
+            var ac = _globalAccentColor;
+            renderParams = renderParams with
+            {
+                CustomTintR = ac.R / 255f,
+                CustomTintG = ac.G / 255f,
+                CustomTintB = ac.B / 255f,
+                CustomTintWeight = IsOverlayCard ? 0.30f : 0.42f
+            };
+        }
+        else if (_globalTintStyle == GlassTintStyle.Dark)
+        {
+            renderParams = renderParams with
+            {
+                TintAlpha = MathF.Min(0.88f, renderParams.TintAlpha + (IsOverlayCard ? 0.08f : 0.14f)),
+                CustomTintR = 0.05f,
+                CustomTintG = 0.06f,
+                CustomTintB = 0.09f,
+                CustomTintWeight = 0.55f
+            };
+        }
 
         if (_renderer.RenderSurface(rectPx, renderParams, shadowPadPx, activeBoxWidthPx, DetachBackBuffer, out bool frameUpdated, (int)BackdropSampleMode, preferCachedFrame: IsOverlayCard)
             && _renderer.SharedD3D9SurfacePtr != 0)
@@ -307,6 +344,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
                 _frozenHeightPx = heightPx;
                 _frozenPreset = OpacityPreset;
                 _frozenDarkMode = IsDarkMode;
+                _frozenTintVersion = currentTintVer;
                 _frozenStableFrames = 0;
             }
             nint ptr = _renderer.SharedD3D9SurfacePtr;

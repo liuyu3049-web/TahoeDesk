@@ -30,6 +30,8 @@ public partial class DockWindow : Window
         public required TranslateTransform SlotTranslate { get; init; }
         public required Ellipse RunningDot { get; init; }
         public required Ellipse FlashBadge { get; init; }
+        public required Border ProgressTrack { get; init; }
+        public required ScaleTransform ProgressFillScale { get; init; }
     }
 
     private const double IconGapDip = 8.0;
@@ -251,6 +253,15 @@ public partial class DockWindow : Window
             slot.RunningDot.Fill = next.IsFlashing ? FlashingDotBrush : NormalDotBrush;
             slot.RunningDot.Visibility = next.IsRunning || next.IsFlashing ? Visibility.Visible : Visibility.Hidden;
             slot.FlashBadge.Visibility = next.IsFlashing ? Visibility.Visible : Visibility.Collapsed;
+            if (next.ProgressPercent is >= 1 and <= 99)
+            {
+                slot.ProgressTrack.Visibility = Visibility.Visible;
+                slot.ProgressFillScale.ScaleX = next.ProgressPercent.Value / 100.0;
+            }
+            else
+            {
+                slot.ProgressTrack.Visibility = Visibility.Collapsed;
+            }
 
             if (next.IsFlashing && !wasFlashing)
             {
@@ -365,6 +376,29 @@ public partial class DockWindow : Window
         };
         iconGrid.Children.Add(flashBadge);
 
+        var progressScale = new ScaleTransform(
+            model.ProgressPercent is >= 1 and <= 99 ? model.ProgressPercent.Value / 100.0 : 0.0,
+            1.0);
+        var progressTrack = new Border
+        {
+            Height = 3.5,
+            Margin = new Thickness(4, 0, 4, 2),
+            CornerRadius = new CornerRadius(1.75),
+            Background = new SolidColorBrush(Color.FromArgb(0x88, 0x00, 0x00, 0x00)),
+            VerticalAlignment = VerticalAlignment.Bottom,
+            ClipToBounds = true,
+            IsHitTestVisible = false,
+            Visibility = model.ProgressPercent is >= 1 and <= 99 ? Visibility.Visible : Visibility.Collapsed,
+            Child = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0x30, 0xD1, 0x58)),
+                CornerRadius = new CornerRadius(1.75),
+                RenderTransformOrigin = new Point(0, 0.5),
+                RenderTransform = progressScale
+            }
+        };
+        iconGrid.Children.Add(progressTrack);
+
         var iconFrame = new Border
         {
             Width = baseSize,
@@ -408,7 +442,9 @@ public partial class DockWindow : Window
             IconScale = iconScale,
             SlotTranslate = slotTranslate,
             RunningDot = dot,
-            FlashBadge = flashBadge
+            FlashBadge = flashBadge,
+            ProgressTrack = progressTrack,
+            ProgressFillScale = progressScale
         };
 
         container.MouseLeftButtonDown += (_, e) =>

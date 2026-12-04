@@ -85,11 +85,101 @@
                                 </ComboBox>
                             </DockPanel>
 
+                            <DockPanel Margin="0,0,0,10">
+                                <TextBlock Text="玻璃材质风格" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                <ComboBox x:Name="GlassTintCombo" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                    <ComboBoxItem Content="纯净透明 (Clear)" Tag="Clear" />
+                                    <ComboBoxItem Content="壁纸染色 (Tinted)" Tag="Tinted" />
+                                    <ComboBoxItem Content="深邃磨砂 (Dark)" Tag="Dark" />
+                                </ComboBox>
+                            </DockPanel>
+
                             <CheckBox x:Name="MenuBarBgCheck"
                                       Content="显示顶部菜单栏液态玻璃底色"
                                       Foreground="{DynamicResource SettingsFgBrush}"
+                                      Margin="0,0,0,10"
                                       Checked="OnSettingChanged"
                                       Unchecked="OnSettingChanged" />
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="切换纯净桌面（隐/显图标）"
+                                        Padding="10,5"
+                                        FontSize="11.5"
+                                        Background="{DynamicResource SettingsCloseBgBrush}"
+                                        Foreground="{DynamicResource SettingsFgBrush}"
+                                        BorderThickness="0"
+                                        Cursor="Hand"
+                                        Margin="0,0,8,0"
+                                        Click="OnToggleDesktopIconsClick" />
+                                <Button Content="预览待机大时钟"
+                                        Padding="10,5"
+                                        FontSize="11.5"
+                                        Background="{DynamicResource SettingsCloseBgBrush}"
+                                        Foreground="{DynamicResource SettingsFgBrush}"
+                                        BorderThickness="0"
+                                        Cursor="Hand"
+                                        Click="OnPreviewStandByClick" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="效率与互动增强（均可独立开关）" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="2,0,0,6" />
+                    <Border Background="{DynamicResource SettingsCardBgBrush}"
+                            BorderBrush="{DynamicResource SettingsCardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="14"
+                            Margin="0,0,0,12">
+                        <StackPanel>
+                            <CheckBox x:Name="DynamicIslandCheck"
+                                      Content="顶部灵动胶囊（音乐封面 / 频谱 / 状态提示）"
+                                      Foreground="{DynamicResource SettingsFgBrush}"
+                                      Margin="0,0,0,8"
+                                      Checked="OnSettingChanged"
+                                      Unchecked="OnSettingChanged" />
+
+                            <CheckBox x:Name="ClipboardHistoryCheck"
+                                      Content="Spotlight 剪贴板历史（Alt+V 直达，支持文本/截图）"
+                                      Foreground="{DynamicResource SettingsFgBrush}"
+                                      Margin="0,0,0,8"
+                                      Checked="OnSettingChanged"
+                                      Unchecked="OnSettingChanged" />
+
+                            <CheckBox x:Name="FileShelfCheck"
+                                      Content="跨窗口文件暂存架（拖拽时轻摇鼠标呼出）"
+                                      Foreground="{DynamicResource SettingsFgBrush}"
+                                      Margin="0,0,0,8"
+                                      Checked="OnSettingChanged"
+                                      Unchecked="OnSettingChanged" />
+
+                            <CheckBox x:Name="WindowTilingCheck"
+                                      Content="窗口磁吸分屏（Win+Alt+方向键 / 1~3 三分屏）"
+                                      Foreground="{DynamicResource SettingsFgBrush}"
+                                      Margin="0,0,0,8"
+                                      Checked="OnSettingChanged"
+                                      Unchecked="OnSettingChanged" />
+
+                            <CheckBox x:Name="QuickLookCheck"
+                                      Content="空格键快速预览（文件夹/桌面选中按 Space）"
+                                      Foreground="{DynamicResource SettingsFgBrush}"
+                                      Margin="0,0,0,8"
+                                      Checked="OnSettingChanged"
+                                      Unchecked="OnSettingChanged" />
+
+                            <DockPanel>
+                                <CheckBox x:Name="StandByCheck"
+                                          Content="空闲自动进入待机大时钟"
+                                          Foreground="{DynamicResource SettingsFgBrush}"
+                                          VerticalAlignment="Center"
+                                          Checked="OnSettingChanged"
+                                          Unchecked="OnSettingChanged" />
+                                <ComboBox x:Name="StandByMinutesCombo" Width="96" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                    <ComboBoxItem Content="3 分钟" Tag="3" />
+                                    <ComboBoxItem Content="5 分钟" Tag="5" />
+                                    <ComboBoxItem Content="10 分钟" Tag="10" />
+                                    <ComboBoxItem Content="15 分钟" Tag="15" />
+                                </ComboBox>
+                            </DockPanel>
                         </StackPanel>
                     </Border>
 
@@ -210,6 +300,9 @@
                                         <ComboBoxItem Content="启动台" Tag="Launchpad" />
                                         <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
                                         <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
+                                        <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
+                                        <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
+                                        <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
                                     </ComboBox>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
@@ -221,6 +314,9 @@
                                         <ComboBoxItem Content="启动台" Tag="Launchpad" />
                                         <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
                                         <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
+                                        <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
+                                        <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
+                                        <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
                                     </ComboBox>
                                 </StackPanel>
                             </Grid>
@@ -240,6 +336,9 @@
                                         <ComboBoxItem Content="启动台" Tag="Launchpad" />
                                         <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
                                         <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
+                                        <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
+                                        <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
+                                        <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
                                     </ComboBox>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
@@ -251,6 +350,9 @@
                                         <ComboBoxItem Content="启动台" Tag="Launchpad" />
                                         <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
                                         <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
+                                        <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
+                                        <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
+                                        <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
                                     </ComboBox>
                                 </StackPanel>
                             </Grid>
@@ -282,11 +384,15 @@
                                       Checked="OnSettingChanged"
                                       Unchecked="OnSettingChanged" />
 
-                            <StackPanel Orientation="Horizontal" Margin="20,0,0,10">
-                                <CheckBox x:Name="WidgetClockCheck" Content="时钟" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,0" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="WidgetSystemCheck" Content="性能监控" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,0" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="WidgetNotesCheck" Content="快捷便签" Foreground="{DynamicResource SettingsSubtleBrush}" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                            </StackPanel>
+                            <WrapPanel Margin="20,0,0,10">
+                                <CheckBox x:Name="WidgetClockCheck" Content="时钟" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                <CheckBox x:Name="WidgetSystemCheck" Content="性能监控" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                <CheckBox x:Name="WidgetNotesCheck" Content="快捷便签" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                <CheckBox x:Name="WidgetNowPlayingCheck" Content="正在播放" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                <CheckBox x:Name="WidgetTodoCheck" Content="待办清单" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                <CheckBox x:Name="WidgetPomodoroCheck" Content="番茄钟" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                <CheckBox x:Name="WidgetWeatherCheck" Content="天气" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                            </WrapPanel>
 
                             <CheckBox x:Name="StageManagerCheck"
                                       Content="启用台前调度 (Stage Manager 左侧窗口分组条)"

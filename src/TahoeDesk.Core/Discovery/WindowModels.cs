@@ -42,7 +42,8 @@ public sealed record DockItemModel(
     bool IsRunning,
     IReadOnlyList<nint> OpenWindowHandles,
     bool IsFlashing,
-    bool IsRecycleBinEmpty = true);
+    bool IsRecycleBinEmpty = true,
+    int? ProgressPercent = null);
 
 public sealed record RecycleBinStatus(bool IsEmpty, long ItemCount, long TotalBytes);
 

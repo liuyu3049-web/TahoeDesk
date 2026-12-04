@@ -1,15 +1,22 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using TahoeDesk.Core.Config;
 using TahoeDesk.Core.Diagnostics;
 using TahoeDesk.Core.Shell;
+using TahoeDesk.Core.SystemControl;
 using TahoeDesk.UI.Glass;
 
 namespace TahoeDesk.UI.Widgets;
@@ -30,14 +37,35 @@ public partial class DesktopWidgetsWindow : Window
     private const uint SWP_NOACTIVATE = 0x0010;
     private static readonly nint HWND_BOTTOM = new(1);
 
+    private sealed class TodoEntry
+    {
+        public string Text { get; set; } = string.Empty;
+        public bool Done { get; set; }
+    }
+
+    private static readonly HttpClient WeatherHttp = new() { Timeout = TimeSpan.FromSeconds(6) };
+
     private readonly LiveSystemMetricsProvider _metricsProvider = new();
+    private readonly MediaSessionService _mediaService = new();
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _metricsTimer;
+    private readonly DispatcherTimer _mediaTimer;
+    private readonly DispatcherTimer _pomoTimer;
     private readonly DispatcherTimer _notesSaveTimer;
+    private readonly string _todoFilePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "TahoeDesk",
+        "todos.json");
+    private readonly List<TodoEntry> _todos = [];
 
     private MonitorContext _monitor;
     private GlassSettings _settings;
     private bool _suppressNoteChange;
+    private int _pomoPresetSeconds = 25 * 60;
+    private int _pomoRemainingSeconds = 25 * 60;
+    private bool _pomoRunning;
+    private DateTimeOffset _lastWeatherFetchUtc = DateTimeOffset.MinValue;
+    private byte[]? _lastWgArtBytes;
 
     public DesktopWidgetsWindow(MonitorContext monitor, DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
@@ -49,6 +77,10 @@ public partial class DesktopWidgetsWindow : Window
         ClockGlass.AttachSampler(sampler);
         SystemGlass.AttachSampler(sampler);
         NotesGlass.AttachSampler(sampler);
+        NowPlayingGlass.AttachSampler(sampler);
+        TodoGlass.AttachSampler(sampler);
+        PomodoroGlass.AttachSampler(sampler);
+        WeatherGlass.AttachSampler(sampler);
 
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _clockTimer.Tick += (_, _) => UpdateClock();
@@ -56,12 +88,21 @@ public partial class DesktopWidgetsWindow : Window
         _metricsTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _metricsTimer.Tick += (_, _) => _ = RefreshMetricsAsync();
 
+        _mediaTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        _mediaTimer.Tick += (_, _) => _ = RefreshMediaWidgetAsync();
+
+        _pomoTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _pomoTimer.Tick += (_, _) => TickPomodoro();
+
         _notesSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _notesSaveTimer.Tick += (_, _) =>
         {
             _notesSaveTimer.Stop();
             SettingsUpdated?.Invoke(_settings with { DesktopNotesText = NotesTextBox.Text });
         };
+
+        LoadTodos();
+        UpdatePomodoroText();
 
         SourceInitialized += (_, _) =>
         {
@@ -84,23 +125,40 @@ public partial class DesktopWidgetsWindow : Window
                 _ = RefreshMetricsAsync();
                 _metricsTimer.Start();
             }
+            if (_settings.WidgetNowPlayingEnabled)
+            {
+                _ = RefreshMediaWidgetAsync();
+                _mediaTimer.Start();
+            }
+            if (_settings.WidgetWeatherEnabled)
+            {
+                _ = RefreshWeatherAsync();
+            }
+            RebuildTodoList();
         };
 
         Closed += (_, _) =>
         {
             _clockTimer.Stop();
             _metricsTimer.Stop();
+            _mediaTimer.Stop();
+            _pomoTimer.Stop();
             _notesSaveTimer.Stop();
             CalGlass.Dispose();
             ClockGlass.Dispose();
             SystemGlass.Dispose();
             NotesGlass.Dispose();
+            NowPlayingGlass.Dispose();
+            TodoGlass.Dispose();
+            PomodoroGlass.Dispose();
+            WeatherGlass.Dispose();
         };
 
         ApplySettings(monitor, settings, isDarkMode);
     }
 
     public event Action<GlassSettings>? SettingsUpdated;
+    public event Action? PomodoroCompleted;
 
     public void ApplySettings(MonitorContext monitor, GlassSettings settings, bool isDarkMode)
     {
@@ -110,11 +168,19 @@ public partial class DesktopWidgetsWindow : Window
         ClockCard.Visibility = settings.WidgetClockEnabled ? Visibility.Visible : Visibility.Collapsed;
         SystemCard.Visibility = settings.WidgetSystemMonitorEnabled ? Visibility.Visible : Visibility.Collapsed;
         NotesCard.Visibility = settings.WidgetNotesEnabled ? Visibility.Visible : Visibility.Collapsed;
+        NowPlayingCard.Visibility = settings.WidgetNowPlayingEnabled ? Visibility.Visible : Visibility.Collapsed;
+        TodoCard.Visibility = settings.WidgetTodoEnabled ? Visibility.Visible : Visibility.Collapsed;
+        PomodoroCard.Visibility = settings.WidgetPomodoroEnabled ? Visibility.Visible : Visibility.Collapsed;
+        WeatherCard.Visibility = settings.WidgetWeatherEnabled ? Visibility.Visible : Visibility.Collapsed;
 
         CalGlass.OpacityPreset = settings.OpacityPreset;
         ClockGlass.OpacityPreset = settings.OpacityPreset;
         SystemGlass.OpacityPreset = settings.OpacityPreset;
         NotesGlass.OpacityPreset = settings.OpacityPreset;
+        NowPlayingGlass.OpacityPreset = settings.OpacityPreset;
+        TodoGlass.OpacityPreset = settings.OpacityPreset;
+        PomodoroGlass.OpacityPreset = settings.OpacityPreset;
+        WeatherGlass.OpacityPreset = settings.OpacityPreset;
 
         if (!string.Equals(NotesTextBox.Text, settings.DesktopNotesText, StringComparison.Ordinal))
         {
@@ -134,6 +200,21 @@ public partial class DesktopWidgetsWindow : Window
             else if (!settings.WidgetSystemMonitorEnabled && _metricsTimer.IsEnabled)
             {
                 _metricsTimer.Stop();
+            }
+
+            if (settings.WidgetNowPlayingEnabled && !_mediaTimer.IsEnabled)
+            {
+                _ = RefreshMediaWidgetAsync();
+                _mediaTimer.Start();
+            }
+            else if (!settings.WidgetNowPlayingEnabled && _mediaTimer.IsEnabled)
+            {
+                _mediaTimer.Stop();
+            }
+
+            if (settings.WidgetWeatherEnabled)
+            {
+                _ = RefreshWeatherAsync();
             }
         }
 
@@ -162,6 +243,10 @@ public partial class DesktopWidgetsWindow : Window
         ClockGlass.IsDarkMode = isDark;
         SystemGlass.IsDarkMode = isDark;
         NotesGlass.IsDarkMode = isDark;
+        NowPlayingGlass.IsDarkMode = isDark;
+        TodoGlass.IsDarkMode = isDark;
+        PomodoroGlass.IsDarkMode = isDark;
+        WeatherGlass.IsDarkMode = isDark;
 
         var fg = Freeze(isDark ? Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF6, 0x0F, 0x11, 0x17));
         var subtle = Freeze(isDark ? Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xC8, 0x14, 0x16, 0x20));
@@ -330,6 +415,305 @@ public partial class DesktopWidgetsWindow : Window
     {
         NotesPlaceholderText.Visibility = string.IsNullOrEmpty(NotesTextBox.Text) ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    private async Task RefreshMediaWidgetAsync()
+    {
+        if (!IsVisible || !_settings.WidgetNowPlayingEnabled) return;
+        var info = await _mediaService.GetCurrentMediaAsync().ConfigureAwait(false);
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (info.HasMedia)
+            {
+                WgMediaTitle.Text = info.Title;
+                WgMediaArtist.Text = string.IsNullOrWhiteSpace(info.Artist) ? "正在播放" : info.Artist;
+                WgMediaPlayBtn.Content = info.IsPlaying ? "⏸" : "▶";
+                UpdateMediaArt(info.ThumbnailBytes);
+            }
+            else
+            {
+                WgMediaTitle.Text = "暂无媒体播放";
+                WgMediaArtist.Text = "打开播放器自动同步";
+                WgMediaPlayBtn.Content = "▶";
+                UpdateMediaArt(null);
+            }
+        });
+    }
+
+    private void UpdateMediaArt(byte[]? bytes)
+    {
+        if (bytes is null || bytes.Length == 0)
+        {
+            _lastWgArtBytes = null;
+            WgMediaArt.Source = null;
+            WgMediaFallbackGlyph.Visibility = Visibility.Visible;
+            return;
+        }
+        if (_lastWgArtBytes is not null && _lastWgArtBytes.Length == bytes.Length && _lastWgArtBytes.AsSpan().SequenceEqual(bytes))
+        {
+            return;
+        }
+        _lastWgArtBytes = bytes;
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 128;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            WgMediaArt.Source = bmp;
+            WgMediaFallbackGlyph.Visibility = Visibility.Collapsed;
+        }
+        catch { }
+    }
+
+    private async void OnWgMediaPrevClick(object sender, RoutedEventArgs e)
+    {
+        await _mediaService.PreviousTrackAsync();
+        await Task.Delay(220);
+        await RefreshMediaWidgetAsync();
+    }
+
+    private async void OnWgMediaPlayPauseClick(object sender, RoutedEventArgs e)
+    {
+        await _mediaService.TogglePlayPauseAsync();
+        await Task.Delay(220);
+        await RefreshMediaWidgetAsync();
+    }
+
+    private async void OnWgMediaNextClick(object sender, RoutedEventArgs e)
+    {
+        await _mediaService.NextTrackAsync();
+        await Task.Delay(220);
+        await RefreshMediaWidgetAsync();
+    }
+
+    private void LoadTodos()
+    {
+        try
+        {
+            if (File.Exists(_todoFilePath))
+            {
+                var loaded = JsonSerializer.Deserialize<List<TodoEntry>>(File.ReadAllText(_todoFilePath));
+                if (loaded is not null)
+                {
+                    _todos.Clear();
+                    _todos.AddRange(loaded);
+                }
+            }
+        }
+        catch { }
+    }
+
+    private void SaveTodos()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_todoFilePath)!);
+            File.WriteAllText(_todoFilePath, JsonSerializer.Serialize(_todos));
+        }
+        catch { }
+    }
+
+    private void RebuildTodoList()
+    {
+        TodoItemsPanel.Children.Clear();
+        int remaining = _todos.Count(t => !t.Done);
+        TodoCountText.Text = $"{remaining} 项待办";
+
+        var fg = Resources["WgFgBrush"] as Brush ?? Brushes.White;
+        var subtle = Resources["WgSubtleBrush"] as Brush ?? Brushes.Gray;
+
+        foreach (var entry in _todos.ToList())
+        {
+            var captured = entry;
+            var dock = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 2, 0, 2) };
+
+            var delBtn = new Button
+            {
+                Content = "×",
+                Width = 18,
+                Height = 18,
+                FontSize = 11,
+                Background = Brushes.Transparent,
+                Foreground = subtle,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand
+            };
+            delBtn.Click += (_, _) =>
+            {
+                _todos.Remove(captured);
+                SaveTodos();
+                RebuildTodoList();
+            };
+            DockPanel.SetDock(delBtn, System.Windows.Controls.Dock.Right);
+            dock.Children.Add(delBtn);
+
+            var cb = new CheckBox
+            {
+                IsChecked = captured.Done,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            cb.Checked += (_, _) => { captured.Done = true; SaveTodos(); RebuildTodoList(); };
+            cb.Unchecked += (_, _) => { captured.Done = false; SaveTodos(); RebuildTodoList(); };
+            DockPanel.SetDock(cb, System.Windows.Controls.Dock.Left);
+            dock.Children.Add(cb);
+
+            var txt = new TextBlock
+            {
+                Text = captured.Text,
+                FontSize = 11.5,
+                Foreground = captured.Done ? subtle : fg,
+                TextDecorations = captured.Done ? TextDecorations.Strikethrough : null,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            dock.Children.Add(txt);
+            TodoItemsPanel.Children.Add(dock);
+        }
+    }
+
+    private void OnTodoInputChanged(object sender, TextChangedEventArgs e)
+    {
+        TodoInputPlaceholder.Visibility = string.IsNullOrEmpty(TodoInputBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnTodoInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Return)
+        {
+            string txt = TodoInputBox.Text.Trim();
+            if (!string.IsNullOrEmpty(txt))
+            {
+                _todos.Insert(0, new TodoEntry { Text = txt, Done = false });
+                if (_todos.Count > 30) _todos.RemoveAt(_todos.Count - 1);
+                TodoInputBox.Text = string.Empty;
+                SaveTodos();
+                RebuildTodoList();
+            }
+            e.Handled = true;
+        }
+    }
+
+    private void SetPomodoroMinutes(int mins)
+    {
+        _pomoRunning = false;
+        _pomoTimer.Stop();
+        _pomoPresetSeconds = mins * 60;
+        _pomoRemainingSeconds = _pomoPresetSeconds;
+        PomoStartBtn.Content = "开始";
+        UpdatePomodoroText();
+    }
+
+    private void OnPomo25Click(object sender, RoutedEventArgs e) => SetPomodoroMinutes(25);
+    private void OnPomo15Click(object sender, RoutedEventArgs e) => SetPomodoroMinutes(15);
+    private void OnPomo5Click(object sender, RoutedEventArgs e) => SetPomodoroMinutes(5);
+
+    private void OnPomoToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (_pomoRunning)
+        {
+            _pomoRunning = false;
+            _pomoTimer.Stop();
+            PomoStartBtn.Content = "继续";
+        }
+        else
+        {
+            if (_pomoRemainingSeconds <= 0) _pomoRemainingSeconds = _pomoPresetSeconds;
+            _pomoRunning = true;
+            _pomoTimer.Start();
+            PomoStartBtn.Content = "暂停";
+        }
+    }
+
+    private void OnPomoResetClick(object sender, RoutedEventArgs e) => SetPomodoroMinutes(_pomoPresetSeconds / 60);
+
+    private void TickPomodoro()
+    {
+        if (_pomoRemainingSeconds > 0)
+        {
+            _pomoRemainingSeconds--;
+            UpdatePomodoroText();
+        }
+        if (_pomoRemainingSeconds <= 0)
+        {
+            _pomoRunning = false;
+            _pomoTimer.Stop();
+            PomoStartBtn.Content = "开始";
+            try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
+            PomodoroCompleted?.Invoke();
+        }
+    }
+
+    private void UpdatePomodoroText()
+    {
+        int m = _pomoRemainingSeconds / 60;
+        int s = _pomoRemainingSeconds % 60;
+        PomoTimeText.Text = $"{m:00}:{s:00}";
+    }
+
+    private async Task RefreshWeatherAsync()
+    {
+        if (!_settings.WidgetWeatherEnabled) return;
+        if ((DateTimeOffset.UtcNow - _lastWeatherFetchUtc) < TimeSpan.FromMinutes(30)) return;
+        _lastWeatherFetchUtc = DateTimeOffset.UtcNow;
+
+        try
+        {
+            double lat = 39.9042, lon = 116.4074;
+            string city = "北京";
+            try
+            {
+                string geoJson = await WeatherHttp.GetStringAsync("https://ipwho.is/").ConfigureAwait(false);
+                using var gdoc = JsonDocument.Parse(geoJson);
+                if (gdoc.RootElement.TryGetProperty("latitude", out var la) && gdoc.RootElement.TryGetProperty("longitude", out var lo))
+                {
+                    lat = la.GetDouble();
+                    lon = lo.GetDouble();
+                }
+                if (gdoc.RootElement.TryGetProperty("city", out var ct) && !string.IsNullOrWhiteSpace(ct.GetString()))
+                {
+                    city = ct.GetString()!;
+                }
+            }
+            catch { }
+
+            string url = $"https://api.open-meteo.com/v1/forecast?latitude={lat:0.####}&longitude={lon:0.####}&current=temperature_2m,weather_code&timezone=auto";
+            string wJson = await WeatherHttp.GetStringAsync(url).ConfigureAwait(false);
+            using var wdoc = JsonDocument.Parse(wJson);
+            var cur = wdoc.RootElement.GetProperty("current");
+            double temp = cur.GetProperty("temperature_2m").GetDouble();
+            int code = cur.GetProperty("weather_code").GetInt32();
+            (string emoji, string desc) = MapWeatherCode(code);
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                WeatherCityText.Text = city;
+                WeatherTempText.Text = $"{Math.Round(temp)}°";
+                WeatherEmojiText.Text = emoji;
+                WeatherDescText.Text = desc;
+            });
+        }
+        catch
+        {
+            await Dispatcher.InvokeAsync(() => WeatherDescText.Text = "离线/暂不可用");
+        }
+    }
+
+    private static (string Emoji, string Desc) MapWeatherCode(int code) => code switch
+    {
+        0 => ("☀", "晴朗"),
+        1 or 2 => ("⛅", "多云"),
+        3 => ("☁", "阴天"),
+        45 or 48 => ("🌫", "有雾"),
+        51 or 53 or 55 or 61 or 63 or 65 or 80 or 81 or 82 => ("🌧", "降雨"),
+        71 or 73 or 75 or 85 or 86 => ("❄", "降雪"),
+        95 or 96 or 99 => ("⛈", "雷阵雨"),
+        _ => ("🌤", "温和")
+    };
 
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {

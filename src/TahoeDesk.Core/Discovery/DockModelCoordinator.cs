@@ -2,13 +2,32 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using TahoeDesk.Core.Config;
 
 namespace TahoeDesk.Core.Discovery;
 
-public static class DockModelCoordinator
+public static partial class DockModelCoordinator
 {
     private const int MaxRecentItems = 3;
+
+    [GeneratedRegex(@"(?<!\d)(\d{1,2})\s*%")]
+    private static partial Regex PercentTitleRegex();
+
+    public static int? ExtractProgressPercent(IEnumerable<WindowInfo>? windows)
+    {
+        if (windows is null) return null;
+        foreach (var w in windows)
+        {
+            if (string.IsNullOrWhiteSpace(w.Title)) continue;
+            var m = PercentTitleRegex().Match(w.Title);
+            if (m.Success && int.TryParse(m.Groups[1].Value, out int pct) && pct is >= 1 and <= 99)
+            {
+                return pct;
+            }
+        }
+        return null;
+    }
 
     public static IReadOnlyList<DockItemModel> BuildDockItems(
         GlassSettings settings,
@@ -81,7 +100,8 @@ public static class DockModelCoordinator
                 IsPinned: true,
                 IsRunning: hasVisibleWindow || isTrayResident,
                 OpenWindowHandles: openList?.Select(w => w.Hwnd).ToList() ?? [],
-                IsFlashing: openList?.Any(w => w.IsFlashing) ?? false));
+                IsFlashing: openList?.Any(w => w.IsFlashing) ?? false,
+                ProgressPercent: ExtractProgressPercent(openList)));
         }
 
         // Section 2: Unpinned running apps in STABLE first-seen order (never jumps to slot #1 on click!) + optional recent apps (max 3)
@@ -106,7 +126,8 @@ public static class DockModelCoordinator
                     IsPinned: false,
                     IsRunning: true,
                     OpenWindowHandles: list.Select(w => w.Hwnd).ToList(),
-                    IsFlashing: list.Any(w => w.IsFlashing)));
+                    IsFlashing: list.Any(w => w.IsFlashing),
+                    ProgressPercent: ExtractProgressPercent(list)));
             }
             else if (traySet?.Contains(exeKey) == true && shownMiddle.Add(exeKey))
             {

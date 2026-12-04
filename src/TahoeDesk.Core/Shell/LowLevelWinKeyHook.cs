@@ -18,6 +18,7 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private const int WM_SYSKEYUP = 0x0105;
     private const int WM_LBUTTONDOWN = 0x0201;
     private const int WM_LBUTTONUP = 0x0202;
+    private const int WM_MOUSEMOVE = 0x0200;
     private const int WM_RBUTTONDOWN = 0x0204;
     private const int WM_MBUTTONDOWN = 0x0207;
     private const int WM_MOUSEWHEEL = 0x020A;
@@ -46,10 +47,16 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private const int VK_RMENU = 0xA5;
     private const int VK_TAB = 0x09;
     private const int VK_ESCAPE = 0x1B;
+    private const int VK_SPACE = 0x20;
+    private const int VK_LEFT = 0x25;
+    private const int VK_UP = 0x26;
+    private const int VK_RIGHT = 0x27;
+    private const int VK_DOWN = 0x28;
     private const int VK_Q = 0x51;
     private const int VK_H = 0x48;
 
     private readonly WinKeyStateMachine _stateMachine = new();
+    private readonly ShakeDetector _shakeDetector = new();
     private readonly LowLevelProc _keyboardProc;
     private readonly LowLevelProc _mouseProc;
     private readonly uint _selfProcessId = (uint)Environment.ProcessId;
@@ -61,6 +68,7 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private int _lastLeftDownY;
     private bool _swallowNextLeftUp;
     private int _swallowedDigitVk;
+    private int _swallowedTileVk;
     private bool _altTabSessionActive;
     private bool _disposed;
 
@@ -79,10 +87,17 @@ public sealed class LowLevelWinKeyHook : IDisposable
     public event Action<nint>? TitleBarDoubleClicked;
     public event Action<nint, ScreenRect>? TitleBarClientDoubleClicked;
     public event Action<int>? MenuBarVolumeWheelStepped;
+    public event Action<WindowTilePreset>? WindowTileRequested;
+    public event Action<nint, bool>? QuickLookRequested;
+    public event Action<int, int>? DragShakeDetected;
 
     public Func<int, int, bool>? IsPointInMenuBarVolumeZone { get; set; }
+    public Func<bool>? IsQuickLookVisibleCheck { get; set; }
     public bool Enabled { get; set; } = true;
     public bool WinDigitShortcutsEnabled { get; set; } = true;
+    public bool WindowTilingEnabled { get; set; } = true;
+    public bool QuickLookEnabled { get; set; } = true;
+    public bool FileShelfShakeEnabled { get; set; } = true;
     public bool MacAppSwitcherEnabled { get; set; }
     public bool IsFullscreenActive { get; set; }
     public bool TitleBarDoubleClickEnabled { get; set; } = true;
@@ -136,6 +151,54 @@ public sealed class LowLevelWinKeyHook : IDisposable
                     }
                 }
 
+                // Win + Alt + Arrows / 1..3 for macOS Sequoia Window Tiling
+                if (!isInjected && WindowTilingEnabled && !IsFullscreenActive
+                    && _stateMachine.IsWinHeld
+                    && (GetAsyncKeyState(VK_MENU) & 0x8000) != 0
+                    && (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0
+                    && (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0)
+                {
+                    WindowTilePreset? preset = vk switch
+                    {
+                        VK_LEFT => WindowTilePreset.LeftHalf,
+                        VK_RIGHT => WindowTilePreset.RightHalf,
+                        VK_UP => WindowTilePreset.Maximize,
+                        VK_DOWN => WindowTilePreset.Center,
+                        0x31 => WindowTilePreset.LeftThird,
+                        0x32 => WindowTilePreset.CenterThird,
+                        0x33 => WindowTilePreset.RightThird,
+                        _ => null
+                    };
+                    if (preset.HasValue)
+                    {
+                        _stateMachine.MarkChordOccurred();
+                        _swallowedTileVk = vk;
+                        InjectDummySuppressionKey();
+                        var p = preset.Value;
+                        ThreadPool.QueueUserWorkItem(_ => WindowTileRequested?.Invoke(p));
+                        return (nint)1;
+                    }
+                }
+
+                // Bare Spacebar in File Explorer / Desktop -> macOS QuickLook preview
+                if (!isInjected && QuickLookEnabled && !IsFullscreenActive && vk == VK_SPACE
+                    && !_stateMachine.IsWinHeld
+                    && (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0
+                    && (GetAsyncKeyState(VK_MENU) & 0x8000) == 0
+                    && (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0)
+                {
+                    if (IsQuickLookVisibleCheck?.Invoke() == true)
+                    {
+                        ThreadPool.QueueUserWorkItem(_ => QuickLookRequested?.Invoke(0, false));
+                        return (nint)1;
+                    }
+                    if (ExplorerSelectionService.IsExplorerOrDesktopForeground(out nint fgHwnd, out bool isDesktop))
+                    {
+                        ThreadPool.QueueUserWorkItem(_ => QuickLookRequested?.Invoke(fgHwnd, isDesktop));
+                        return (nint)1;
+                    }
+                }
+
                 if (!isInjected && WinDigitShortcutsEnabled && !IsFullscreenActive
                     && _stateMachine.IsWinHeld && vk is >= 0x31 and <= 0x39
                     && (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0
@@ -171,6 +234,12 @@ public sealed class LowLevelWinKeyHook : IDisposable
                     return (nint)1;
                 }
 
+                if (!isInjected && _swallowedTileVk != 0 && vk == _swallowedTileVk)
+                {
+                    _swallowedTileVk = 0;
+                    return (nint)1;
+                }
+
                 var action = _stateMachine.OnKeyUp(vk, isInjected, Enabled, IsFullscreenActive);
                 if (action == WinKeyAction.SuppressStartAndTrigger)
                 {
@@ -188,10 +257,29 @@ public sealed class LowLevelWinKeyHook : IDisposable
         if (nCode >= 0 && lParam != 0)
         {
             int msg = (int)wParam;
-            if (msg == WM_LBUTTONUP && _swallowNextLeftUp)
+            if (msg == WM_MOUSEMOVE)
             {
-                _swallowNextLeftUp = false;
-                return (nint)1;
+                if (FileShelfShakeEnabled && !IsFullscreenActive)
+                {
+                    var ms = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                    if ((ms.flags & LLMHF_INJECTED) == 0 && _shakeDetector.OnMove(ms.pt.X, Environment.TickCount64))
+                    {
+                        int sx = ms.pt.X;
+                        int sy = ms.pt.Y;
+                        ThreadPool.QueueUserWorkItem(_ => DragShakeDetected?.Invoke(sx, sy));
+                    }
+                }
+                return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+            }
+
+            if (msg == WM_LBUTTONUP)
+            {
+                _shakeDetector.OnDragEnd();
+                if (_swallowNextLeftUp)
+                {
+                    _swallowNextLeftUp = false;
+                    return (nint)1;
+                }
             }
 
             if (msg == WM_MOUSEWHEEL && !IsFullscreenActive)
@@ -217,13 +305,20 @@ public sealed class LowLevelWinKeyHook : IDisposable
             {
                 _stateMachine.OnMouseButtonDown();
 
-                if (msg == WM_LBUTTONDOWN && TitleBarDoubleClickEnabled && !IsFullscreenActive)
+                if (msg == WM_LBUTTONDOWN && !IsFullscreenActive)
                 {
                     var ms = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                    if ((ms.flags & LLMHF_INJECTED) == 0 && TryInterceptTitleBarDoubleClick(ms.pt))
+                    if ((ms.flags & LLMHF_INJECTED) == 0)
                     {
-                        _swallowNextLeftUp = true;
-                        return (nint)1;
+                        if (FileShelfShakeEnabled)
+                        {
+                            _shakeDetector.OnDragStart(ms.pt.X, Environment.TickCount64);
+                        }
+                        if (TitleBarDoubleClickEnabled && TryInterceptTitleBarDoubleClick(ms.pt))
+                        {
+                            _swallowNextLeftUp = true;
+                            return (nint)1;
+                        }
                     }
                 }
             }

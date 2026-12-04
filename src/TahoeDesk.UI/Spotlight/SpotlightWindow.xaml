@@ -40,8 +40,8 @@
                            Margin="8,0,4,0" />
                 <Grid VerticalAlignment="Center">
                     <TextBlock x:Name="PlaceholderText"
-                               Text="聚焦搜索：应用、拼音首字母、算式、系统命令或文件…"
-                               FontSize="17"
+                               Text="聚焦搜索：应用、算式/换算、剪贴板、系统命令或文件…"
+                               FontSize="16.5"
                                FontFamily="Microsoft YaHei UI, Segoe UI"
                                Foreground="{DynamicResource SpotSubtleBrush}"
                                IsHitTestVisible="False"
@@ -51,13 +51,29 @@
                              BorderThickness="0"
                              Foreground="{DynamicResource SpotFgBrush}"
                              CaretBrush="{DynamicResource SpotFgBrush}"
-                             FontSize="17"
+                             FontSize="16.5"
                              FontFamily="Microsoft YaHei UI, Segoe UI"
                              VerticalContentAlignment="Center"
                              PreviewKeyDown="OnWindowPreviewKeyDown"
                              TextChanged="OnQueryTextChanged" />
                 </Grid>
             </DockPanel>
+
+            <!-- Tahoe 26 Quick Mode Filter Pills (Ctrl+1..4) -->
+            <StackPanel Orientation="Horizontal" Margin="4,4,0,2">
+                <Border x:Name="FilterAllPill" CornerRadius="7" Padding="10,4" Margin="0,0,6,0" Cursor="Hand" MouseLeftButtonUp="OnFilterAllClick">
+                    <TextBlock Text="全部" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource SpotFgBrush}" />
+                </Border>
+                <Border x:Name="FilterAppsPill" CornerRadius="7" Padding="10,4" Margin="0,0,6,0" Cursor="Hand" MouseLeftButtonUp="OnFilterAppsClick">
+                    <TextBlock Text="应用" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource SpotSubtleBrush}" />
+                </Border>
+                <Border x:Name="FilterClipPill" CornerRadius="7" Padding="10,4" Margin="0,0,6,0" Cursor="Hand" MouseLeftButtonUp="OnFilterClipClick">
+                    <TextBlock Text="剪贴板" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource SpotSubtleBrush}" />
+                </Border>
+                <Border x:Name="FilterCmdPill" CornerRadius="7" Padding="10,4" Margin="0,0,6,0" Cursor="Hand" MouseLeftButtonUp="OnFilterCmdClick">
+                    <TextBlock Text="快捷指令" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource SpotSubtleBrush}" />
+                </Border>
+            </StackPanel>
 
             <!-- Dual-Pane Results Container (auto-expands when query is non-empty) -->
             <Grid x:Name="ResultsPane" Visibility="Collapsed" Margin="0,10,0,2">

@@ -1,0 +1,18 @@
+<Window x:Class="TahoeDesk.UI.Shell.SnapPreviewOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        IsHitTestVisible="False"
+        Topmost="True">
+    <Border x:Name="PreviewFrame"
+            CornerRadius="16"
+            Background="#2A0A84FF"
+            BorderBrush="#CC5AC8FA"
+            BorderThickness="2"
+            Opacity="0" />
+</Window>

@@ -19,12 +19,17 @@ using TahoeDesk.Core.Shell;
 using TahoeDesk.Core.SystemControl;
 using TahoeDesk.UI.Dock;
 using TahoeDesk.UI.Glass;
+using TahoeDesk.UI.Island;
 using TahoeDesk.UI.Launchpad;
 using TahoeDesk.UI.MenuBar;
 using TahoeDesk.UI.Notifications;
+using TahoeDesk.UI.QuickLook;
 using TahoeDesk.UI.Settings;
+using TahoeDesk.UI.Shelf;
+using TahoeDesk.UI.Shell;
 using TahoeDesk.UI.Spotlight;
 using TahoeDesk.UI.StageManager;
+using TahoeDesk.UI.StandBy;
 using TahoeDesk.UI.Switcher;
 using TahoeDesk.UI.Tray;
 using TahoeDesk.UI.Widgets;
@@ -63,6 +68,13 @@ public partial class App : Application
     private DesktopWidgetsWindow? _desktopWidgets;
     private StageManagerWindow? _stageManager;
     private AppSwitcherWindow? _appSwitcher;
+    private DynamicIslandWindow? _dynamicIsland;
+    private FileShelfWindow? _fileShelf;
+    private QuickLookWindow? _quickLook;
+    private SnapPreviewOverlayWindow? _snapOverlay;
+    private StandByClockWindow? _standByClock;
+    private ClipboardWatcher? _clipboardWatcher;
+    private readonly ClipboardHistoryStore _clipboardStore = new(maxItems: 50);
     private readonly NotificationHistoryStore _notificationHistory = new(maxItems: 40);
     private readonly AudioControlService _wheelAudioService = new();
     private readonly List<string> _stageMruGroups = [];
@@ -74,6 +86,7 @@ public partial class App : Application
     private DispatcherTimer? _foregroundReconcileTimer;
     private DispatcherTimer? _indexRefreshTimer;
     private DispatcherTimer? _displayRebuildDebounceTimer;
+    private DispatcherTimer? _idleCheckTimer;
     private nint _lastForegroundHwnd;
     private string _lastForegroundTitle = string.Empty;
     private readonly LinkedList<string> _recentApps = new();
@@ -159,6 +172,7 @@ public partial class App : Application
 
         var monitors = MonitorContext.GetAllMonitors();
         bool isDark = ResolveIsDarkMode(_settings);
+        LiquidGlassSurface.ConfigureGlobalTint(_settings.GlassTint, WallpaperLuminanceSampler.GetWallpaperAccentColor());
 
         _taskbarNative = new Win32TaskbarNative();
         _taskbarController = new TaskbarController(_taskbarNative);
@@ -180,8 +194,13 @@ public partial class App : Application
                 || string.Equals(p, resolved, StringComparison.OrdinalIgnoreCase));
         };
         _launchpadWindow.PinToDockToggled += ToggleAppPinnedToDock;
+        _clipboardWatcher = new ClipboardWatcher(_clipboardStore) { Enabled = _settings.EnableClipboardHistory };
+        _clipboardWatcher.Start();
+
         _spotlightWindow = new SpotlightWindow(_backdropSampler, _settings, isDark);
+        _spotlightWindow.AttachClipboard(_clipboardStore, _clipboardWatcher);
         _spotlightWindow.SystemCommandRequested += HandleSpotlightSystemCommand;
+        _spotlightWindow.ClipboardPasteRequested += HandleSpotlightClipboardPaste;
 
         var extractors = new IMenuExtractor[]
         {
@@ -261,12 +280,26 @@ public partial class App : Application
         // Re-hide primary & secondary native taskbars after secondary AppBar registrations
         _taskbarController.HandleTaskbarShownEvent();
 
-        // Register global Spotlight hotkey (Alt+Space) on primary MenuBar HWND and start Win-key Launchpad + Win+1..9 + Alt+Tab + titlebar double-click hook
+        // Register global Spotlight hotkey (Alt+Space) & Clipboard History (Alt+V) on primary MenuBar HWND
         _hotkeyManager.Register(primary.MenuBar.Hwnd, id: 1, _settings.SpotlightHotkey, () => ToggleSpotlight(GetCursorMonitor()));
+        _hotkeyManager.Register(primary.MenuBar.Hwnd, id: 2, "Alt+V", () =>
+        {
+            if (_settings.EnableClipboardHistory)
+            {
+                ToggleSpotlight(GetCursorMonitor(), SpotlightFilterMode.Clipboard);
+            }
+        });
         _winKeyHook.WinDigitShortcutsEnabled = _settings.EnableWinNumberDockHotkeys;
         _winKeyHook.MacAppSwitcherEnabled = _settings.EnableMacAppSwitcher;
+        _winKeyHook.WindowTilingEnabled = _settings.EnableWindowTiling;
+        _winKeyHook.QuickLookEnabled = _settings.EnableQuickLook;
+        _winKeyHook.FileShelfShakeEnabled = _settings.EnableFileShelf;
+        _winKeyHook.IsQuickLookVisibleCheck = () => _quickLook is { IsVisible: true };
         _winKeyHook.SingleWinPressed += () => Dispatcher.InvokeAsync(() => ToggleLaunchpad(GetCursorMonitor()));
         _winKeyHook.WinDigitPressed += idx => Dispatcher.InvokeAsync(() => HandleWinDigitDockHotkey(idx));
+        _winKeyHook.WindowTileRequested += preset => Dispatcher.InvokeAsync(() => HandleWindowTileRequested(preset));
+        _winKeyHook.QuickLookRequested += (fgHwnd, isDesktop) => Dispatcher.InvokeAsync(() => HandleQuickLookRequested(fgHwnd, isDesktop));
+        _winKeyHook.DragShakeDetected += (sx, sy) => Dispatcher.InvokeAsync(() => HandleDragShakeDetected(sx, sy));
         _winKeyHook.AltTabStepRequested += rev => Dispatcher.InvokeAsync(() => HandleAltTabStep(rev));
         _winKeyHook.AltTabCommitted += () => Dispatcher.InvokeAsync(() => _appSwitcher?.CommitSelection());
         _winKeyHook.AltTabCancelled += () => Dispatcher.InvokeAsync(() => _appSwitcher?.CancelSwitcher());
@@ -847,12 +880,22 @@ public partial class App : Application
             _winKeyHook.Enabled = updated.InterceptWinKeyForLaunchpad;
             _winKeyHook.WinDigitShortcutsEnabled = updated.EnableWinNumberDockHotkeys;
             _winKeyHook.MacAppSwitcherEnabled = updated.EnableMacAppSwitcher;
+            _winKeyHook.WindowTilingEnabled = updated.EnableWindowTiling;
+            _winKeyHook.QuickLookEnabled = updated.EnableQuickLook;
+            _winKeyHook.FileShelfShakeEnabled = updated.EnableFileShelf;
         }
+        if (_clipboardWatcher is not null)
+        {
+            _clipboardWatcher.Enabled = updated.EnableClipboardHistory;
+        }
+        LiquidGlassSurface.ConfigureGlobalTint(updated.GlassTint, WallpaperLuminanceSampler.GetWallpaperAccentColor());
         _settingsWindow?.SyncExternalSettings(updated);
         SyncHotCornerConfig();
         SyncOptionalModules();
         _spotlightWindow?.ApplySettings(updated, isDark);
         _launchpadWindow?.ApplySettings(updated, isDark);
+        _quickLook?.ApplySettings(updated, isDark);
+        _fileShelf?.ApplySettings(updated, isDark);
         foreach (var s in _shells)
         {
             s.MenuBar.ApplySettings(updated, isDark);
@@ -1331,15 +1374,16 @@ public partial class App : Application
         _launchpadWindow?.ToggleOnMonitor(monitor, _cachedApps);
     }
 
-    private void ToggleSpotlight(MonitorContext monitor)
+    private void ToggleSpotlight(MonitorContext monitor, SpotlightFilterMode initialFilter = SpotlightFilterMode.All)
     {
+        nint prevFg = WindowTracker.GetCurrentForegroundHwnd();
         if (_launchpadWindow is { IsVisible: true }) _launchpadWindow.DismissSmooth();
         foreach (var s in _shells)
         {
             s.MenuBar.DismissPopups();
             s.Dock.DismissPopups();
         }
-        _spotlightWindow?.ToggleOnMonitor(monitor);
+        _spotlightWindow?.ToggleOnMonitor(monitor, initialFilter, prevFg);
     }
 
     private void SyncHotCornerConfig()
@@ -1369,6 +1413,15 @@ public partial class App : Application
                 break;
             case HotCornerAction.NotificationCenter:
                 ToggleNotificationCenter(mon);
+                break;
+            case HotCornerAction.StandByClock:
+                ShowStandByClock(mon);
+                break;
+            case HotCornerAction.FileShelf:
+                ToggleFileShelf(mon);
+                break;
+            case HotCornerAction.ToggleDesktopIcons:
+                TogglePureDesktopIcons();
                 break;
         }
     }
@@ -1406,6 +1459,10 @@ public partial class App : Application
             {
                 _desktopWidgets = new DesktopWidgetsWindow(primary.Monitor, _backdropSampler, _settings, isDark);
                 _desktopWidgets.SettingsUpdated += ApplyUpdatedSettings;
+                _desktopWidgets.PomodoroCompleted += () =>
+                {
+                    _dynamicIsland?.ShowStatusPulse("🍅", "番茄专注时间到", "休息片刻吧");
+                };
                 _desktopWidgets.Show();
             }
             else
@@ -1418,6 +1475,46 @@ public partial class App : Application
             try { _desktopWidgets.Close(); } catch { }
             _desktopWidgets = null;
             ScheduleMemoryTrim();
+        }
+
+        // Top Dynamic Island (0 bytes RAM when disabled)
+        if (_settings.EnableDynamicIsland && _backdropSampler is not null)
+        {
+            if (_dynamicIsland is null)
+            {
+                _dynamicIsland = new DynamicIslandWindow(primary.Monitor, _backdropSampler, _settings);
+                _dynamicIsland.FilesDroppedOnIsland += files =>
+                {
+                    var shelf = EnsureFileShelf();
+                    shelf?.AddExternalFiles(files);
+                    shelf?.ToggleOnMonitor(primary.Monitor);
+                };
+            }
+            else
+            {
+                _dynamicIsland.UpdateMonitor(primary.Monitor);
+                _dynamicIsland.ApplySettings(_settings);
+            }
+        }
+        else if (_dynamicIsland is not null)
+        {
+            try { _dynamicIsland.StopAndDispose(); _dynamicIsland.Close(); } catch { }
+            _dynamicIsland = null;
+        }
+
+        // StandBy Idle Screen Saver monitor (0% CPU when disabled)
+        if (_settings.EnableStandByScreenSaver)
+        {
+            if (_idleCheckTimer is null)
+            {
+                _idleCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+                _idleCheckTimer.Tick += (_, _) => CheckStandByIdle();
+            }
+            if (!_idleCheckTimer.IsEnabled) _idleCheckTimer.Start();
+        }
+        else
+        {
+            _idleCheckTimer?.Stop();
         }
 
         // Stage Manager (0 bytes RAM when disabled)
@@ -1519,6 +1616,131 @@ public partial class App : Application
         return (_shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells[0]).Monitor;
     }
 
+    private void HandleSpotlightClipboardPaste(nint targetHwnd, ClipboardEntry entry)
+    {
+        try
+        {
+            if (entry.Kind == ClipboardEntryKind.Image && entry.ImagePngBytes is { Length: > 0 } png)
+            {
+                using var ms = new MemoryStream(png, writable: false);
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.StreamSource = ms;
+                bmp.EndInit();
+                bmp.Freeze();
+                Clipboard.SetImage(bmp);
+            }
+            else if (!string.IsNullOrEmpty(entry.FullText))
+            {
+                Clipboard.SetDataObject(entry.FullText, true);
+            }
+        }
+        catch
+        {
+            return;
+        }
+
+        if (targetHwnd != 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(80).ConfigureAwait(false);
+                if (WindowTracker.ActivateWindow(targetHwnd))
+                {
+                    await Task.Delay(60).ConfigureAwait(false);
+                    _systemCommandDispatcher.Dispatch(targetHwnd, new MenuInvokeAction(MenuActionKind.KeyboardShortcut, Shortcut: "Ctrl+V"));
+                }
+            });
+        }
+    }
+
+    private void HandleWindowTileRequested(WindowTilePreset preset)
+    {
+        if (_cleanedUp || _shells.Count == 0 || !_settings.EnableWindowTiling) return;
+        nint fg = WindowTracker.GetCurrentForegroundHwnd();
+        if (fg == 0) return;
+
+        GetWindowThreadProcessId(fg, out uint pid);
+        if (pid == 0 || pid == (uint)Environment.ProcessId) return;
+
+        var mon = GetCursorMonitor();
+        int dockClearance = _settings.DockAutoHide == DockAutoHideMode.Off
+            ? (int)Math.Round((_settings.DockIconSize + 30) * mon.DpiScale)
+            : 0;
+        var snappedRect = WindowTilingService.ApplyTile(fg, mon, preset, dockClearance);
+        if (snappedRect.HasValue)
+        {
+            _snapOverlay ??= new SnapPreviewOverlayWindow();
+            _snapOverlay.FlashRect(snappedRect.Value, mon.DpiScale);
+        }
+    }
+
+    private void HandleQuickLookRequested(nint fgHwnd, bool isDesktop)
+    {
+        if (_cleanedUp || _shells.Count == 0 || !_settings.EnableQuickLook || _backdropSampler is null) return;
+
+        if (_quickLook is { IsVisible: true })
+        {
+            _quickLook.Dismiss();
+            return;
+        }
+
+        if (fgHwnd == 0) return;
+        string? selectedPath = ExplorerSelectionService.TryGetSelectedPathOnSta(fgHwnd, isDesktop);
+        if (string.IsNullOrWhiteSpace(selectedPath)) return;
+
+        _quickLook ??= new QuickLookWindow(_backdropSampler, _settings, ResolveIsDarkMode(_settings));
+        _quickLook.ShowPreview(selectedPath, GetCursorMonitor());
+    }
+
+    private void HandleDragShakeDetected(int screenPxX, int screenPxY)
+    {
+        if (_cleanedUp || _shells.Count == 0 || !_settings.EnableFileShelf) return;
+        var shelf = EnsureFileShelf();
+        shelf?.SummonNearPoint(screenPxX, screenPxY, GetCursorMonitor());
+    }
+
+    private FileShelfWindow? EnsureFileShelf()
+    {
+        if (_backdropSampler is null) return null;
+        _fileShelf ??= new FileShelfWindow(_backdropSampler, _settings, ResolveIsDarkMode(_settings));
+        return _fileShelf;
+    }
+
+    private void ToggleFileShelf(MonitorContext monitor)
+    {
+        var shelf = EnsureFileShelf();
+        shelf?.ToggleOnMonitor(monitor);
+    }
+
+    private void TogglePureDesktopIcons()
+    {
+        bool nowVisible = DesktopIconService.ToggleDesktopIcons();
+        _dynamicIsland?.ShowStatusPulse(nowVisible ? "🖥" : "✦", nowVisible ? "已显示桌面图标" : "纯净桌面已开启");
+    }
+
+    private void ShowStandByClock(MonitorContext monitor)
+    {
+        if (_cleanedUp) return;
+        _standByClock ??= new StandByClockWindow();
+        _standByClock.ShowOnMonitor(monitor);
+    }
+
+    private void CheckStandByIdle()
+    {
+        if (_cleanedUp || !_settings.EnableStandByScreenSaver || _shells.Count == 0) return;
+        if (_standByClock is { IsVisible: true }) return;
+        if (_winKeyHook is { IsFullscreenActive: true }) return;
+
+        int thresholdMin = Math.Clamp(_settings.StandByIdleMinutes, 1, 120);
+        if (IdleMonitorService.GetIdleTime() >= TimeSpan.FromMinutes(thresholdMin))
+        {
+            var primary = _shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells[0];
+            ShowStandByClock(primary.Monitor);
+        }
+    }
+
     private void HandleSpotlightSystemCommand(string commandId)
     {
         switch (commandId)
@@ -1543,6 +1765,40 @@ public partial class App : Application
                 break;
             case "cmd:theme-system":
                 ApplyUpdatedSettings(_settings with { Theme = ThemeMode.System });
+                break;
+            case "cmd:tint-clear":
+                ApplyUpdatedSettings(_settings with { GlassTint = GlassTintStyle.Clear });
+                _dynamicIsland?.ShowStatusPulse("✦", "玻璃材质", "纯净透明");
+                break;
+            case "cmd:tint-tinted":
+                ApplyUpdatedSettings(_settings with { GlassTint = GlassTintStyle.Tinted });
+                _dynamicIsland?.ShowStatusPulse("✦", "玻璃材质", "壁纸自适应染色");
+                break;
+            case "cmd:tint-dark":
+                ApplyUpdatedSettings(_settings with { GlassTint = GlassTintStyle.Dark });
+                _dynamicIsland?.ShowStatusPulse("✦", "玻璃材质", "深邃磨砂");
+                break;
+            case "cmd:toggle-desktop-icons":
+                TogglePureDesktopIcons();
+                break;
+            case "cmd:standby-clock":
+                ShowStandByClock(GetCursorMonitor());
+                break;
+            case "cmd:file-shelf":
+                ToggleFileShelf(GetCursorMonitor());
+                break;
+            case "cmd:clipboard-clear":
+                _clipboardStore.Clear();
+                _dynamicIsland?.ShowStatusPulse("📋", "剪贴板历史已清空");
+                break;
+            case "cmd:tile-left":
+                HandleWindowTileRequested(WindowTilePreset.LeftHalf);
+                break;
+            case "cmd:tile-right":
+                HandleWindowTileRequested(WindowTilePreset.RightHalf);
+                break;
+            case "cmd:tile-center":
+                HandleWindowTileRequested(WindowTilePreset.Center);
                 break;
             case "cmd:empty-bin":
                 _recycleBinService?.Empty(0);
@@ -1580,7 +1836,8 @@ public partial class App : Application
                 CleanupSafe();
                 Shutdown(0);
             },
-            ExportDiagnosticsReport);
+            ExportDiagnosticsReport,
+            HandleSpotlightSystemCommand);
         _settingsWindow.Closed += (_, _) =>
         {
             _settingsWindow = null;
@@ -1682,6 +1939,8 @@ public partial class App : Application
         try { _foregroundReconcileTimer?.Stop(); } catch { }
         try { _indexRefreshTimer?.Stop(); } catch { }
         try { _dockDebounceTimer?.Stop(); } catch { }
+        try { _idleCheckTimer?.Stop(); } catch { }
+        try { _clipboardWatcher?.Dispose(); } catch { }
         try { _winKeyHook?.Dispose(); } catch { }
         try { _hotkeyManager?.Dispose(); } catch { }
         try { _toastWatcher?.Dispose(); } catch { }
@@ -1694,6 +1953,11 @@ public partial class App : Application
         try { _desktopWidgets?.Close(); } catch { }
         try { _stageManager?.Close(); } catch { }
         try { _appSwitcher?.Close(); } catch { }
+        try { _dynamicIsland?.StopAndDispose(); _dynamicIsland?.Close(); } catch { }
+        try { _fileShelf?.Close(); } catch { }
+        try { _quickLook?.Close(); } catch { }
+        try { _snapOverlay?.Close(); } catch { }
+        try { _standByClock?.Close(); } catch { }
         try { _menuCoordinator?.Dispose(); } catch { }
         // Wallpaper-Engine-safe shutdown sequence:
         // 1. Destroy our proxy Shell_TrayWnd FIRST so no app can message a dying proxy window.

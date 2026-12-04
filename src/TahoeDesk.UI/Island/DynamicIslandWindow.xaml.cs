@@ -1,0 +1,343 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using TahoeDesk.Core.Config;
+using TahoeDesk.Core.Shell;
+using TahoeDesk.Core.SystemControl;
+using TahoeDesk.UI.Glass;
+
+namespace TahoeDesk.UI.Island;
+
+/// <summary>
+/// Unified macOS Tahoe 26 Dynamic Island + Now Playing Lyrics/Spectrum Pill.
+/// Hidden at 0% idle CPU when no media is playing and no live status pulse is active.
+/// </summary>
+public partial class DynamicIslandWindow : Window
+{
+    private readonly MediaSessionService _mediaService = new();
+    private readonly AudioPeakMeterService _peakMeter = new();
+    private readonly DispatcherTimer _mediaPollTimer;
+    private readonly DispatcherTimer _spectrumTimer;
+    private readonly DispatcherTimer _collapseDelayTimer;
+    private readonly DispatcherTimer _statusPulseTimer;
+
+    private MonitorContext _monitor;
+    private MediaSessionInfo _currentMedia = MediaSessionInfo.Empty;
+    private byte[]? _lastArtBytes;
+    private bool _isExpanded;
+    private bool _statusPulseActive;
+    private bool _enabled = true;
+    private double _animPhase;
+
+    public DynamicIslandWindow(MonitorContext monitor, DxgiBackdropSampler sampler, GlassSettings settings)
+    {
+        InitializeComponent();
+        _monitor = monitor;
+        ExpandedGlass.AttachSampler(sampler);
+        ApplySettings(settings);
+
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            WindowInteropHelperEx.ApplyShellOverlayStyles(hwnd);
+        };
+
+        _mediaPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _mediaPollTimer.Tick += (_, _) => _ = PollMediaAsync();
+
+        _spectrumTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
+        _spectrumTimer.Tick += (_, _) => StepSpectrumBars();
+
+        _collapseDelayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(380) };
+        _collapseDelayTimer.Tick += (_, _) =>
+        {
+            _collapseDelayTimer.Stop();
+            if (!IsMouseOver) SetExpanded(false);
+        };
+
+        _statusPulseTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.4) };
+        _statusPulseTimer.Tick += (_, _) =>
+        {
+            _statusPulseTimer.Stop();
+            _statusPulseActive = false;
+            ReconcileVisibilityAndContent();
+        };
+
+        SizeChanged += (_, _) => PositionTopCenter();
+    }
+
+    public event Action<string[]>? FilesDroppedOnIsland;
+
+    public void ApplySettings(GlassSettings settings)
+    {
+        _enabled = settings.EnableDynamicIsland;
+        ExpandedGlass.OpacityPreset = settings.OpacityPreset;
+        ExpandedGlass.IsDarkMode = true;
+
+        if (!_enabled)
+        {
+            _mediaPollTimer.Stop();
+            _spectrumTimer.Stop();
+            if (IsVisible) Hide();
+        }
+        else if (!_mediaPollTimer.IsEnabled)
+        {
+            _mediaPollTimer.Start();
+            _ = PollMediaAsync();
+        }
+    }
+
+    public void UpdateMonitor(MonitorContext monitor)
+    {
+        _monitor = monitor;
+        PositionTopCenter();
+    }
+
+    public void ShowStatusPulse(string glyph, string title, string? subtitle = null)
+    {
+        if (!_enabled) return;
+
+        _statusPulseActive = true;
+        _statusPulseTimer.Stop();
+        _statusPulseTimer.Start();
+
+        MiniAlbumArt.Source = null;
+        MiniStatusGlyph.Text = glyph;
+        MiniStatusGlyph.Visibility = Visibility.Visible;
+        SpectrumPanel.Visibility = Visibility.Collapsed;
+        CompactText.Text = string.IsNullOrWhiteSpace(subtitle) ? title : $"{title} · {subtitle}";
+
+        if (!IsVisible)
+        {
+            SetExpanded(false);
+            PositionTopCenter();
+            Show();
+        }
+        else
+        {
+            PositionTopCenter();
+        }
+        WindowInteropHelperEx.EnsureTopmost(new WindowInteropHelper(this).Handle);
+    }
+
+    public void StopAndDispose()
+    {
+        _mediaPollTimer.Stop();
+        _spectrumTimer.Stop();
+        _collapseDelayTimer.Stop();
+        _statusPulseTimer.Stop();
+        if (IsVisible) Hide();
+        ExpandedGlass.Dispose();
+    }
+
+    private async Task PollMediaAsync()
+    {
+        if (!_enabled) return;
+        var info = await _mediaService.GetCurrentMediaAsync().ConfigureAwait(false);
+        await Dispatcher.InvokeAsync(() =>
+        {
+            _currentMedia = info;
+            if (!_statusPulseActive)
+            {
+                ReconcileVisibilityAndContent();
+            }
+        });
+    }
+
+    private void ReconcileVisibilityAndContent()
+    {
+        if (!_enabled)
+        {
+            _spectrumTimer.Stop();
+            if (IsVisible) Hide();
+            return;
+        }
+
+        if (_statusPulseActive) return;
+
+        bool hasActiveMedia = _currentMedia.HasMedia && _currentMedia.IsPlaying;
+        if (!hasActiveMedia && !_isExpanded)
+        {
+            _spectrumTimer.Stop();
+            if (IsVisible) Hide();
+            return;
+        }
+
+        if (_currentMedia.HasMedia)
+        {
+            string line = string.IsNullOrWhiteSpace(_currentMedia.Artist)
+                ? _currentMedia.Title
+                : $"{_currentMedia.Title} · {_currentMedia.Artist}";
+            CompactText.Text = line;
+            ExpandedTitle.Text = _currentMedia.Title;
+            ExpandedSubtitle.Text = string.IsNullOrWhiteSpace(_currentMedia.Artist) ? "正在播放" : _currentMedia.Artist;
+            PlayPauseBtn.Content = _currentMedia.IsPlaying ? "⏸" : "▶";
+            MediaControlsPanel.Visibility = Visibility.Visible;
+
+            UpdateAlbumArt(_currentMedia.ThumbnailBytes);
+            SpectrumPanel.Visibility = _currentMedia.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
+
+            if (_currentMedia.IsPlaying)
+            {
+                if (!_spectrumTimer.IsEnabled) _spectrumTimer.Start();
+            }
+            else
+            {
+                _spectrumTimer.Stop();
+            }
+
+            if (!IsVisible)
+            {
+                PositionTopCenter();
+                Show();
+            }
+            else
+            {
+                PositionTopCenter();
+            }
+        }
+    }
+
+    private void UpdateAlbumArt(byte[]? bytes)
+    {
+        if (bytes is null || bytes.Length == 0)
+        {
+            _lastArtBytes = null;
+            MiniAlbumArt.Source = null;
+            ExpandedAlbumArt.Source = null;
+            MiniStatusGlyph.Text = "♪";
+            MiniStatusGlyph.Visibility = Visibility.Visible;
+            ExpandedArtFallback.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (_lastArtBytes is not null && _lastArtBytes.Length == bytes.Length && _lastArtBytes.AsSpan().SequenceEqual(bytes))
+        {
+            return;
+        }
+
+        _lastArtBytes = bytes;
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = 128;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+
+            MiniAlbumArt.Source = bmp;
+            ExpandedAlbumArt.Source = bmp;
+            MiniStatusGlyph.Visibility = Visibility.Collapsed;
+            ExpandedArtFallback.Visibility = Visibility.Collapsed;
+        }
+        catch { }
+    }
+
+    private void StepSpectrumBars()
+    {
+        if (!IsVisible || _isExpanded || !_currentMedia.IsPlaying) return;
+        _animPhase += 0.42;
+        float peak = _peakMeter.GetPeakLevel();
+        double amp = Math.Clamp(0.28 + peak * 1.15, 0.22, 1.0);
+
+        Bar0.Height = 3 + 9 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.1));
+        Bar1.Height = 3 + 9 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.5 + 1.1));
+        Bar2.Height = 3 + 9 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.3 + 2.4));
+        Bar3.Height = 3 + 9 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.7 + 0.6));
+    }
+
+    private void SetExpanded(bool expanded)
+    {
+        if (_isExpanded == expanded) return;
+        _isExpanded = expanded;
+        CompactPill.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+        ExpandedCard.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        Dispatcher.InvokeAsync(PositionTopCenter, DispatcherPriority.Loaded);
+    }
+
+    private void PositionTopCenter()
+    {
+        double scale = Math.Max(0.5, _monitor.DpiScale);
+        double monL = _monitor.Bounds.Left / scale;
+        double monT = _monitor.Bounds.Top / scale;
+        double w = ActualWidth > 10 ? ActualWidth : (_isExpanded ? 356 : 190);
+        Left = monL + (_monitor.WidthDip - w) * 0.5;
+        Top = _isExpanded ? monT + 2 : monT + 2;
+    }
+
+    private void OnIslandMouseEnter(object sender, MouseEventArgs e)
+    {
+        _collapseDelayTimer.Stop();
+        if (_currentMedia.HasMedia)
+        {
+            SetExpanded(true);
+        }
+    }
+
+    private void OnIslandMouseLeave(object sender, MouseEventArgs e)
+    {
+        _collapseDelayTimer.Stop();
+        _collapseDelayTimer.Start();
+    }
+
+    private void OnCompactPillClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_currentMedia.HasMedia)
+        {
+            SetExpanded(!_isExpanded);
+        }
+    }
+
+    private async void OnPrevClick(object sender, RoutedEventArgs e)
+    {
+        await _mediaService.PreviousTrackAsync();
+        await Task.Delay(250);
+        await PollMediaAsync();
+    }
+
+    private async void OnPlayPauseClick(object sender, RoutedEventArgs e)
+    {
+        await _mediaService.TogglePlayPauseAsync();
+        await Task.Delay(250);
+        await PollMediaAsync();
+    }
+
+    private async void OnNextClick(object sender, RoutedEventArgs e)
+    {
+        await _mediaService.NextTrackAsync();
+        await Task.Delay(250);
+        await PollMediaAsync();
+    }
+
+    private void OnIslandDragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.Copy;
+            SetExpanded(true);
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+        e.Handled = true;
+    }
+
+    private void OnIslandDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
+        {
+            FilesDroppedOnIsland?.Invoke(files);
+        }
+    }
+}

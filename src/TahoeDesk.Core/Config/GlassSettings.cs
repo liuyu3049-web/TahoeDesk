@@ -16,6 +16,13 @@ public enum GlassOpacityPreset
     Frosted
 }
 
+public enum GlassTintStyle
+{
+    Clear,
+    Tinted,
+    Dark
+}
+
 public enum DockAutoHideMode
 {
     Off,
@@ -30,7 +37,10 @@ public enum HotCornerAction
     ShowDesktop,
     Launchpad,
     LockScreen,
-    NotificationCenter
+    NotificationCenter,
+    StandByClock,
+    FileShelf,
+    ToggleDesktopIcons
 }
 
 public sealed record GlassSettings
@@ -38,8 +48,16 @@ public sealed record GlassSettings
     public int SettingsSchemaVersion { get; init; } = 1;
     public ThemeMode Theme { get; init; } = ThemeMode.System;
     public GlassOpacityPreset OpacityPreset { get; init; } = GlassOpacityPreset.Clear;
+    public GlassTintStyle GlassTint { get; init; } = GlassTintStyle.Clear;
     public bool ShowMenuBarBackground { get; init; } = false;
     public bool ShowMenuBarWifiIcon { get; init; } = false;
+    public bool EnableDynamicIsland { get; init; } = true;
+    public bool EnableClipboardHistory { get; init; } = true;
+    public bool EnableFileShelf { get; init; } = true;
+    public bool EnableWindowTiling { get; init; } = true;
+    public bool EnableQuickLook { get; init; } = true;
+    public bool EnableStandByScreenSaver { get; init; } = false;
+    public int StandByIdleMinutes { get; init; } = 5;
     public int DockIconSize { get; init; } = 52;
     public bool DockMagnificationEnabled { get; init; } = true;
     public double DockMagnificationScale { get; init; } = 1.6;
@@ -55,6 +73,10 @@ public sealed record GlassSettings
     public bool WidgetClockEnabled { get; init; } = true;
     public bool WidgetSystemMonitorEnabled { get; init; } = true;
     public bool WidgetNotesEnabled { get; init; } = true;
+    public bool WidgetNowPlayingEnabled { get; init; } = false;
+    public bool WidgetTodoEnabled { get; init; } = false;
+    public bool WidgetPomodoroEnabled { get; init; } = false;
+    public bool WidgetWeatherEnabled { get; init; } = false;
     public string DesktopNotesText { get; init; } = string.Empty;
     public double WidgetLeftRatio { get; init; } = 0.025;
     public double WidgetTopRatio { get; init; } = 0.06;
@@ -74,5 +96,5 @@ public sealed record GlassSettings
     public IReadOnlyList<string> PinnedTrayIconKeys { get; init; } = [];
     public IReadOnlyList<string> OverflowTrayOrderKeys { get; init; } = [];
 
-    public static GlassSettings Default => new() { SettingsSchemaVersion = 4 };
+    public static GlassSettings Default => new() { SettingsSchemaVersion = 5 };
 }

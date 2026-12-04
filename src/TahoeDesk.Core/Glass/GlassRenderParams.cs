@@ -9,7 +9,11 @@ public readonly record struct GlassRenderParams(
     float BlurRadius,
     float TintAlpha,
     float SpecularStrength,
-    bool IsDarkMode)
+    bool IsDarkMode,
+    float CustomTintR = 0f,
+    float CustomTintG = 0f,
+    float CustomTintB = 0f,
+    float CustomTintWeight = 0f)
 {
     public static GlassRenderParams FromPreset(
         GlassOpacityPreset preset,

@@ -25,6 +25,7 @@ public partial class QuickSettingsWindow : Window
     private readonly Action<GlassSettings> _onUpdated;
     private readonly Action _onRestoreAndExit;
     private readonly Func<string?>? _onExportDiagnostics;
+    private readonly Action<string>? _onQuickCommand;
     private GlassSettings _current;
     private bool _isDarkMode;
     private nint _selfHwnd;
@@ -36,7 +37,8 @@ public partial class QuickSettingsWindow : Window
         bool isDarkMode,
         Action<GlassSettings> onUpdated,
         Action onRestoreAndExit,
-        Func<string?>? onExportDiagnostics = null)
+        Func<string?>? onExportDiagnostics = null,
+        Action<string>? onQuickCommand = null)
     {
         _ = sampler;
         InitializeComponent();
@@ -45,13 +47,22 @@ public partial class QuickSettingsWindow : Window
         _onUpdated = onUpdated;
         _onRestoreAndExit = onRestoreAndExit;
         _onExportDiagnostics = onExportDiagnostics;
+        _onQuickCommand = onQuickCommand;
 
         ApplyWindowTheme(isDarkMode);
 
         SelectComboByTag(ThemeCombo, settings.Theme.ToString());
         SelectComboByTag(OpacityCombo, settings.OpacityPreset.ToString());
+        SelectComboByTag(GlassTintCombo, settings.GlassTint.ToString());
         SelectComboByTag(AutoHideCombo, settings.DockAutoHide.ToString());
         MenuBarBgCheck.IsChecked = settings.ShowMenuBarBackground;
+        DynamicIslandCheck.IsChecked = settings.EnableDynamicIsland;
+        ClipboardHistoryCheck.IsChecked = settings.EnableClipboardHistory;
+        FileShelfCheck.IsChecked = settings.EnableFileShelf;
+        WindowTilingCheck.IsChecked = settings.EnableWindowTiling;
+        QuickLookCheck.IsChecked = settings.EnableQuickLook;
+        StandByCheck.IsChecked = settings.EnableStandByScreenSaver;
+        SelectComboByTag(StandByMinutesCombo, settings.StandByIdleMinutes.ToString());
         IconSizeSlider.Value = settings.DockIconSize;
         MagnificationCheck.IsChecked = settings.DockMagnificationEnabled;
         MagScaleSlider.Value = settings.DockMagnificationScale;
@@ -65,6 +76,10 @@ public partial class QuickSettingsWindow : Window
         WidgetClockCheck.IsChecked = settings.WidgetClockEnabled;
         WidgetSystemCheck.IsChecked = settings.WidgetSystemMonitorEnabled;
         WidgetNotesCheck.IsChecked = settings.WidgetNotesEnabled;
+        WidgetNowPlayingCheck.IsChecked = settings.WidgetNowPlayingEnabled;
+        WidgetTodoCheck.IsChecked = settings.WidgetTodoEnabled;
+        WidgetPomodoroCheck.IsChecked = settings.WidgetPomodoroEnabled;
+        WidgetWeatherCheck.IsChecked = settings.WidgetWeatherEnabled;
         StageManagerCheck.IsChecked = settings.EnableStageManager;
         MacAppSwitcherCheck.IsChecked = settings.EnableMacAppSwitcher;
         SelectComboByTag(HotCornerTLCombo, settings.HotCornerTopLeft.ToString());
@@ -169,6 +184,8 @@ public partial class QuickSettingsWindow : Window
 
         var theme = Enum.TryParse<ThemeMode>((ThemeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var t) ? t : _current.Theme;
         var opacity = Enum.TryParse<GlassOpacityPreset>((OpacityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var o) ? o : _current.OpacityPreset;
+        var glassTint = Enum.TryParse<GlassTintStyle>((GlassTintCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var gt) ? gt : _current.GlassTint;
+        int standByMin = int.TryParse((StandByMinutesCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int sm) ? sm : _current.StandByIdleMinutes;
         var autoHide = Enum.TryParse<DockAutoHideMode>((AutoHideCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var a) ? a : _current.DockAutoHide;
         int lpCols = int.TryParse((LaunchpadColsCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int c) ? c : _current.LaunchpadColumns;
         int lpRows = int.TryParse((LaunchpadRowsCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int r) ? r : _current.LaunchpadRows;
@@ -183,7 +200,15 @@ public partial class QuickSettingsWindow : Window
         {
             Theme = theme,
             OpacityPreset = opacity,
+            GlassTint = glassTint,
             ShowMenuBarBackground = MenuBarBgCheck.IsChecked == true,
+            EnableDynamicIsland = DynamicIslandCheck.IsChecked == true,
+            EnableClipboardHistory = ClipboardHistoryCheck.IsChecked == true,
+            EnableFileShelf = FileShelfCheck.IsChecked == true,
+            EnableWindowTiling = WindowTilingCheck.IsChecked == true,
+            EnableQuickLook = QuickLookCheck.IsChecked == true,
+            EnableStandByScreenSaver = StandByCheck.IsChecked == true,
+            StandByIdleMinutes = standByMin,
             DockIconSize = (int)Math.Round(IconSizeSlider.Value),
             DockMagnificationEnabled = MagnificationCheck.IsChecked == true,
             DockMagnificationScale = Math.Round(MagScaleSlider.Value, 2),
@@ -198,6 +223,10 @@ public partial class QuickSettingsWindow : Window
             WidgetClockEnabled = WidgetClockCheck.IsChecked == true,
             WidgetSystemMonitorEnabled = WidgetSystemCheck.IsChecked == true,
             WidgetNotesEnabled = WidgetNotesCheck.IsChecked == true,
+            WidgetNowPlayingEnabled = WidgetNowPlayingCheck.IsChecked == true,
+            WidgetTodoEnabled = WidgetTodoCheck.IsChecked == true,
+            WidgetPomodoroEnabled = WidgetPomodoroCheck.IsChecked == true,
+            WidgetWeatherEnabled = WidgetWeatherCheck.IsChecked == true,
             EnableStageManager = StageManagerCheck.IsChecked == true,
             EnableMacAppSwitcher = MacAppSwitcherCheck.IsChecked == true,
             HotCornerTopLeft = hcTL,
@@ -243,6 +272,12 @@ public partial class QuickSettingsWindow : Window
             DiagStatusText.Text = "导出失败，请重试";
         }
     }
+
+    private void OnToggleDesktopIconsClick(object sender, RoutedEventArgs e)
+        => _onQuickCommand?.Invoke("cmd:toggle-desktop-icons");
+
+    private void OnPreviewStandByClick(object sender, RoutedEventArgs e)
+        => _onQuickCommand?.Invoke("cmd:standby-clock");
 
     private void OnRestoreAndExitClick(object sender, RoutedEventArgs e)
     {

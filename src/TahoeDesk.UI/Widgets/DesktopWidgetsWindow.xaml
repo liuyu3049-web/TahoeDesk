@@ -181,7 +181,7 @@
         </Grid>
 
         <!-- Widget 3: Authentic Apple Notes Liquid Glass Card (Exact sdSquircle p=2.4 Clip Matching Glass Rim 1:1!) -->
-        <Grid x:Name="NotesCard" MinHeight="152">
+        <Grid x:Name="NotesCard" MinHeight="152" Margin="0,0,0,2">
             <glass:LiquidGlassSurface x:Name="NotesGlass"
                                       CornerRadius="22"
                                       ShadowPadding="10"
@@ -249,6 +249,115 @@
                              TextChanged="OnNotesTextChanged" />
                 </Grid>
             </Grid>
+        </Grid>
+
+        <!-- Widget 4: Now Playing Liquid Glass Music Card -->
+        <Grid x:Name="NowPlayingCard" Height="116" Margin="0,0,0,2" Visibility="Collapsed" Cursor="SizeAll" MouseLeftButtonDown="OnWidgetDragStart">
+            <glass:LiquidGlassSurface x:Name="NowPlayingGlass"
+                                      CornerRadius="22"
+                                      ShadowPadding="10"
+                                      IsClippedBackdrop="False"
+                                      BackdropSampleMode="DockBackdrop" />
+            <DockPanel Margin="22,18,22,18" LastChildFill="True">
+                <Border DockPanel.Dock="Left" Width="56" Height="56" CornerRadius="12" ClipToBounds="True" Background="{DynamicResource WgInnerPillBrush}" Margin="0,0,12,0" VerticalAlignment="Center">
+                    <Grid>
+                        <TextBlock x:Name="WgMediaFallbackGlyph" Text="♫" FontSize="24" Foreground="{DynamicResource WgSubtleBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Image x:Name="WgMediaArt" Stretch="UniformToFill" />
+                    </Grid>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="WgMediaTitle" Text="暂无媒体播放" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource WgFgBrush}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="WgMediaArtist" Text="打开播放器自动同步" FontSize="11" Foreground="{DynamicResource WgSubtleBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,7" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="⏮" Width="28" Height="24" FontSize="11" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Margin="0,0,6,0" Click="OnWgMediaPrevClick" />
+                        <Button x:Name="WgMediaPlayBtn" Content="▶" Width="32" Height="24" FontSize="11.5" Background="#D80A84FF" Foreground="White" BorderThickness="0" Cursor="Hand" Margin="0,0,6,0" Click="OnWgMediaPlayPauseClick" />
+                        <Button Content="⏭" Width="28" Height="24" FontSize="11" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Click="OnWgMediaNextClick" />
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+        </Grid>
+
+        <!-- Widget 5: Interactive To-Do Checklist Card -->
+        <Grid x:Name="TodoCard" MinHeight="146" Margin="0,0,0,2" Visibility="Collapsed">
+            <glass:LiquidGlassSurface x:Name="TodoGlass"
+                                      CornerRadius="22"
+                                      ShadowPadding="10"
+                                      IsClippedBackdrop="False"
+                                      BackdropSampleMode="DockBackdrop" />
+            <StackPanel Margin="22,18,22,18">
+                <DockPanel Margin="0,0,0,8" Cursor="SizeAll" MouseLeftButtonDown="OnWidgetDragStart">
+                    <TextBlock Text="待办清单" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource WgFgBrush}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="TodoCountText" DockPanel.Dock="Right" HorizontalAlignment="Right" Text="0 项" FontSize="11" Foreground="{DynamicResource WgSubtleBrush}" VerticalAlignment="Center" />
+                </DockPanel>
+                <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto" Margin="0,0,0,8">
+                    <StackPanel x:Name="TodoItemsPanel" />
+                </ScrollViewer>
+                <Border CornerRadius="8" Background="{DynamicResource WgInnerPillBrush}" Padding="8,4">
+                    <Grid>
+                        <TextBlock x:Name="TodoInputPlaceholder" Text="+ 输入待办按回车添加…" FontSize="11.5" Foreground="{DynamicResource WgPlaceholderBrush}" VerticalAlignment="Center" IsHitTestVisible="False" />
+                        <TextBox x:Name="TodoInputBox"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 FontSize="11.5"
+                                 Foreground="{DynamicResource WgFgBrush}"
+                                 CaretBrush="{DynamicResource WgFgBrush}"
+                                 TextChanged="OnTodoInputChanged"
+                                 KeyDown="OnTodoInputKeyDown" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </Grid>
+
+        <!-- Widget 6: Pomodoro Focus Timer Card -->
+        <Grid x:Name="PomodoroCard" Height="134" Margin="0,0,0,2" Visibility="Collapsed" Cursor="SizeAll" MouseLeftButtonDown="OnWidgetDragStart">
+            <glass:LiquidGlassSurface x:Name="PomodoroGlass"
+                                      CornerRadius="22"
+                                      ShadowPadding="10"
+                                      IsClippedBackdrop="False"
+                                      BackdropSampleMode="DockBackdrop" />
+            <StackPanel Margin="22,17,22,17">
+                <DockPanel Margin="0,0,0,4">
+                    <TextBlock Text="番茄专注钟" FontSize="12" FontWeight="Bold" Foreground="#FFFF6B4A" VerticalAlignment="Center" />
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="25m" Padding="6,2" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Margin="0,0,4,0" Click="OnPomo25Click" />
+                        <Button Content="15m" Padding="6,2" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Margin="0,0,4,0" Click="OnPomo15Click" />
+                        <Button Content="5m" Padding="6,2" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Click="OnPomo5Click" />
+                    </StackPanel>
+                </DockPanel>
+                <DockPanel VerticalAlignment="Center" Margin="0,4,0,0">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="PomoStartBtn" Content="开始" Padding="12,5" FontSize="11.5" FontWeight="SemiBold" Background="#E0FF453A" Foreground="White" BorderThickness="0" Cursor="Hand" Margin="0,0,6,0" Click="OnPomoToggleClick" />
+                        <Button Content="重置" Padding="9,5" FontSize="11.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Click="OnPomoResetClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="PomoTimeText"
+                               Text="25:00"
+                               FontSize="34"
+                               FontWeight="SemiBold"
+                               FontFamily="SF Pro Display, Segoe UI Variable Display, Segoe UI"
+                               Foreground="{DynamicResource WgFgBrush}"
+                               Typography.NumeralAlignment="Tabular"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+            </StackPanel>
+        </Grid>
+
+        <!-- Widget 7: Minimalist Weather Card -->
+        <Grid x:Name="WeatherCard" Height="112" Visibility="Collapsed" Cursor="SizeAll" MouseLeftButtonDown="OnWidgetDragStart">
+            <glass:LiquidGlassSurface x:Name="WeatherGlass"
+                                      CornerRadius="22"
+                                      ShadowPadding="10"
+                                      IsClippedBackdrop="False"
+                                      BackdropSampleMode="DockBackdrop" />
+            <DockPanel Margin="22,18,22,18" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <TextBlock x:Name="WeatherEmojiText" Text="☀" FontSize="28" HorizontalAlignment="Right" />
+                    <TextBlock x:Name="WeatherDescText" Text="获取天气中…" FontSize="11.5" Foreground="{DynamicResource WgSubtleBrush}" HorizontalAlignment="Right" Margin="0,2,0,0" />
+                </StackPanel>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="WeatherCityText" Text="本地天气" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource WgSubtleBrush}" />
+                    <TextBlock x:Name="WeatherTempText" Text="--°" FontSize="36" FontWeight="SemiBold" FontFamily="SF Pro Display, Segoe UI Variable Display, Segoe UI" Foreground="{DynamicResource WgFgBrush}" Margin="0,-4,0,0" Typography.NumeralAlignment="Tabular" />
+                </StackPanel>
+            </DockPanel>
         </Grid>
     </StackPanel>
 </Window>

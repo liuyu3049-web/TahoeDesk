@@ -17,6 +17,7 @@ cbuffer GlassConstants : register(b0)
     float ActiveBoxWidthPx;   // >0 = GPU-animated capsule width inside fixed full-width surface (zero resize!)
     float SampleMode;         // 0 = direct behind, 1 = reflect strip above (Dock), 2 = reflect strip below (MenuBar)
     float2 _Pad;
+    float4 CustomTint;        // rgb = adaptive wallpaper / dark tint color, a = blend weight (0 = neutral)
 };
 
 struct VSOut
@@ -147,6 +148,10 @@ float4 PSComposite(VSOut inp) : SV_Target
         float lumaFlat = dot(blurredFlat, float3(0.299, 0.587, 0.114));
         blurredFlat = lerp(float3(lumaFlat, lumaFlat, lumaFlat), blurredFlat, 1.14);
         float3 tintFlat = IsDarkMode > 0.5 ? float3(0.11, 0.12, 0.15) : float3(0.97, 0.98, 1.00);
+        if (CustomTint.a > 0.001)
+        {
+            tintFlat = lerp(tintFlat, CustomTint.rgb, saturate(CustomTint.a));
+        }
         float3 colFlat = lerp(blurredFlat, tintFlat, TintAlpha);
         return float4(saturate(colFlat), 1.0);
     }
@@ -206,6 +211,10 @@ float4 PSComposite(VSOut inp) : SV_Target
     blurred = lerp(float3(luma, luma, luma), blurred, 1.12);
 
     float3 tintCol = IsDarkMode > 0.5 ? float3(0.11, 0.12, 0.15) : float3(0.97, 0.98, 1.00);
+    if (CustomTint.a > 0.001)
+    {
+        tintCol = lerp(tintCol, CustomTint.rgb, saturate(CustomTint.a));
+    }
     float3 glassCol = lerp(blurred, tintCol, TintAlpha);
 
     if (CornerRadius > 0.5)
