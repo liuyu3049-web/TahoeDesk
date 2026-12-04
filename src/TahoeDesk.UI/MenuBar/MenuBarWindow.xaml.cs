@@ -607,14 +607,23 @@ public partial class MenuBarWindow : Window
         UIElement iconEl;
         if (item.IconBitmap is not null)
         {
-            var monoBmp = MenuBarMonochromeIconConverter.Convert(item.IconBitmap, _useDarkTopBarInk);
+            System.Windows.Media.Imaging.BitmapSource? hiRes = null;
+            if (item.IconBitmap.PixelWidth <= 24)
+            {
+                string? exePath = TrayProxyHost.TryResolveOwnerExePath(item.Record.Key.OwnerHwnd);
+                if (!string.IsNullOrWhiteSpace(exePath))
+                {
+                    hiRes = SharedIconCache.GetOrExtract(exePath, 64);
+                }
+            }
+            var monoBmp = MenuBarMonochromeIconConverter.Convert(item.IconBitmap, _useDarkTopBarInk, hiRes);
             var img = new Image
             {
                 Source = monoBmp,
                 Width = 14,
                 Height = 14,
                 Stretch = Stretch.Uniform,
-                Opacity = item.IsBlinkOffPhase ? 0.25 : 0.96,
+                Opacity = item.IsBlinkOffPhase ? 0.25 : 0.98,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };

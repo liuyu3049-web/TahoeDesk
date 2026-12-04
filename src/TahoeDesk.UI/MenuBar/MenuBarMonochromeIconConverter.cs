@@ -8,19 +8,24 @@ using System.Windows.Media.Imaging;
 namespace TahoeDesk.UI.MenuBar;
 
 /// <summary>
-/// Converts colorful Windows system-tray BitmapSources into uniform, authentic macOS Menu Bar
-/// monochrome template silhouettes (pure white on transparent/dark bars, crisp dark on light frosted bars).
-/// Automatically handles BOTH transparent-background silhouette icons (e.g. FlClash, Codex, Butterfly)
-/// AND solid-background square app tiles (e.g. WeChat, Antigravity, 中建通) by keying out the
-/// dominant tile background and preserving the crisp anti-aliased inner glyph!
+/// Converts colorful Windows system-tray BitmapSources into crisp, authentic macOS Menu Bar
+/// monochrome template silhouettes.
+/// Preserves internal negative-space details (e.g. WeChat's speech-bubble eyes &amp; crease,
+/// 中建通's interior lines, OpenAI's crisp spiral) and avoids blurry upscaling of small 16px HICONs.
 /// </summary>
 internal static class MenuBarMonochromeIconConverter
 {
     private static readonly Dictionary<(int SourceHash, bool UseDarkInk), BitmapSource> Cache = new();
 
-    public static BitmapSource Convert(BitmapSource source, bool useDarkInk)
+    public static BitmapSource Convert(BitmapSource source, bool useDarkInk, BitmapSource? highResFallback = null)
     {
-        var key = (RuntimeHelpers.GetHashCode(source), useDarkInk);
+        var effectiveSource = source;
+        if (highResFallback is not null && source.PixelWidth <= 24 && highResFallback.PixelWidth >= 32 && IsFilledTileBitmap(source))
+        {
+            effectiveSource = highResFallback;
+        }
+
+        var key = (RuntimeHelpers.GetHashCode(effectiveSource), useDarkInk);
         if (Cache.TryGetValue(key, out var cached))
         {
             return cached;
@@ -33,9 +38,9 @@ internal static class MenuBarMonochromeIconConverter
 
         try
         {
-            var bgra = source.Format == PixelFormats.Bgra32
-                ? source
-                : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+            var bgra = effectiveSource.Format == PixelFormats.Bgra32
+                ? effectiveSource
+                : new FormatConvertedBitmap(effectiveSource, PixelFormats.Bgra32, null, 0);
 
             int w = bgra.PixelWidth;
             int h = bgra.PixelHeight;
@@ -82,30 +87,61 @@ internal static class MenuBarMonochromeIconConverter
             bool usedGlyphExtraction = false;
 
             // Filled square/rounded-square app tiles (e.g. WeChat green tile, Antigravity white tile, 中建通 blue tile):
-            // detect dominant tile background color along inner perimeter and extract the contrasting inner glyph!
+            // key out the tile background while preserving interior negative space (eyes, gaps, outlines)!
             if (fillRatio >= 0.72 && bbW >= 8 && bbH >= 8)
             {
                 var (hasBg, bgR, bgG, bgB) = EstimateTileBackgroundColor(pixels, stride, minX, maxX, minY, maxY);
                 if (hasBg)
                 {
+                    double bgLuma = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+                    bool isLightTile = bgLuma >= 205.0; // e.g. Antigravity white tile
                     int glyphPixels = 0;
+
                     for (int i = 0; i < pixels.Length; i += 4)
                     {
                         byte a = pixels[i + 3];
-                        if (a < 8) continue;
+                        if (a < 16) continue;
 
-                        int db = pixels[i] - bgB;
-                        int dg = pixels[i + 1] - bgG;
-                        int dr = pixels[i + 2] - bgR;
+                        byte pb = pixels[i];
+                        byte pg = pixels[i + 1];
+                        byte pr = pixels[i + 2];
+                        double luma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+
+                        double db = pb - bgB;
+                        double dg = pg - bgG;
+                        double dr = pr - bgR;
                         double dist = Math.Sqrt(dr * dr + dg * dg + db * db);
 
-                        if (dist > 34.0)
+                        double factor = 0.0;
+                        if (isLightTile)
                         {
-                            double t = Math.Clamp((dist - 34.0) / 56.0, 0.0, 1.0);
-                            // Smoothstep for silky anti-aliased glyph edges
-                            double factor = t * t * (3.0 - 2.0 * t);
-                            byte outA = (byte)Math.Clamp(Math.Round(a * factor), 0, 255);
-                            if (outA >= 48) glyphPixels++;
+                            // White/light tile -> extract darker/colored inner glyph (e.g. Antigravity A)
+                            if (dist > 48.0)
+                            {
+                                double t = Math.Clamp((dist - 48.0) / 58.0, 0.0, 1.0);
+                                factor = t * t * (3.0 - 2.0 * t);
+                            }
+                        }
+                        else
+                        {
+                            // Colored tile (WeChat green, 中建通 blue, WPS red) -> extract ONLY bright foreground glyph!
+                            // Keeping darker details (WeChat eyes & shadow crease between bubbles) transparent prevents white blobs!
+                            double lumaDelta = luma - bgLuma;
+                            if (lumaDelta > 22.0 && dist > 36.0)
+                            {
+                                double tLuma = Math.Clamp((lumaDelta - 22.0) / 52.0, 0.0, 1.0);
+                                double tDist = Math.Clamp((dist - 36.0) / 52.0, 0.0, 1.0);
+                                double t = Math.Min(tLuma, tDist);
+                                factor = t * t * (3.0 - 2.0 * t);
+                            }
+                        }
+
+                        if (factor > 0.01)
+                        {
+                            // Slight contrast boost so thin crisp strokes stay bright white
+                            double boosted = Math.Pow(factor, 0.78);
+                            byte outA = (byte)Math.Clamp(Math.Round(a * boosted), 0, 255);
+                            if (outA >= 64) glyphPixels++;
                             output[i] = (byte)(inkB * outA / 255);
                             output[i + 1] = (byte)(inkG * outA / 255);
                             output[i + 2] = (byte)(inkR * outA / 255);
@@ -113,8 +149,7 @@ internal static class MenuBarMonochromeIconConverter
                         }
                     }
 
-                    // Ensure we actually extracted a meaningful inner symbol (not a featureless solid dot)
-                    if (glyphPixels >= Math.Max(6, opaqueCount / 28))
+                    if (glyphPixels >= Math.Max(6, opaqueCount / 32))
                     {
                         usedGlyphExtraction = true;
                     }
@@ -123,28 +158,30 @@ internal static class MenuBarMonochromeIconConverter
 
             if (!usedGlyphExtraction)
             {
-                // Transparent-background silhouette icon: preserve original alpha mask in pure monochrome ink!
+                // Transparent-background silhouette icon (FlClash, Butterfly, OpenAI/Codex):
+                // boost thin anti-aliased strokes slightly (gamma 0.65) so delicate lines stay bright and crisp!
                 Array.Clear(output);
                 for (int i = 0; i < pixels.Length; i += 4)
                 {
                     byte a = pixels[i + 3];
-                    if (a == 0) continue;
-                    output[i] = (byte)(inkB * a / 255);
-                    output[i + 1] = (byte)(inkG * a / 255);
-                    output[i + 2] = (byte)(inkR * a / 255);
-                    output[i + 3] = a;
+                    if (a < 8) continue;
+                    byte crispA = (byte)Math.Clamp(Math.Round(Math.Pow(a / 255.0, 0.65) * 255.0), 0, 255);
+                    output[i] = (byte)(inkB * crispA / 255);
+                    output[i + 1] = (byte)(inkG * crispA / 255);
+                    output[i + 2] = (byte)(inkR * crispA / 255);
+                    output[i + 3] = crispA;
                 }
             }
 
-            // Tight-crop the final visible glyph into a centered normalized square so background-keyed
-            // tile icons (WeChat, 中建通, Antigravity) render at the EXACT same optical size as silhouette icons!
+            // Tight-crop ONLY when the extracted glyph sits inside excess empty margin,
+            // preserving clean aspect ratio and crisp 1px safety border without over-zooming tiny icons!
             int gMinX = w, gMaxX = -1, gMinY = h, gMaxY = -1;
             for (int y = 0; y < h; y++)
             {
                 int row = y * stride;
                 for (int x = 0; x < w; x++)
                 {
-                    if (output[row + x * 4 + 3] >= 36)
+                    if (output[row + x * 4 + 3] >= 48)
                     {
                         if (x < gMinX) gMinX = x;
                         if (x > gMaxX) gMaxX = x;
@@ -160,7 +197,7 @@ internal static class MenuBarMonochromeIconConverter
                 int gW = gMaxX - gMinX + 1;
                 int gH = gMaxY - gMinY + 1;
                 int side = Math.Max(gW, gH);
-                int outSize = side + 2; // 1px transparent safety margin for crisp bilinear filtering
+                int outSize = side + 2;
                 int outStride = outSize * 4;
                 var normalized = new byte[outStride * outSize];
                 int dstOffX = 1 + (side - gW) / 2;
@@ -193,10 +230,48 @@ internal static class MenuBarMonochromeIconConverter
         }
     }
 
+    private static bool IsFilledTileBitmap(BitmapSource source)
+    {
+        try
+        {
+            var bgra = source.Format == PixelFormats.Bgra32
+                ? source
+                : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+            int w = bgra.PixelWidth;
+            int h = bgra.PixelHeight;
+            if (w < 8 || h < 8) return false;
+            int stride = w * 4;
+            var pixels = new byte[stride * h];
+            bgra.CopyPixels(pixels, stride, 0);
+
+            int minX = w, maxX = -1, minY = h, maxY = -1, opaque = 0;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < w; x++)
+                {
+                    if (pixels[row + x * 4 + 3] >= 96)
+                    {
+                        opaque++;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            if (opaque == 0 || maxX < minX || maxY < minY) return false;
+            return (double)opaque / Math.Max(1, (maxX - minX + 1) * (maxY - minY + 1)) >= 0.72;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static (bool Found, byte R, byte G, byte B) EstimateTileBackgroundColor(
         byte[] pixels, int stride, int minX, int maxX, int minY, int maxY)
     {
-        // Bucket quantized RGB (4-bit per channel) along the inset perimeter ring of the bounding box
         var buckets = new Dictionary<int, (int Count, long SumR, long SumG, long SumB)>();
         int insetX = Math.Max(1, (maxX - minX) / 8);
         int insetY = Math.Max(1, (maxY - minY) / 8);

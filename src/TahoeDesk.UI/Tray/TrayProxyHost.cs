@@ -204,7 +204,7 @@ public sealed class TrayProxyHost : IDisposable
         return true;
     }
 
-    private static string? TryResolveOwnerExePath(nint ownerHwnd)
+    internal static string? TryResolveOwnerExePath(nint ownerHwnd)
     {
         if (ownerHwnd == 0 || !IsWindow(ownerHwnd)) return null;
         GetWindowThreadProcessId(ownerHwnd, out uint pid);
