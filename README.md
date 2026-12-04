@@ -71,7 +71,7 @@ dotnet build TahoeDesk.sln -c Release
 # 2. 运行单元测试
 dotnet test tests/TahoeDesk.Core.Tests -c Release --no-build
 
-# 3. 打包绿色便携版 ZIP（输出到 dist/TahoeDesk-v1.1.0-win-x64-portable.zip）
+# 3. 打包绿色便携版 ZIP（输出到 dist/TahoeDesk-v1.1.1-win-x64-portable.zip）
 .\scripts\build-portable.ps1
 
 # 可选：打包免装 .NET 运行时的独立版本
