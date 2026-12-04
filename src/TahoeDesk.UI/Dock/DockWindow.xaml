@@ -90,8 +90,8 @@
                             <TextBlock x:Name="InlineTooltipText"
                                        Foreground="#F214161C"
                                        FontSize="12"
-                                       FontWeight="Medium"
-                                       FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
+                                       FontWeight="Normal"
+                                       FontFamily="SF Pro Text, SF Pro, PingFang SC, Segoe UI, Microsoft YaHei UI"
                                        TextOptions.TextFormattingMode="Display"
                                        TextOptions.TextRenderingMode="Grayscale"
                                        HorizontalAlignment="Center" />

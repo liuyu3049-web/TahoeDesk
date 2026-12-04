@@ -139,7 +139,7 @@
                                     </Border.RenderTransform>
                                 </Border>
                                 <TextBlock x:Name="BatteryPercentText"
-                                           FontFamily="Segoe UI"
+                                           FontFamily="SF Pro Text, SF Pro, Segoe UI"
                                            FontSize="9.5"
                                            FontWeight="Bold"
                                            Foreground="#FF14161C"
@@ -219,7 +219,7 @@
                         Padding="8,0"
                         Click="OnClockClick">
                     <TextBlock Text="{Binding FormattedClock}"
-                               FontSize="12.5"
+                               FontSize="13"
                                FontWeight="Normal"
                                Typography.NumeralAlignment="Tabular"
                                VerticalAlignment="Center" />
