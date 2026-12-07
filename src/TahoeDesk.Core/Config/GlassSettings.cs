@@ -80,7 +80,6 @@ public sealed record GlassSettings
     public string DesktopNotesText { get; init; } = string.Empty;
     public double WidgetLeftRatio { get; init; } = 0.025;
     public double WidgetTopRatio { get; init; } = 0.06;
-    public bool EnableStageManager { get; init; } = false;
     public bool EnableMacAppSwitcher { get; init; } = false;
     public HotCornerAction HotCornerTopLeft { get; init; } = HotCornerAction.None;
     public HotCornerAction HotCornerTopRight { get; init; } = HotCornerAction.None;

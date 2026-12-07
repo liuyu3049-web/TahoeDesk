@@ -69,7 +69,6 @@ public partial class QuickSettingsWindow : Window
         WidgetTodoCheck.IsChecked = settings.WidgetTodoEnabled;
         WidgetPomodoroCheck.IsChecked = settings.WidgetPomodoroEnabled;
         WidgetWeatherCheck.IsChecked = settings.WidgetWeatherEnabled;
-        StageManagerCheck.IsChecked = settings.EnableStageManager;
         MacAppSwitcherCheck.IsChecked = settings.EnableMacAppSwitcher;
         SelectComboByTag(HotCornerTLCombo, settings.HotCornerTopLeft.ToString());
         SelectComboByTag(HotCornerTRCombo, settings.HotCornerTopRight.ToString());
@@ -190,7 +189,6 @@ public partial class QuickSettingsWindow : Window
             WidgetTodoEnabled = WidgetTodoCheck.IsChecked == true,
             WidgetPomodoroEnabled = WidgetPomodoroCheck.IsChecked == true,
             WidgetWeatherEnabled = WidgetWeatherCheck.IsChecked == true,
-            EnableStageManager = StageManagerCheck.IsChecked == true,
             EnableMacAppSwitcher = MacAppSwitcherCheck.IsChecked == true,
             HotCornerTopLeft = hcTL,
             HotCornerTopRight = hcTR,

@@ -393,13 +393,6 @@
                                 <CheckBox x:Name="WidgetWeatherCheck" Content="天气" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
                             </WrapPanel>
 
-                            <CheckBox x:Name="StageManagerCheck"
-                                      Content="启用台前调度 (Stage Manager 左侧窗口分组条)"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
                             <CheckBox x:Name="MacAppSwitcherCheck"
                                       Content="macOS 应用切换器（Alt+Tab，Q 关闭 / H 隐藏）"
                                       Foreground="{DynamicResource SettingsFgBrush}"

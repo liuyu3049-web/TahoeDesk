@@ -20,10 +20,18 @@ namespace TahoeDesk.UI.Switcher;
 /// </summary>
 public partial class AppSwitcherWindow : Window
 {
+    private sealed record SwitcherAppGroup(
+        string GroupKey,
+        string AppName,
+        string ExecutablePath,
+        string PrimaryTitle,
+        IReadOnlyList<nint> WindowHandles,
+        bool IsFlashing);
+
     private const uint WM_CLOSE = 0x0010;
     private const int SW_MINIMIZE = 6;
 
-    private readonly List<StageAppGroup> _items = [];
+    private readonly List<SwitcherAppGroup> _items = [];
     private readonly List<Border> _tiles = [];
     private int _selectedIndex;
     private bool _isDarkMode = true;
@@ -69,7 +77,7 @@ public partial class AppSwitcherWindow : Window
     public void CommitSelection()
     {
         if (!IsVisible) return;
-        StageAppGroup? chosen = (_selectedIndex >= 0 && _selectedIndex < _items.Count) ? _items[_selectedIndex] : null;
+        SwitcherAppGroup? chosen = (_selectedIndex >= 0 && _selectedIndex < _items.Count) ? _items[_selectedIndex] : null;
         Hide();
         if (chosen is not null && chosen.WindowHandles.Count > 0)
         {
@@ -115,7 +123,7 @@ public partial class AppSwitcherWindow : Window
 
         foreach (var w in windows)
         {
-            string key = StageManagerCoordinator.ResolveGroupKey(w);
+            string key = ResolveGroupKey(w);
             if (!seen.TryGetValue(key, out var list))
             {
                 list = [];
@@ -130,7 +138,7 @@ public partial class AppSwitcherWindow : Window
             var wins = seen[key];
             var lead = wins[0];
             string appName = string.IsNullOrWhiteSpace(lead.AppDisplayName) ? lead.Title : lead.AppDisplayName;
-            _items.Add(new StageAppGroup(
+            _items.Add(new SwitcherAppGroup(
                 key,
                 appName,
                 lead.ExecutablePath,
@@ -138,6 +146,13 @@ public partial class AppSwitcherWindow : Window
                 wins.Select(x => x.Hwnd).ToList(),
                 wins.Any(x => x.IsFlashing)));
         }
+    }
+
+    private static string ResolveGroupKey(WindowInfo win)
+    {
+        if (!string.IsNullOrWhiteSpace(win.ExecutablePath)) return win.ExecutablePath.Trim();
+        if (!string.IsNullOrWhiteSpace(win.AppDisplayName)) return win.AppDisplayName.Trim();
+        return $"hwnd:{win.Hwnd}";
     }
 
     private void RebuildVisuals()

@@ -28,7 +28,6 @@ using TahoeDesk.UI.Settings;
 using TahoeDesk.UI.Shelf;
 using TahoeDesk.UI.Shell;
 using TahoeDesk.UI.Spotlight;
-using TahoeDesk.UI.StageManager;
 using TahoeDesk.UI.StandBy;
 using TahoeDesk.UI.Switcher;
 using TahoeDesk.UI.Tray;
@@ -66,7 +65,6 @@ public partial class App : Application
     private NotificationCenterWindow? _notificationCenter;
     private VolumeHudWindow? _volumeHud;
     private DesktopWidgetsWindow? _desktopWidgets;
-    private StageManagerWindow? _stageManager;
     private AppSwitcherWindow? _appSwitcher;
     private DynamicIslandWindow? _dynamicIsland;
     private FileShelfWindow? _fileShelf;
@@ -77,7 +75,6 @@ public partial class App : Application
     private readonly ClipboardHistoryStore _clipboardStore = new(maxItems: 50);
     private readonly NotificationHistoryStore _notificationHistory = new(maxItems: 40);
     private readonly AudioControlService _wheelAudioService = new();
-    private readonly List<string> _stageMruGroups = [];
     private readonly MenuCommandDispatcher _systemCommandDispatcher = new();
     private readonly NotificationCooldownTracker _notificationCooldown = new(cooldownMs: 8000);
     private IReadOnlyList<InstalledAppEntry> _cachedApps = [];
@@ -759,22 +756,6 @@ public partial class App : Application
         _lastForegroundHwnd = fg.Hwnd;
         _lastForegroundTitle = fg.WindowTitle;
 
-        if (fg.Hwnd != prevForeground && _stageManager is not null && _windowTracker is not null)
-        {
-            var snapshot = _windowTracker.GetTopLevelWindows();
-            if (prevForeground != 0)
-            {
-                var prevWin = snapshot.FirstOrDefault(w => w.Hwnd == prevForeground);
-                if (prevWin is not null)
-                {
-                    PromoteStageMruGroup(StageManagerCoordinator.ResolveGroupKey(prevWin));
-                }
-            }
-            List<string> mruSnap;
-            lock (_dockStateGate) mruSnap = _stageMruGroups.ToList();
-            _stageManager.UpdateWindows(snapshot, _lastForegroundHwnd, mruSnap);
-        }
-
         if (_taskbarController is not null && _taskbarNative is not null
             && !_taskbarController.IsTrayPeekActive && _taskbarNative.IsAnyNativeTaskbarVisible())
         {
@@ -843,12 +824,7 @@ public partial class App : Application
                     stableCopy = _stableRunningOrder.ToList();
                 }
 
-                if (settingsSnapshot.EnableStageManager)
-                {
-                    var aliveHwnds = new HashSet<nint>(windows.Select(w => w.Hwnd));
-                    _snapshotCache.Prune(aliveHwnds);
-                }
-                else if (settingsSnapshot.ShowMinimizedWindowsInDock)
+                if (settingsSnapshot.ShowMinimizedWindowsInDock)
                 {
                     var minimizedHwnds = new HashSet<nint>(windows.Where(w => w.IsMinimized).Select(w => w.Hwnd));
                     _snapshotCache.Prune(minimizedHwnds);
@@ -861,12 +837,6 @@ public partial class App : Application
             await Dispatcher.InvokeAsync(() =>
             {
                 foreach (var s in _shells) s.Dock.UpdateItems(items);
-                if (_stageManager is not null && _windowTracker is not null)
-                {
-                    List<string> mruSnap;
-                    lock (_dockStateGate) mruSnap = _stageMruGroups.ToList();
-                    _stageManager.UpdateWindows(_windowTracker.GetTopLevelWindows(), _lastForegroundHwnd, mruSnap);
-                }
             });
         }
         catch { }
@@ -1255,35 +1225,11 @@ public partial class App : Application
 
     private void OnWindowMinimizing(nint hwnd)
     {
-        if (hwnd != 0 && _windowTracker is not null)
-        {
-            var win = _windowTracker.GetTopLevelWindows().FirstOrDefault(w => w.Hwnd == hwnd);
-            if (win is not null)
-            {
-                PromoteStageMruGroup(StageManagerCoordinator.ResolveGroupKey(win));
-            }
-            if (_stageManager is not null)
-            {
-                ScheduleDockRefresh();
-            }
-        }
-
-        if (!_settings.ShowMinimizedWindowsInDock && !_settings.EnableStageManager) return;
-        var snap = WindowThumbnailCapturer.CaptureThumbnail(hwnd, targetWidth: 380, targetHeight: 380);
+        if (!_settings.ShowMinimizedWindowsInDock) return;
+        var snap = WindowThumbnailCapturer.CaptureThumbnail(hwnd);
         if (snap is not null)
         {
             _snapshotCache.Put(hwnd, snap);
-        }
-    }
-
-    private void PromoteStageMruGroup(string groupKey)
-    {
-        if (string.IsNullOrWhiteSpace(groupKey)) return;
-        lock (_dockStateGate)
-        {
-            _stageMruGroups.RemoveAll(k => string.Equals(k, groupKey, StringComparison.OrdinalIgnoreCase));
-            _stageMruGroups.Insert(0, groupKey);
-            if (_stageMruGroups.Count > 24) _stageMruGroups.RemoveRange(24, _stageMruGroups.Count - 24);
         }
     }
 
@@ -1521,31 +1467,6 @@ public partial class App : Application
         else
         {
             _idleCheckTimer?.Stop();
-        }
-
-        // Stage Manager (0 bytes RAM when disabled)
-        if (_settings.EnableStageManager)
-        {
-            if (_stageManager is null)
-            {
-                _stageManager = new StageManagerWindow(primary.Monitor, _backdropSampler, _settings.OpacityPreset, isDark, _snapshotCache);
-            }
-            else
-            {
-                _stageManager.UpdateMonitorAndTheme(primary.Monitor, _settings.OpacityPreset, isDark);
-            }
-            if (_windowTracker is not null)
-            {
-                List<string> mruSnap;
-                lock (_dockStateGate) mruSnap = _stageMruGroups.ToList();
-                _stageManager.UpdateWindows(_windowTracker.GetTopLevelWindows(), _lastForegroundHwnd, mruSnap);
-            }
-        }
-        else if (_stageManager is not null)
-        {
-            try { _stageManager.Close(); } catch { }
-            _stageManager = null;
-            ScheduleMemoryTrim();
         }
 
         // macOS App Switcher (close & free when disabled)
@@ -1963,7 +1884,6 @@ public partial class App : Application
         try { _notificationCenter?.Close(); } catch { }
         try { _volumeHud?.Close(); } catch { }
         try { _desktopWidgets?.Close(); } catch { }
-        try { _stageManager?.Close(); } catch { }
         try { _appSwitcher?.Close(); } catch { }
         try { _dynamicIsland?.StopAndDispose(); _dynamicIsland?.Close(); } catch { }
         try { _fileShelf?.Close(); } catch { }
