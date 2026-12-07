@@ -34,6 +34,8 @@ public sealed class ClipboardWatcher : IDisposable
         set => _enabled = value;
     }
 
+    public event Action? ImageCaptured;
+
     public void Start()
     {
         if (_disposed || _hwndSource is not null) return;
@@ -89,9 +91,9 @@ public sealed class ClipboardWatcher : IDisposable
                     BitmapSource opaque = new FormatConvertedBitmap(img, PixelFormats.Bgr32, null, 0);
                     opaque.Freeze();
                     BitmapSource toEncode = opaque;
-                    if (origW > 420 || origH > 420)
+                    if (origW > 280 || origH > 280)
                     {
-                        double scale = Math.Min(420.0 / origW, 420.0 / origH);
+                        double scale = Math.Min(280.0 / origW, 280.0 / origH);
                         var scaled = new TransformedBitmap(opaque, new ScaleTransform(scale, scale));
                         scaled.Freeze();
                         toEncode = scaled;
@@ -101,10 +103,11 @@ public sealed class ClipboardWatcher : IDisposable
                     var encoder = new PngBitmapEncoder();
                     encoder.Frames.Add(BitmapFrame.Create(toEncode));
                     encoder.Save(ms);
-                    if (ms.Length > 0 && ms.Length <= 768 * 1024)
+                    if (ms.Length > 0 && ms.Length <= 180 * 1024)
                     {
                         _store.AddImage(ms.ToArray(), origW, origH);
                     }
+                    ImageCaptured?.Invoke();
                 }
             }
         }

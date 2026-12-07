@@ -107,7 +107,6 @@ public partial class DockWindow : Window
         _previewHoverTimer.Tick += OnPreviewHoverTimerTick;
 
         CapsuleGlass.AttachSampler(sampler);
-        TooltipGlass.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
         UpdateCompactWindowBounds(360);
 
@@ -131,7 +130,6 @@ public partial class DockWindow : Window
             _previewWindow = null;
             CompositionTarget.Rendering -= OnRenderFrame;
             CapsuleGlass.Dispose();
-            TooltipGlass.Dispose();
         };
     }
 
@@ -168,8 +166,6 @@ public partial class DockWindow : Window
         _isDarkMode = isDarkMode;
         CapsuleGlass.OpacityPreset = settings.OpacityPreset;
         CapsuleGlass.IsDarkMode = isDarkMode;
-        TooltipGlass.OpacityPreset = settings.OpacityPreset;
-        TooltipGlass.IsDarkMode = isDarkMode;
         _contextMenu.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
         _folderStackPopup.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
         ApplyTooltipTheme(isDarkMode);
@@ -1115,22 +1111,11 @@ public partial class DockWindow : Window
         }
     }
 
-    private void OnTooltipPillSizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (e.NewSize.Width > 2 && e.NewSize.Height > 2)
-        {
-            TooltipGlassClip.Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height);
-        }
-    }
-
     private void ApplyTooltipTheme(bool isDarkMode)
     {
-        var pillTint = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0x28, 0x16, 0x18, 0x20) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-        var pillBorder = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0x5A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
+        WindowInteropHelperEx.ApplyUnifiedShellCard(InlineTooltipPill, isDarkMode);
         var pillFg = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF2, 0x12, 0x14, 0x1A));
-        var arrowFill = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0x8A, 0x22, 0x26, 0x30) : Color.FromArgb(0x8A, 0xEC, 0xEE, 0xEA));
-        InlineTooltipPill.Background = pillTint;
-        InlineTooltipPill.BorderBrush = pillBorder;
+        var arrowFill = CreateFrozenBrush(isDarkMode ? Color.FromArgb(0xD6, 0x1B, 0x1D, 0x28) : Color.FromArgb(0xE6, 0xEC, 0xF0, 0xF8));
         InlineTooltipText.Foreground = pillFg;
         InlineTooltipArrow.Fill = arrowFill;
     }
@@ -1371,7 +1356,6 @@ public partial class DockWindow : Window
             entries.Add(new(model.Title, OnClick: () => HandleItemClick(model)));
         }
 
-        _sampler.CaptureFreshFrameForMonitor(_monitor.Bounds);
         _contextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
         _contextMenu.PlacementTarget = anchor;
         _contextMenu.VerticalOffset = -8;

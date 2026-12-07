@@ -10,11 +10,23 @@ namespace TahoeDesk.Core.SystemControl;
 /// </summary>
 public sealed class MediaSessionService
 {
-    public async Task<MediaSessionInfo> GetCurrentMediaAsync()
+    private GlobalSystemMediaTransportControlsSessionManager? _cachedManager;
+
+    private async Task<GlobalSystemMediaTransportControlsSessionManager?> GetManagerAsync()
+    {
+        if (_cachedManager is not null) return _cachedManager;
+        _cachedManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().ConfigureAwait(false);
+        return _cachedManager;
+    }
+
+    public async Task<MediaSessionInfo> GetCurrentMediaAsync(
+        string? lastTitle = null,
+        string? lastArtist = null,
+        byte[]? previousThumbnail = null)
     {
         try
         {
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask().ConfigureAwait(false);
+            var manager = await GetManagerAsync().ConfigureAwait(false);
             var session = manager?.GetCurrentSession();
             if (session is null)
             {
@@ -25,8 +37,20 @@ public sealed class MediaSessionService
             var playback = session.GetPlaybackInfo();
             bool isPlaying = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
 
-            byte[]? thumbBytes = null;
-            if (props?.Thumbnail is not null)
+            string title = props?.Title?.Trim() ?? string.Empty;
+            string artist = props?.Artist?.Trim() ?? string.Empty;
+            if (string.IsNullOrEmpty(title) && string.IsNullOrEmpty(artist))
+            {
+                return MediaSessionInfo.Empty;
+            }
+
+            // Skip re-reading album art stream on every poll tick when track metadata hasn't changed!
+            bool sameTrack = !string.IsNullOrEmpty(lastTitle)
+                && string.Equals(title, lastTitle, StringComparison.Ordinal)
+                && string.Equals(artist, lastArtist ?? string.Empty, StringComparison.Ordinal);
+
+            byte[]? thumbBytes = sameTrack ? previousThumbnail : null;
+            if (!sameTrack && props?.Thumbnail is not null)
             {
                 try
                 {
@@ -42,17 +66,11 @@ public sealed class MediaSessionService
                 catch { }
             }
 
-            string title = props?.Title?.Trim() ?? string.Empty;
-            string artist = props?.Artist?.Trim() ?? string.Empty;
-            if (string.IsNullOrEmpty(title) && string.IsNullOrEmpty(artist))
-            {
-                return MediaSessionInfo.Empty;
-            }
-
             return new MediaSessionInfo(true, title, artist, isPlaying, thumbBytes);
         }
         catch
         {
+            _cachedManager = null;
             return MediaSessionInfo.Empty;
         }
     }
@@ -61,32 +79,32 @@ public sealed class MediaSessionService
     {
         try
         {
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            var manager = await GetManagerAsync().ConfigureAwait(false);
             var session = manager?.GetCurrentSession();
             return session is not null && await session.TryTogglePlayPauseAsync();
         }
-        catch { return false; }
+        catch { _cachedManager = null; return false; }
     }
 
     public async Task<bool> NextTrackAsync()
     {
         try
         {
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            var manager = await GetManagerAsync().ConfigureAwait(false);
             var session = manager?.GetCurrentSession();
             return session is not null && await session.TrySkipNextAsync();
         }
-        catch { return false; }
+        catch { _cachedManager = null; return false; }
     }
 
     public async Task<bool> PreviousTrackAsync()
     {
         try
         {
-            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            var manager = await GetManagerAsync().ConfigureAwait(false);
             var session = manager?.GetCurrentSession();
             return session is not null && await session.TrySkipPreviousAsync();
         }
-        catch { return false; }
+        catch { _cachedManager = null; return false; }
     }
 }

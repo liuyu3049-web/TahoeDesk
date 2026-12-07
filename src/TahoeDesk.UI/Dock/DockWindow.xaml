@@ -70,30 +70,21 @@
                 <StackPanel x:Name="InlineTooltip"
                             HorizontalAlignment="Center"
                             IsHitTestVisible="False">
-                    <Grid x:Name="InlineTooltipPillHost" SizeChanged="OnTooltipPillSizeChanged">
-                        <!-- Real GPU macOS Tahoe Liquid Glass pill backdrop (0% idle CPU when hidden!) -->
-                        <glass:LiquidGlassSurface x:Name="TooltipGlass"
-                                                  IsClippedBackdrop="True"
-                                                  BackdropSampleMode="DockBackdrop"
-                                                  IsHitTestVisible="False">
-                            <glass:LiquidGlassSurface.Clip>
-                                <RectangleGeometry x:Name="TooltipGlassClip" Rect="0,0,80,26" RadiusX="12" RadiusY="12" />
-                            </glass:LiquidGlassSurface.Clip>
-                        </glass:LiquidGlassSurface>
-
+                    <Grid x:Name="InlineTooltipPillHost">
                         <Border x:Name="InlineTooltipPill"
-                                Background="#2CFFFFFF"
-                                BorderBrush="#7EFFFFFF"
-                                BorderThickness="0.9"
-                                CornerRadius="12"
+                                BorderThickness="1"
+                                CornerRadius="10"
                                 Padding="11,4">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.26" Color="#000000" />
+                            </Border.Effect>
                             <TextBlock x:Name="InlineTooltipText"
                                        Foreground="#F214161C"
                                        FontSize="12"
                                        FontWeight="Normal"
                                        FontFamily="SF Pro Text, SF Pro, PingFang SC, Segoe UI, Microsoft YaHei UI"
                                        TextOptions.TextFormattingMode="Display"
-                                       TextOptions.TextRenderingMode="Grayscale"
+                                       TextOptions.TextRenderingMode="ClearType"
                                        HorizontalAlignment="Center" />
                         </Border>
                     </Grid>

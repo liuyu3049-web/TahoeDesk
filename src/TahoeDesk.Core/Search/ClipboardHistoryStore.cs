@@ -29,10 +29,12 @@ public sealed class ClipboardHistoryStore
     private readonly object _gate = new();
     private readonly List<ClipboardEntry> _items = [];
     private readonly int _maxItems;
+    private readonly int _maxImages;
 
-    public ClipboardHistoryStore(int maxItems = 50)
+    public ClipboardHistoryStore(int maxItems = 50, int maxImages = 10)
     {
         _maxItems = Math.Max(5, maxItems);
+        _maxImages = Math.Max(1, maxImages);
     }
 
     public event Action? Changed;
@@ -64,6 +66,22 @@ public sealed class ClipboardHistoryStore
         {
             _items.RemoveAll(e => e.Kind != ClipboardEntryKind.Image && string.Equals(e.FullText, normalized, StringComparison.Ordinal));
             _items.Insert(0, entry);
+
+            // Cap retained screenshot PNG blobs so heavy screenshot workflows never bloat RAM
+            int imgCount = 0;
+            for (int i = 0; i < _items.Count; i++)
+            {
+                if (_items[i].Kind == ClipboardEntryKind.Image)
+                {
+                    imgCount++;
+                    if (imgCount > _maxImages)
+                    {
+                        _items.RemoveAt(i);
+                        i--;
+                    }
+                }
+            }
+
             if (_items.Count > _maxItems)
             {
                 _items.RemoveRange(_maxItems, _items.Count - _maxItems);
@@ -98,6 +116,22 @@ public sealed class ClipboardHistoryStore
             }
 
             _items.Insert(0, entry);
+
+            // Cap retained screenshot PNG blobs so heavy screenshot workflows never bloat RAM
+            int imgCount = 0;
+            for (int i = 0; i < _items.Count; i++)
+            {
+                if (_items[i].Kind == ClipboardEntryKind.Image)
+                {
+                    imgCount++;
+                    if (imgCount > _maxImages)
+                    {
+                        _items.RemoveAt(i);
+                        i--;
+                    }
+                }
+            }
+
             if (_items.Count > _maxItems)
             {
                 _items.RemoveRange(_maxItems, _items.Count - _maxItems);

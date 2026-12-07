@@ -16,7 +16,7 @@ public sealed record CachedIconEntry(BitmapSource Bitmap, bool HasTransparentCor
 /// </summary>
 public static class SharedIconCache
 {
-    private const int MaxCachedIcons = 160;
+    private const int MaxCachedIcons = 96;
     private static readonly ConcurrentDictionary<string, CachedIconEntry?> Cache = new(StringComparer.OrdinalIgnoreCase);
 
     public static bool TryGetCached(string path, int sizePx, out BitmapSource? bitmap)

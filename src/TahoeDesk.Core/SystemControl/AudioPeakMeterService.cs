@@ -47,11 +47,21 @@ public sealed class AudioPeakMeterService
 
     public void ResetDevice()
     {
-        _meter = null;
+        if (_meter is not null)
+        {
+            try { Marshal.ReleaseComObject(_meter); } catch { }
+            _meter = null;
+        }
+        if (_enumerator is not null)
+        {
+            try { Marshal.ReleaseComObject(_enumerator); } catch { }
+            _enumerator = null;
+        }
     }
 
     private void BindDefaultDevice()
     {
+        IMMDevice? device = null;
         try
         {
             if (_enumerator is null)
@@ -62,7 +72,7 @@ public sealed class AudioPeakMeterService
             }
             if (_enumerator is null) return;
 
-            if (_enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia, out var device) == 0 && device is not null)
+            if (_enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia, out device) == 0 && device is not null)
             {
                 Guid iid = IID_IAudioMeterInformation;
                 if (device.Activate(ref iid, CLSCTX_ALL, nint.Zero, out var obj) == 0 && obj is IAudioMeterInformation meter)
@@ -74,6 +84,13 @@ public sealed class AudioPeakMeterService
         catch
         {
             _meter = null;
+        }
+        finally
+        {
+            if (device is not null)
+            {
+                try { Marshal.ReleaseComObject(device); } catch { }
+            }
         }
     }
 

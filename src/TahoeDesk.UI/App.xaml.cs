@@ -180,24 +180,10 @@ public partial class App : Application
         _winKeyHook = new LowLevelWinKeyHook { Enabled = _settings.InterceptWinKeyForLaunchpad };
         _hotkeyManager = new GlobalHotkeyManager();
 
-        _launchpadWindow = new LaunchpadWindow(_backdropSampler);
-        _launchpadWindow.ApplySettings(_settings, isDark);
-        _launchpadWindow.RescanRequested += () => _ = RefreshSearchAndLaunchpadIndexAsync();
-        _launchpadWindow.IsPinnedToDockCheck = path =>
-        {
-            string resolved = InstalledAppScanner.ResolveShortcutTargetOrSelf(path);
-            return _settings.PinnedAppPaths.Any(p =>
-                string.Equals(p, path, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(p, resolved, StringComparison.OrdinalIgnoreCase));
-        };
-        _launchpadWindow.PinToDockToggled += ToggleAppPinnedToDock;
+        // Lazy-initialize LaunchpadWindow & SpotlightWindow on first open so idle startup stays lean!
         _clipboardWatcher = new ClipboardWatcher(_clipboardStore) { Enabled = _settings.EnableClipboardHistory };
+        _clipboardWatcher.ImageCaptured += ScheduleMemoryTrim;
         _clipboardWatcher.Start();
-
-        _spotlightWindow = new SpotlightWindow(_backdropSampler, _settings, isDark);
-        _spotlightWindow.AttachClipboard(_clipboardStore, _clipboardWatcher);
-        _spotlightWindow.SystemCommandRequested += HandleSpotlightSystemCommand;
-        _spotlightWindow.ClipboardPasteRequested += HandleSpotlightClipboardPaste;
 
         var extractors = new IMenuExtractor[]
         {
@@ -1284,17 +1270,15 @@ public partial class App : Application
             if (!_startupMemoryTrimmed)
             {
                 _startupMemoryTrimmed = true;
-                // Pre-warm Page-1 Launchpad icons (~1.3 MB) BEFORE trimming cold startup buffers
-                // so Launchpad opens instantaneously on first click while steady-state RAM stays ~30-40 MB!
-                var prewarmTask = await Dispatcher.InvokeAsync(() => _launchpadWindow?.PrewarmPageOneIconsAsync() ?? Task.CompletedTask);
-                await prewarmTask;
-
+                // Two-stage post-startup working-set trim: first after index scan, second once Dock GPU & Dynamic Island settle
                 _ = Task.Run(async () =>
                 {
-                    await Task.Delay(1800);
+                    await Task.Delay(1800).ConfigureAwait(false);
                     if (_cleanedUp) return;
-                    GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
-                    try { SetProcessWorkingSetSize(GetCurrentProcess(), new nint(-1), new nint(-1)); } catch { }
+                    TrimWorkingSetNow();
+                    await Task.Delay(5500).ConfigureAwait(false);
+                    if (_cleanedUp) return;
+                    TrimWorkingSetNow();
                 });
             }
         }
@@ -1315,6 +1299,47 @@ public partial class App : Application
         catch { }
     }
 
+    private LaunchpadWindow? EnsureLaunchpadWindow()
+    {
+        if (_launchpadWindow is not null) return _launchpadWindow;
+        if (_backdropSampler is null) return null;
+
+        bool isDark = ResolveIsDarkMode(_settings);
+        _launchpadWindow = new LaunchpadWindow(_backdropSampler);
+        _launchpadWindow.ApplySettings(_settings, isDark);
+        _launchpadWindow.RescanRequested += () => _ = RefreshSearchAndLaunchpadIndexAsync();
+        _launchpadWindow.IsPinnedToDockCheck = path =>
+        {
+            string resolved = InstalledAppScanner.ResolveShortcutTargetOrSelf(path);
+            return _settings.PinnedAppPaths.Any(p =>
+                string.Equals(p, path, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(p, resolved, StringComparison.OrdinalIgnoreCase));
+        };
+        _launchpadWindow.PinToDockToggled += ToggleAppPinnedToDock;
+        if (_cachedApps.Count > 0) _launchpadWindow.SyncApps(_cachedApps);
+        return _launchpadWindow;
+    }
+
+    private SpotlightWindow? EnsureSpotlightWindow()
+    {
+        if (_spotlightWindow is not null) return _spotlightWindow;
+        if (_backdropSampler is null) return null;
+
+        bool isDark = ResolveIsDarkMode(_settings);
+        _spotlightWindow = new SpotlightWindow(_backdropSampler, _settings, isDark);
+        if (_clipboardWatcher is not null)
+        {
+            _spotlightWindow.AttachClipboard(_clipboardStore, _clipboardWatcher);
+        }
+        _spotlightWindow.SystemCommandRequested += HandleSpotlightSystemCommand;
+        _spotlightWindow.ClipboardPasteRequested += HandleSpotlightClipboardPaste;
+        if (_cachedApps.Count > 0 || _cachedFiles.Count > 0)
+        {
+            _spotlightWindow.UpdateIndex(_cachedApps, _cachedFiles);
+        }
+        return _spotlightWindow;
+    }
+
     private void ToggleLaunchpad(MonitorContext monitor)
     {
         if (_spotlightWindow is { IsVisible: true }) _spotlightWindow.Hide();
@@ -1323,7 +1348,7 @@ public partial class App : Application
             s.MenuBar.DismissPopups();
             s.Dock.DismissPopups();
         }
-        _launchpadWindow?.ToggleOnMonitor(monitor, _cachedApps);
+        EnsureLaunchpadWindow()?.ToggleOnMonitor(monitor, _cachedApps);
     }
 
     private void ToggleSpotlight(MonitorContext monitor, SpotlightFilterMode initialFilter = SpotlightFilterMode.All)
@@ -1335,7 +1360,7 @@ public partial class App : Application
             s.MenuBar.DismissPopups();
             s.Dock.DismissPopups();
         }
-        _spotlightWindow?.ToggleOnMonitor(monitor, initialFilter, prevFg);
+        EnsureSpotlightWindow()?.ToggleOnMonitor(monitor, initialFilter, prevFg);
     }
 
     private void SyncHotCornerConfig()
@@ -1489,9 +1514,21 @@ public partial class App : Application
         {
             await Task.Delay(1200).ConfigureAwait(false);
             if (_cleanedUp) return;
-            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
-            try { SetProcessWorkingSetSize(GetCurrentProcess(), new nint(-1), new nint(-1)); } catch { }
+            TrimWorkingSetNow();
         });
+    }
+
+    private static void TrimWorkingSetNow()
+    {
+        try
+        {
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            K32EmptyWorkingSet(GetCurrentProcess());
+        }
+        catch { }
     }
 
     private void HandleAltTabStep(bool reverse)
@@ -1616,6 +1653,7 @@ public partial class App : Application
         if (_quickLook is { IsVisible: true })
         {
             _quickLook.Dismiss();
+            ScheduleMemoryTrim();
             return;
         }
 
@@ -1989,5 +2027,5 @@ public partial class App : Application
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetProcessWorkingSetSize(nint hProcess, nint dwMinimumWorkingSetSize, nint dwMaximumWorkingSetSize);
+    private static extern bool K32EmptyWorkingSet(nint hProcess);
 }

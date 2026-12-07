@@ -20,7 +20,9 @@ namespace TahoeDesk.UI.Island;
 /// </summary>
 public partial class DynamicIslandWindow : Window
 {
-    private readonly MediaSessionService _mediaService = new();
+    // Lazily created ONLY once system audio actually plays so Microsoft.Windows.SDK.NET.dll (~25 MB)
+    // is never loaded into RAM at idle startup!
+    private MediaSessionService? _mediaService;
     private readonly AudioPeakMeterService _peakMeter = new();
     private readonly DispatcherTimer _mediaPollTimer;
     private readonly DispatcherTimer _spectrumTimer;
@@ -34,6 +36,7 @@ public partial class DynamicIslandWindow : Window
     private bool _isExpanded;
     private bool _statusPulseActive;
     private bool _enabled = true;
+    private bool _smtcActivated;
     private double _animPhase;
 
     public DynamicIslandWindow(MonitorContext monitor, DxgiBackdropSampler sampler, GlassSettings settings)
@@ -49,7 +52,7 @@ public partial class DynamicIslandWindow : Window
             EnsureAboveMenuBar();
         };
 
-        _mediaPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _mediaPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.5) };
         _mediaPollTimer.Tick += (_, _) => _ = PollMediaAsync();
 
         _spectrumTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
@@ -140,16 +143,40 @@ public partial class DynamicIslandWindow : Window
         _spectrumTimer.Stop();
         _collapseDelayTimer.Stop();
         _statusPulseTimer.Stop();
+        _peakMeter.ResetDevice();
+        _lastArtBytes = null;
+        MiniAlbumArt.Source = null;
+        ExpandedAlbumArt.Source = null;
         if (IsVisible) Hide();
     }
 
     private async Task PollMediaAsync()
     {
         if (!_enabled) return;
-        var info = await _mediaService.GetCurrentMediaAsync().ConfigureAwait(false);
+
+        // Zero-WinRT idle gate: while no audio has played yet, probe lightweight CoreAudio peak meter (~0 KB)
+        // instead of loading the 25 MB WinRT SDK projection at startup!
+        if (!_smtcActivated)
+        {
+            if (_peakMeter.GetPeakLevel() <= 0.001f)
+            {
+                return;
+            }
+            _smtcActivated = true;
+        }
+
+        _mediaService ??= new MediaSessionService();
+        string? prevTitle = _currentMedia.HasMedia ? _currentMedia.Title : null;
+        string? prevArtist = _currentMedia.HasMedia ? _currentMedia.Artist : null;
+        var info = await _mediaService.GetCurrentMediaAsync(prevTitle, prevArtist, _lastArtBytes).ConfigureAwait(false);
         await Dispatcher.InvokeAsync(() =>
         {
             _currentMedia = info;
+            var targetInterval = info.IsPlaying ? TimeSpan.FromSeconds(2.0) : TimeSpan.FromSeconds(3.5);
+            if (_mediaPollTimer.Interval != targetInterval)
+            {
+                _mediaPollTimer.Interval = targetInterval;
+            }
             if (!_statusPulseActive)
             {
                 ReconcileVisibilityAndContent();
@@ -172,6 +199,13 @@ public partial class DynamicIslandWindow : Window
         if (!hasActiveMedia && !_isExpanded)
         {
             _spectrumTimer.Stop();
+            _peakMeter.ResetDevice();
+            if (!_currentMedia.HasMedia && _lastArtBytes is not null)
+            {
+                _lastArtBytes = null;
+                MiniAlbumArt.Source = null;
+                ExpandedAlbumArt.Source = null;
+            }
             if (IsVisible) Hide();
             return;
         }
@@ -307,6 +341,7 @@ public partial class DynamicIslandWindow : Window
 
     private async void OnPrevClick(object sender, RoutedEventArgs e)
     {
+        if (_mediaService is null) return;
         await _mediaService.PreviousTrackAsync();
         await Task.Delay(250);
         await PollMediaAsync();
@@ -314,6 +349,7 @@ public partial class DynamicIslandWindow : Window
 
     private async void OnPlayPauseClick(object sender, RoutedEventArgs e)
     {
+        if (_mediaService is null) return;
         await _mediaService.TogglePlayPauseAsync();
         await Task.Delay(250);
         await PollMediaAsync();
@@ -321,6 +357,7 @@ public partial class DynamicIslandWindow : Window
 
     private async void OnNextClick(object sender, RoutedEventArgs e)
     {
+        if (_mediaService is null) return;
         await _mediaService.NextTrackAsync();
         await Task.Delay(250);
         await PollMediaAsync();
