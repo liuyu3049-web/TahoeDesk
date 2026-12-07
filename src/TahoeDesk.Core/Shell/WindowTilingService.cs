@@ -69,7 +69,8 @@ public static class WindowTilingService
         int safeTop = Math.Max(wa.Top, bounds.Top + Math.Max(0, topClearancePx));
         int safeBottom = Math.Min(wa.Bottom, bounds.Bottom - Math.Max(0, bottomClearancePx));
         var usable = new ScreenRect(wa.Left, safeTop, wa.Right, Math.Max(safeTop + 260, safeBottom));
-        var target = ComputeTargetRect(usable, preset, gapPx: 8);
+        // Flush 0px alignment with top MenuBar, screen edges, and bottom Dock (just like native Win+Arrow, minus Dock overlap!)
+        var target = ComputeTargetRect(usable, preset, gapPx: 0);
 
         if (IsZoomed(hwnd) || IsIconic(hwnd))
         {

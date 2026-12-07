@@ -192,10 +192,10 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
         lock (_gate)
         {
             if (_disposed || _device is null || _context is null || _outputs.Count == 0) return;
-            if (!IsWallpaperEngineActive()) return;
         }
 
-        // Force a fresh live acquire (preferCachedFrame: false) right before the popup becomes visible.
+        // Force a fresh live acquire (preferCachedFrame: false) right before any popup becomes visible
+        // so MenuBar / Control Center / Dock popups always blur the REAL live windows behind them!
         TryGetOutputForRect(monitorBoundsPx, out _, out _, out _, preferCachedFrame: false);
     }
 

@@ -118,8 +118,7 @@ public partial class QuickSettingsWindow : Window
             return b;
         }
 
-        RootBackdropGrid.Background = Frozen(
-            isDarkMode ? Color.FromArgb(0x36, 0x18, 0x1A, 0x22) : Color.FromArgb(0x46, 0xF8, 0xFA, 0xFF));
+        RootBackdropGrid.Background = WindowInteropHelperEx.AcrylicHitTestBrush;
         Resources["SettingsFgBrush"] = Frozen(
             isDarkMode ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["SettingsSubtleBrush"] = Frozen(
@@ -134,7 +133,7 @@ public partial class QuickSettingsWindow : Window
 
     private void ApplyDwmAcrylic(bool isDark)
     {
-        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, isDark);
+        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, isDark, _current.OpacityPreset, _current.GlassTint);
     }
 
     private static void SelectComboByTag(ComboBox combo, string tag)

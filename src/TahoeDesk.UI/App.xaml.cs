@@ -1670,10 +1670,10 @@ public partial class App : Application
             ?? _shells.FirstOrDefault(s => s.Monitor.IsPrimary)
             ?? _shells[0];
 
-        // ALWAYS clear the top MenuBar AND clear the bottom Dock whenever Dock is visible (Smart or Off)
-        int topClearancePx = (int)Math.Ceiling(shell.MenuBar.Height * mon.DpiScale) + 2;
+        // Sit 0px flush directly below the top MenuBar AND flush right above the bottom Dock capsule when visible
+        int topClearancePx = (int)Math.Round(shell.MenuBar.Height * mon.DpiScale);
         int bottomClearancePx = _settings.DockAutoHide != DockAutoHideMode.Always
-            ? (int)Math.Ceiling((_settings.DockIconSize + 36) * mon.DpiScale)
+            ? (int)Math.Round((_settings.DockIconSize + 22) * mon.DpiScale)
             : 0;
         var snappedRect = WindowTilingService.ApplyTile(fg, mon, preset, topClearancePx, bottomClearancePx);
         if (snappedRect.HasValue)

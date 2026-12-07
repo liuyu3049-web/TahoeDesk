@@ -31,7 +31,7 @@ public partial class ForceQuitWindow : Window
         SourceInitialized += (_, _) =>
         {
             var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, isDarkMode);
+            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, isDarkMode, preset, GlassTintStyle.Clear);
         };
         MouseLeftButtonDown += (_, _) => { try { DragMove(); } catch { } };
     }

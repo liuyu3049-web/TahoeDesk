@@ -37,6 +37,8 @@ public partial class QuickLookWindow : Window
     private readonly DispatcherTimer _mediaTimer;
     private nint _selfHwnd;
     private bool _isDarkMode = true;
+    private GlassOpacityPreset _opacityPreset = GlassOpacityPreset.Clear;
+    private GlassTintStyle _tintStyle = GlassTintStyle.Clear;
     private string? _currentPath;
     private bool _mediaPlaying;
 
@@ -52,7 +54,7 @@ public partial class QuickLookWindow : Window
         SourceInitialized += (_, _) =>
         {
             _selfHwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, _isDarkMode);
+            WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, _isDarkMode, _opacityPreset, _tintStyle);
         };
     }
 
@@ -60,8 +62,10 @@ public partial class QuickLookWindow : Window
     {
         bool effectiveDark = settings.GlassTint == GlassTintStyle.Dark || isDarkMode;
         _isDarkMode = effectiveDark;
-        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, settings.OpacityPreset, settings.GlassTint);
-        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, effectiveDark);
+        _opacityPreset = settings.OpacityPreset;
+        _tintStyle = settings.GlassTint;
+        RootBackdropGrid.Background = WindowInteropHelperEx.AcrylicHitTestBrush;
+        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, effectiveDark, _opacityPreset, _tintStyle);
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
         Resources["QlFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
