@@ -722,6 +722,7 @@ public partial class App : Application
                 s.MenuBar.EnsureTopmost();
                 s.Dock.EnsureTopmost();
             }
+            _dynamicIsland?.EnsureAboveMenuBar();
         }
 
         if (_winKeyHook is not null)
@@ -1665,10 +1666,16 @@ public partial class App : Application
         if (pid == 0 || pid == (uint)Environment.ProcessId) return;
 
         var mon = GetCursorMonitor();
-        int dockClearance = _settings.DockAutoHide == DockAutoHideMode.Off
-            ? (int)Math.Round((_settings.DockIconSize + 30) * mon.DpiScale)
+        var shell = _shells.FirstOrDefault(s => s.Monitor.Bounds == mon.Bounds)
+            ?? _shells.FirstOrDefault(s => s.Monitor.IsPrimary)
+            ?? _shells[0];
+
+        // ALWAYS clear the top MenuBar AND clear the bottom Dock whenever Dock is visible (Smart or Off)
+        int topClearancePx = (int)Math.Ceiling(shell.MenuBar.Height * mon.DpiScale) + 2;
+        int bottomClearancePx = _settings.DockAutoHide != DockAutoHideMode.Always
+            ? (int)Math.Ceiling((_settings.DockIconSize + 36) * mon.DpiScale)
             : 0;
-        var snappedRect = WindowTilingService.ApplyTile(fg, mon, preset, dockClearance);
+        var snappedRect = WindowTilingService.ApplyTile(fg, mon, preset, topClearancePx, bottomClearancePx);
         if (snappedRect.HasValue)
         {
             _snapOverlay ??= new SnapPreviewOverlayWindow();

@@ -35,6 +35,11 @@ public partial class StandByClockWindow : Window
         Width = monitor.WidthDip;
         Height = monitor.HeightDip;
 
+        // Scale typography proportionally to monitor height for true full-screen Apple StandBy presence
+        BigTimeText.FontSize = Math.Clamp(Height * 0.36, 260, 480);
+        DateLineText.FontSize = Math.Clamp(Height * 0.052, 34, 62);
+        SecondsLineText.FontSize = Math.Clamp(Height * 0.036, 22, 42);
+
         _initialMousePos = null;
         _shownAtMs = Environment.TickCount64;
         UpdateClockText();

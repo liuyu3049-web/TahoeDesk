@@ -29,6 +29,7 @@ public partial class DynamicIslandWindow : Window
 
     private MonitorContext _monitor;
     private MediaSessionInfo _currentMedia = MediaSessionInfo.Empty;
+    private nint _selfHwnd;
     private byte[]? _lastArtBytes;
     private bool _isExpanded;
     private bool _statusPulseActive;
@@ -37,14 +38,15 @@ public partial class DynamicIslandWindow : Window
 
     public DynamicIslandWindow(MonitorContext monitor, DxgiBackdropSampler sampler, GlassSettings settings)
     {
+        _ = sampler;
         InitializeComponent();
         _monitor = monitor;
-        ExpandedGlass.AttachSampler(sampler);
 
         SourceInitialized += (_, _) =>
         {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyShellOverlayStyles(hwnd);
+            _selfHwnd = new WindowInteropHelper(this).Handle;
+            WindowInteropHelperEx.ApplyShellOverlayStyles(_selfHwnd);
+            EnsureAboveMenuBar();
         };
 
         _mediaPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -77,8 +79,6 @@ public partial class DynamicIslandWindow : Window
     public void ApplySettings(GlassSettings settings)
     {
         _enabled = settings.EnableDynamicIsland;
-        ExpandedGlass.OpacityPreset = settings.OpacityPreset;
-        ExpandedGlass.IsDarkMode = true;
 
         if (!_enabled)
         {
@@ -91,6 +91,14 @@ public partial class DynamicIslandWindow : Window
             _mediaPollTimer.Start();
             _ = PollMediaAsync();
         }
+    }
+
+    public void EnsureAboveMenuBar()
+    {
+        if (!IsVisible || _selfHwnd == 0) return;
+        nint fg = TahoeDesk.Core.Discovery.WindowTracker.GetCurrentForegroundHwnd();
+        if (fg != 0 && TahoeDesk.Core.Discovery.WindowTracker.IsWindowTopmost(fg)) return;
+        WindowInteropHelperEx.EnsureTopmost(_selfHwnd);
     }
 
     public void UpdateMonitor(MonitorContext monitor)
@@ -123,7 +131,7 @@ public partial class DynamicIslandWindow : Window
         {
             PositionTopCenter();
         }
-        WindowInteropHelperEx.EnsureTopmost(new WindowInteropHelper(this).Handle);
+        EnsureAboveMenuBar();
     }
 
     public void StopAndDispose()
@@ -133,7 +141,6 @@ public partial class DynamicIslandWindow : Window
         _collapseDelayTimer.Stop();
         _statusPulseTimer.Stop();
         if (IsVisible) Hide();
-        ExpandedGlass.Dispose();
     }
 
     private async Task PollMediaAsync()
@@ -201,6 +208,7 @@ public partial class DynamicIslandWindow : Window
             {
                 PositionTopCenter();
             }
+            EnsureAboveMenuBar();
         }
     }
 

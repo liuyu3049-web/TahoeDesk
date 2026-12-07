@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="TahoeDesk StandBy Clock"
         WindowStyle="None"
-        AllowsTransparency="True"
-        Background="#EB07090F"
+        AllowsTransparency="False"
+        Background="#FF05070C"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         Topmost="True"
@@ -15,60 +15,59 @@
         MouseDown="OnMouseDownDismiss"
         MouseMove="OnMouseMoveDismiss">
     <Grid>
-        <!-- Subtle macOS StandBy ambient radial glow -->
+        <!-- 100% opaque deep Apple StandBy obsidian radial gradient (zero underlying window bleed-through) -->
         <Grid.Background>
             <RadialGradientBrush GradientOrigin="0.5,0.45" Center="0.5,0.45" RadiusX="0.72" RadiusY="0.72">
-                <GradientStop Color="#EA141B2D" Offset="0" />
-                <GradientStop Color="#F4080A10" Offset="0.65" />
-                <GradientStop Color="#FA040508" Offset="1" />
+                <GradientStop Color="#FF141B2D" Offset="0" />
+                <GradientStop Color="#FF080B14" Offset="0.62" />
+                <GradientStop Color="#FF030408" Offset="1" />
             </RadialGradientBrush>
         </Grid.Background>
 
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
             <TextBlock x:Name="DateLineText"
-                       Text="12月4日 · 星期五"
-                       FontSize="26"
+                       Text="12月7日 · 星期一"
+                       FontSize="42"
                        FontWeight="Normal"
                        FontFamily="SF Pro Display, PingFang SC, Segoe UI Variable Display, Microsoft YaHei UI"
-                       Foreground="#C8FFFFFF"
+                       Foreground="#D8FFFFFF"
                        HorizontalAlignment="Center"
-                       Margin="0,0,0,6" />
+                       Margin="0,0,0,4" />
 
             <TextBlock x:Name="BigTimeText"
-                       Text="16:45"
-                       FontSize="164"
-                       FontWeight="SemiBold"
+                       Text="09:00"
+                       FontSize="320"
+                       FontWeight="Bold"
                        FontFamily="SF Pro Display, Segoe UI Variable Display, Segoe UI"
-                       Foreground="#F8FFFFFF"
+                       Foreground="#FAFFFFFF"
                        HorizontalAlignment="Center"
                        Typography.NumeralAlignment="Tabular"
-                       Margin="0,-16,0,-6" />
+                       Margin="0,-32,0,-14" />
 
             <TextBlock x:Name="SecondsLineText"
                        Text="00"
-                       FontSize="20"
+                       FontSize="30"
                        FontWeight="Normal"
                        FontFamily="SF Pro Display, Segoe UI Variable Text"
-                       Foreground="#70FFFFFF"
+                       Foreground="#88FFFFFF"
                        HorizontalAlignment="Center"
                        Typography.NumeralAlignment="Tabular"
-                       Margin="0,0,0,28" />
+                       Margin="0,0,0,34" />
 
-            <!-- Optional Now Playing Pill -->
             <Border x:Name="NowPlayingPill"
-                    CornerRadius="18"
+                    CornerRadius="22"
                     Background="#24FFFFFF"
-                    BorderBrush="#36FFFFFF"
+                    BorderBrush="#3CFFFFFF"
                     BorderThickness="1"
-                    Padding="18,9"
+                    Padding="22,10"
                     HorizontalAlignment="Center"
                     Visibility="Collapsed">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="♫" FontSize="15" Foreground="#FF64D2FF" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <TextBlock Text="♫" FontSize="18" Foreground="#FF64D2FF" Margin="0,0,12,0" VerticalAlignment="Center" />
                     <TextBlock x:Name="NowPlayingText"
-                               FontSize="14.5"
-                               Foreground="#E8FFFFFF"
-                               MaxWidth="460"
+                               FontSize="17"
+                               Foreground="#F0FFFFFF"
+                               MaxWidth="580"
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" />
                 </StackPanel>
@@ -76,10 +75,10 @@
         </StackPanel>
 
         <TextBlock Text="移动鼠标或按任意键退出待机时钟"
-                   FontSize="12"
-                   Foreground="#48FFFFFF"
+                   FontSize="14"
+                   Foreground="#5CFFFFFF"
                    HorizontalAlignment="Center"
                    VerticalAlignment="Bottom"
-                   Margin="0,0,0,30" />
+                   Margin="0,0,0,34" />
     </Grid>
 </Window>

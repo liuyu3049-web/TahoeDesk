@@ -3,7 +3,6 @@ namespace TahoeDesk.Core.Search;
 public enum SpotlightResultKind
 {
     Calculator,
-    UnitConversion,
     Clipboard,
     Application,
     SystemCommand,
@@ -15,8 +14,7 @@ public enum SpotlightFilterMode
 {
     All,
     Apps,
-    Clipboard,
-    Commands
+    Clipboard
 }
 
 public sealed record InstalledAppEntry(

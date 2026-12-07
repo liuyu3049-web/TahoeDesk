@@ -11,10 +11,9 @@ public partial class AboutPcDialog : Window
 {
     public AboutPcDialog(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
+        _ = sampler;
         InitializeComponent();
-        GlassBackdrop.OpacityPreset = preset;
-        GlassBackdrop.IsDarkMode = isDarkMode;
-        if (sampler is not null) GlassBackdrop.AttachSampler(sampler);
+        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, preset, GlassTintStyle.Clear);
         ApplyTheme(isDarkMode);
 
         var info = SystemHardwareInfoProvider.Collect();
@@ -34,8 +33,11 @@ public partial class AboutPcDialog : Window
         UptimeText.Text = info.UptimeSummary;
         ShellVersionText.Text = info.ShellVersion;
 
-        SourceInitialized += (_, _) => WindowInteropHelperEx.ExcludeFromCapture(new System.Windows.Interop.WindowInteropHelper(this).Handle);
-        Closed += (_, _) => GlassBackdrop.Dispose();
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, isDarkMode);
+        };
         MouseLeftButtonDown += (_, _) =>
         {
             try { DragMove(); } catch { }

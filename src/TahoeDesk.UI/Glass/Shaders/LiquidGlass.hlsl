@@ -76,11 +76,24 @@ float4 PSBlurH(VSOut inp) : SV_Target
             t = smoothstep(0.0, 1.0, inp.UV.x);
         }
         float y = saturate(desktopUV.y);
-        float3 colL = SourceTex.Sample(LinearClamp, float2(leftX, y)).rgb;
-        float3 colR = SourceTex.Sample(LinearClamp, float2(rightX, y)).rgb;
+        // Smooth 7-tap vertical pre-blur on both outside flanks eliminates 1D horizontal streaking
+        // over sharp snowy peaks / Wallpaper Engine textures while keeping 0% self-capture feedback!
+        float dy1 = 0.016;
+        float dy2 = 0.036;
+        float dy3 = 0.062;
+        float3 colL =
+            SourceTex.Sample(LinearClamp, float2(leftX, y)).rgb * 0.24 +
+            (SourceTex.Sample(LinearClamp, float2(leftX, saturate(y - dy1))).rgb + SourceTex.Sample(LinearClamp, float2(leftX, saturate(y + dy1))).rgb) * 0.18 +
+            (SourceTex.Sample(LinearClamp, float2(leftX, saturate(y - dy2))).rgb + SourceTex.Sample(LinearClamp, float2(leftX, saturate(y + dy2))).rgb) * 0.12 +
+            (SourceTex.Sample(LinearClamp, float2(leftX, saturate(y - dy3))).rgb + SourceTex.Sample(LinearClamp, float2(leftX, saturate(y + dy3))).rgb) * 0.08;
+        float3 colR =
+            SourceTex.Sample(LinearClamp, float2(rightX, y)).rgb * 0.24 +
+            (SourceTex.Sample(LinearClamp, float2(rightX, saturate(y - dy1))).rgb + SourceTex.Sample(LinearClamp, float2(rightX, saturate(y + dy1))).rgb) * 0.18 +
+            (SourceTex.Sample(LinearClamp, float2(rightX, saturate(y - dy2))).rgb + SourceTex.Sample(LinearClamp, float2(rightX, saturate(y + dy2))).rgb) * 0.12 +
+            (SourceTex.Sample(LinearClamp, float2(rightX, saturate(y - dy3))).rgb + SourceTex.Sample(LinearClamp, float2(rightX, saturate(y + dy3))).rgb) * 0.08;
         float3 colL2 = SourceTex.Sample(LinearClamp, float2(saturate(leftX - 0.03), y)).rgb;
         float3 colR2 = SourceTex.Sample(LinearClamp, float2(saturate(rightX + 0.03), y)).rgb;
-        float3 blended = lerp(lerp(colL2, colL, 0.65), lerp(colR, colR2, 0.35), t);
+        float3 blended = lerp(lerp(colL2, colL, 0.78), lerp(colR, colR2, 0.22), t);
         return float4(blended, 1.0);
     }
 

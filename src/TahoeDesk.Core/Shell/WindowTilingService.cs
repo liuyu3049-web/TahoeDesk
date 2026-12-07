@@ -55,12 +55,20 @@ public static class WindowTilingService
         return new ScreenRect(cx, cy, cx + cw, cy + ch);
     }
 
-    public static ScreenRect? ApplyTile(nint hwnd, MonitorContext monitor, WindowTilePreset preset, int bottomClearancePx = 0)
+    public static ScreenRect? ApplyTile(
+        nint hwnd,
+        MonitorContext monitor,
+        WindowTilePreset preset,
+        int topClearancePx = 0,
+        int bottomClearancePx = 0)
     {
         if (hwnd == 0 || !IsWindowVisible(hwnd)) return null;
 
-        var wa = monitor.WorkArea.Width > 0 ? monitor.WorkArea : monitor.Bounds;
-        var usable = new ScreenRect(wa.Left, wa.Top, wa.Right, Math.Max(wa.Top + 260, wa.Bottom - Math.Max(0, bottomClearancePx)));
+        var bounds = monitor.Bounds;
+        var wa = monitor.WorkArea.Width > 0 ? monitor.WorkArea : bounds;
+        int safeTop = Math.Max(wa.Top, bounds.Top + Math.Max(0, topClearancePx));
+        int safeBottom = Math.Min(wa.Bottom, bounds.Bottom - Math.Max(0, bottomClearancePx));
+        var usable = new ScreenRect(wa.Left, safeTop, wa.Right, Math.Max(safeTop + 260, safeBottom));
         var target = ComputeTargetRect(usable, preset, gapPx: 8);
 
         if (IsZoomed(hwnd) || IsIconic(hwnd))

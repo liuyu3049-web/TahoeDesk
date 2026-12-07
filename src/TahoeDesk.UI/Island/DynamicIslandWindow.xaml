@@ -1,7 +1,6 @@
 <Window x:Class="TahoeDesk.UI.Island.DynamicIslandWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:glass="clr-namespace:TahoeDesk.UI.Glass"
         Title="TahoeDesk Dynamic Island"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -19,20 +18,19 @@
         DragOver="OnIslandDragOver"
         Drop="OnIslandDrop">
     <Grid>
-        <!-- Compact Pill (Sits cleanly centered on top bar) -->
+        <!-- Compact Pill (Sits cleanly centered ABOVE top MenuBar) -->
         <Border x:Name="CompactPill"
                 Height="24"
                 MinWidth="156"
                 MaxWidth="310"
                 CornerRadius="12"
-                Background="#E6101218"
+                Background="#EB101218"
                 BorderBrush="#42FFFFFF"
                 BorderThickness="1"
                 Padding="7,0,9,0"
                 Cursor="Hand"
                 MouseLeftButtonUp="OnCompactPillClick">
             <DockPanel LastChildFill="True">
-                <!-- Leading: Album Art or Status Dot -->
                 <Grid DockPanel.Dock="Left" Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center">
                     <Border x:Name="MiniArtBorder" CornerRadius="4" ClipToBounds="True" Background="#33FFFFFF">
                         <Image x:Name="MiniAlbumArt" Stretch="UniformToFill" />
@@ -45,7 +43,6 @@
                                VerticalAlignment="Center" />
                 </Grid>
 
-                <!-- Trailing: 4-Bar Beat-Reactive Spectrum -->
                 <StackPanel x:Name="SpectrumPanel"
                             DockPanel.Dock="Right"
                             Orientation="Horizontal"
@@ -58,7 +55,6 @@
                     <Border x:Name="Bar3" Width="2.2" Height="9" CornerRadius="1.1" Background="#FF64D2FF" VerticalAlignment="Bottom" />
                 </StackPanel>
 
-                <!-- Center: Track / Lyric / Status Text -->
                 <TextBlock x:Name="CompactText"
                            Text="正在播放"
                            FontSize="11.5"
@@ -70,16 +66,21 @@
             </DockPanel>
         </Border>
 
-        <!-- Expanded Liquid Glass Card (Hover / Click) -->
-        <Grid x:Name="ExpandedCard" Width="356" Height="134" Visibility="Collapsed">
-            <glass:LiquidGlassSurface x:Name="ExpandedGlass"
-                                      CornerRadius="22"
-                                      ShadowPadding="12"
-                                      IsOverlayCard="True"
-                                      IsDarkMode="True" />
-            <Grid Margin="24,20,24,20">
+        <!-- Expanded Obsidian Translucent Media & Drop Card (zero stale DXGI frame) -->
+        <Border x:Name="ExpandedCard"
+                Width="352"
+                CornerRadius="22"
+                Background="#EC11141C"
+                BorderBrush="#3CFFFFFF"
+                BorderThickness="1"
+                Padding="16,14,16,12"
+                Visibility="Collapsed">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.48" Color="#FF000000" />
+            </Border.Effect>
+            <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
@@ -98,15 +99,14 @@
                         </Grid>
                     </Border>
 
-                    <!-- Controls right -->
                     <StackPanel x:Name="MediaControlsPanel"
                                 DockPanel.Dock="Right"
                                 Orientation="Horizontal"
                                 VerticalAlignment="Center"
-                                Margin="8,0,0,0">
-                        <Button Content="⏮" Width="28" Height="28" FontSize="12" Background="#22FFFFFF" Foreground="White" BorderThickness="0" Cursor="Hand" Margin="0,0,4,0" Click="OnPrevClick" />
-                        <Button x:Name="PlayPauseBtn" Content="⏸" Width="32" Height="32" FontSize="13" Background="#D80A84FF" Foreground="White" BorderThickness="0" Cursor="Hand" Margin="0,0,4,0" Click="OnPlayPauseClick" />
-                        <Button Content="⏭" Width="28" Height="28" FontSize="12" Background="#22FFFFFF" Foreground="White" BorderThickness="0" Cursor="Hand" Click="OnNextClick" />
+                                Margin="10,0,0,0">
+                        <Button Content="⏮" Style="{StaticResource RoundedGlassButtonStyle}" Width="30" Height="30" FontSize="12" Background="#28FFFFFF" Foreground="White" Margin="0,0,5,0" Click="OnPrevClick" />
+                        <Button x:Name="PlayPauseBtn" Content="⏸" Style="{StaticResource RoundedGlassButtonStyle}" Width="34" Height="34" FontSize="13" Background="#E60A84FF" Foreground="White" Margin="0,0,5,0" Click="OnPlayPauseClick" />
+                        <Button Content="⏭" Style="{StaticResource RoundedGlassButtonStyle}" Width="30" Height="30" FontSize="12" Background="#28FFFFFF" Foreground="White" Click="OnNextClick" />
                     </StackPanel>
 
                     <StackPanel VerticalAlignment="Center">
@@ -125,14 +125,13 @@
                     </StackPanel>
                 </DockPanel>
 
-                <!-- Bottom subtle shelf-drop hint -->
                 <TextBlock Grid.Row="1"
-                           Text="提示：可直接拖入文件送往暂存架"
-                           FontSize="10"
-                           Foreground="#88FFFFFF"
+                           Text="可直接拖入文件送往文件暂存架"
+                           FontSize="10.5"
+                           Foreground="#80FFFFFF"
                            HorizontalAlignment="Center"
-                           Margin="0,8,0,0" />
+                           Margin="0,10,0,0" />
             </Grid>
-        </Grid>
+        </Border>
     </Grid>
 </Window>

@@ -22,16 +22,6 @@ public sealed class SpotlightSearchEngine
         new("cmd:theme-dark", "切换深色外观", "TahoeDesk 外观", "dark shense ss 深色 暗色 夜间模式"),
         new("cmd:theme-light", "切换浅色外观", "TahoeDesk 外观", "light qianse qs 浅色 亮色 日间模式"),
         new("cmd:theme-system", "外观跟随系统", "TahoeDesk 外观", "auto system gensui 自动 跟随系统"),
-        new("cmd:tint-clear", "液态玻璃：纯净透明", "Tahoe 26 材质风格", "clear glass touming 纯净透明 玻璃"),
-        new("cmd:tint-tinted", "液态玻璃：壁纸自适应染色", "Tahoe 26 材质风格", "tinted accent ranse 壁纸染色 取色 玻璃"),
-        new("cmd:tint-dark", "液态玻璃：深邃磨砂", "Tahoe 26 材质风格", "dark glass shensui 深邃 磨砂玻璃"),
-        new("cmd:toggle-desktop-icons", "切换纯净桌面（隐藏/显示图标）", "桌面一键清理", "desktop icons chunjing yincang 纯净桌面 隐藏桌面图标 显示桌面图标"),
-        new("cmd:standby-clock", "启动待机大时钟", "全屏液态玻璃时钟", "standby clock screensaver daiji pingbao 待机时钟 屏保 大时钟"),
-        new("cmd:file-shelf", "打开文件暂存架", "跨窗口拖拽中转托盘", "shelf dropover yoink zancun 暂存架 文件架 拖拽"),
-        new("cmd:clipboard-clear", "清空剪贴板历史", "Spotlight 剪贴板", "clear clipboard qingkong jtb 清空剪贴板"),
-        new("cmd:tile-left", "当前窗口靠左半屏", "窗口分屏 · Win+Alt+←", "tile snap left zuo 左半屏 分屏"),
-        new("cmd:tile-right", "当前窗口靠右半屏", "窗口分屏 · Win+Alt+→", "tile snap right you 右半屏 分屏"),
-        new("cmd:tile-center", "当前窗口居中对齐", "窗口分屏 · Win+Alt+↓", "tile snap center juzhong 居中 分屏"),
         new("cmd:empty-bin", "清倒回收站", "系统命令 · 清空回收站", "trash recycle bin qingkong hsz 清空回收站 清倒回收站"),
         new("cmd:settings", "打开 TahoeDesk 设置", "系统偏好设置", "settings shezhi sz 设置 偏好设置"),
         new("cmd:win-settings", "打开 Windows 设置", "系统命令 · ms-settings", "windows settings xitongshezhi 系统设置"),
@@ -81,53 +71,21 @@ public sealed class SpotlightSearchEngine
             return results.OrderByDescending(r => r.Score).Take(maxResults).ToList();
         }
 
-        if (filter == SpotlightFilterMode.Commands && string.IsNullOrEmpty(q))
-        {
-            int rank = 1000;
-            foreach (var cmd in BuiltInCommands)
-            {
-                results.Add(new SpotlightResult(
-                    SpotlightResultKind.SystemCommand,
-                    Id: cmd.Id,
-                    Title: cmd.Title,
-                    Subtitle: cmd.Subtitle,
-                    Payload: cmd.Id,
-                    IconPath: null,
-                    Score: rank--));
-            }
-            return results.Take(maxResults).ToList();
-        }
-
         if (string.IsNullOrWhiteSpace(q))
         {
             return [];
         }
 
-        if (filter == SpotlightFilterMode.All)
+        if (filter == SpotlightFilterMode.All && InstantCalculator.TryEvaluate(q, out _, out string formatted))
         {
-            if (UnitConverter.TryConvert(q, out string convResult, out string convSubtitle))
-            {
-                results.Add(new SpotlightResult(
-                    SpotlightResultKind.UnitConversion,
-                    Id: "unit:result",
-                    Title: convResult,
-                    Subtitle: convSubtitle,
-                    Payload: convResult,
-                    IconPath: null,
-                    Score: 10100));
-            }
-
-            if (InstantCalculator.TryEvaluate(q, out _, out string formatted))
-            {
-                results.Add(new SpotlightResult(
-                    SpotlightResultKind.Calculator,
-                    Id: "calc:result",
-                    Title: formatted,
-                    Subtitle: $"{q} = {formatted}（按 Enter 复制结果）",
-                    Payload: formatted,
-                    IconPath: null,
-                    Score: 10000));
-            }
+            results.Add(new SpotlightResult(
+                SpotlightResultKind.Calculator,
+                Id: "calc:result",
+                Title: formatted,
+                Subtitle: $"{q} = {formatted}（按 Enter 复制结果）",
+                Payload: formatted,
+                IconPath: null,
+                Score: 10000));
         }
 
         if (filter is SpotlightFilterMode.All or SpotlightFilterMode.Apps)
@@ -149,7 +107,7 @@ public sealed class SpotlightSearchEngine
             }
         }
 
-        if (filter is SpotlightFilterMode.All or SpotlightFilterMode.Commands)
+        if (filter == SpotlightFilterMode.All)
         {
             foreach (var cmd in BuiltInCommands)
             {

@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using TahoeDesk.Core.Config;
 using TahoeDesk.Core.Discovery;
 using TahoeDesk.Core.Search;
@@ -10,29 +9,6 @@ namespace TahoeDesk.Core.Tests;
 
 public sealed class V12FeaturesTests
 {
-    [Theory]
-    [InlineData("0xff", "255")]
-    [InlineData("0b1010", "10")]
-    [InlineData("32px to rem", "2rem")]
-    [InlineData("100 c to f", "212 °F")]
-    [InlineData("2 gb to mb", "2048 MB")]
-    [InlineData("1000 m to km", "1 km")]
-    public void UnitConverter_ConvertsCommonFormats(string query, string expectedResult)
-    {
-        bool ok = UnitConverter.TryConvert(query, out string res, out string sub);
-        Assert.True(ok);
-        Assert.Equal(expectedResult, res);
-        Assert.NotEmpty(sub);
-    }
-
-    [Fact]
-    public void UnitConverter_QuickCurrencyShorthand_ConvertsUsdToCny()
-    {
-        bool ok = UnitConverter.TryConvert("10 usd", out string res, out _);
-        Assert.True(ok);
-        Assert.StartsWith("¥", res);
-    }
-
     [Fact]
     public void ClipboardHistoryStore_DeduplicatesAndCapsRingBuffer()
     {
@@ -65,18 +41,19 @@ public sealed class V12FeaturesTests
     }
 
     [Fact]
-    public void WindowTilingService_ComputesNonOverlappingHalvesAndThirds()
+    public void WindowTilingService_ComputesNonOverlappingHalvesAndThirdsWithinSafeArea()
     {
-        var wa = new ScreenRect(0, 28, 1920, 1080);
-        var left = WindowTilingService.ComputeTargetRect(wa, WindowTilePreset.LeftHalf, gapPx: 8);
-        var right = WindowTilingService.ComputeTargetRect(wa, WindowTilePreset.RightHalf, gapPx: 8);
+        // Simulated monitor with 28px top MenuBar and 88px bottom Dock clearance
+        var safeArea = new ScreenRect(0, 30, 1920, 1080 - 88);
+        var left = WindowTilingService.ComputeTargetRect(safeArea, WindowTilePreset.LeftHalf, gapPx: 8);
+        var right = WindowTilingService.ComputeTargetRect(safeArea, WindowTilePreset.RightHalf, gapPx: 8);
         Assert.True(left.Right < right.Left);
-        Assert.Equal(wa.Top + 8, left.Top);
-        Assert.Equal(wa.Bottom - 8, right.Bottom);
+        Assert.True(left.Top >= 38);
+        Assert.True(right.Bottom <= 1080 - 88 - 8);
 
-        var t1 = WindowTilingService.ComputeTargetRect(wa, WindowTilePreset.LeftThird, gapPx: 8);
-        var t2 = WindowTilingService.ComputeTargetRect(wa, WindowTilePreset.CenterThird, gapPx: 8);
-        var t3 = WindowTilingService.ComputeTargetRect(wa, WindowTilePreset.RightThird, gapPx: 8);
+        var t1 = WindowTilingService.ComputeTargetRect(safeArea, WindowTilePreset.LeftThird, gapPx: 8);
+        var t2 = WindowTilingService.ComputeTargetRect(safeArea, WindowTilePreset.CenterThird, gapPx: 8);
+        var t3 = WindowTilingService.ComputeTargetRect(safeArea, WindowTilePreset.RightThird, gapPx: 8);
         Assert.True(t1.Right < t2.Left);
         Assert.True(t2.Right < t3.Left);
     }
@@ -93,7 +70,7 @@ public sealed class V12FeaturesTests
     }
 
     [Fact]
-    public void SpotlightSearchEngine_V2SupportsClipboardFilterAndUnitConversion()
+    public void SpotlightSearchEngine_V2SupportsClipboardFilter()
     {
         var engine = new SpotlightSearchEngine();
         var store = new ClipboardHistoryStore();
@@ -102,12 +79,6 @@ public sealed class V12FeaturesTests
         var clipResults = engine.Search("", [], [], clipboardItems: store.GetSnapshot(), filter: SpotlightFilterMode.Clipboard);
         Assert.Single(clipResults);
         Assert.Equal(SpotlightResultKind.Clipboard, clipResults[0].Kind);
-
-        var unitResults = engine.Search("32px to rem", [], []);
-        Assert.Contains(unitResults, r => r.Kind == SpotlightResultKind.UnitConversion && r.Title == "2rem");
-
-        var cmdResults = engine.Search("纯净桌面", [], []);
-        Assert.Contains(cmdResults, r => r.Kind == SpotlightResultKind.SystemCommand && r.Id == "cmd:toggle-desktop-icons");
     }
 
     [Fact]

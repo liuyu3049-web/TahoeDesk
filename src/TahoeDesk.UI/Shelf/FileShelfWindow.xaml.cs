@@ -19,34 +19,39 @@ public partial class FileShelfWindow : Window
     private sealed record ShelfItem(string DisplayName, string Payload, bool IsFile);
 
     private readonly List<ShelfItem> _items = [];
+    private nint _selfHwnd;
+    private bool _isDarkMode = true;
     private Point _dragStartPoint;
     private bool _dragAllArmed;
     private ShelfItem? _dragSingleItem;
 
     public FileShelfWindow(DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
+        _ = sampler;
         InitializeComponent();
-        GlassBackdrop.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
 
         SourceInitialized += (_, _) =>
         {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyShellOverlayStyles(hwnd);
+            _selfHwnd = new WindowInteropHelper(this).Handle;
+            WindowInteropHelperEx.ApplyShellOverlayStyles(_selfHwnd);
+            WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, _isDarkMode);
         };
     }
 
     public void ApplySettings(GlassSettings settings, bool isDarkMode)
     {
-        GlassBackdrop.OpacityPreset = settings.OpacityPreset;
-        GlassBackdrop.IsDarkMode = isDarkMode;
+        bool effectiveDark = settings.GlassTint == GlassTintStyle.Dark || isDarkMode;
+        _isDarkMode = effectiveDark;
+        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, settings.OpacityPreset, settings.GlassTint);
+        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, effectiveDark);
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
-        Resources["ShelfFgBrush"] = Frozen(isDarkMode ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
-        Resources["ShelfSubtleBrush"] = Frozen(isDarkMode ? Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x88, 0x12, 0x13, 0x18));
-        Resources["ShelfPillBgBrush"] = Frozen(isDarkMode ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00));
-        Resources["ShelfDropBgBrush"] = Frozen(isDarkMode ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
-        Resources["ShelfBorderBrush"] = Frozen(isDarkMode ? Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x34, 0x00, 0x00, 0x00));
+        Resources["ShelfFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
+        Resources["ShelfSubtleBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xA4, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x88, 0x12, 0x13, 0x18));
+        Resources["ShelfPillBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+        Resources["ShelfDropBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF));
+        Resources["ShelfBorderBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0x00, 0x00, 0x00));
     }
 
     public void SummonNearPoint(int screenPxX, int screenPxY, MonitorContext monitor)
@@ -158,13 +163,12 @@ public partial class FileShelfWindow : Window
             var rmBtn = new Button
             {
                 Content = "×",
+                Style = Application.Current.TryFindResource("RoundedGlassButtonStyle") as Style,
                 Width = 20,
                 Height = 20,
                 FontSize = 11,
                 Background = Brushes.Transparent,
                 Foreground = fg,
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand,
                 VerticalAlignment = VerticalAlignment.Center
             };
             rmBtn.Click += (_, _) =>

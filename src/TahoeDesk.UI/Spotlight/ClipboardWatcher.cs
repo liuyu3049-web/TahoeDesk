@@ -85,11 +85,14 @@ public sealed class ClipboardWatcher : IDisposable
                 {
                     int origW = img.PixelWidth;
                     int origH = img.PixelHeight;
-                    BitmapSource toEncode = img;
-                    if (origW > 360 || origH > 360)
+                    // Force Bgr32 first so Win32 32bpp screenshot DIBs (whose alpha channel is often 0!) render opaque!
+                    BitmapSource opaque = new FormatConvertedBitmap(img, PixelFormats.Bgr32, null, 0);
+                    opaque.Freeze();
+                    BitmapSource toEncode = opaque;
+                    if (origW > 420 || origH > 420)
                     {
-                        double scale = Math.Min(360.0 / origW, 360.0 / origH);
-                        var scaled = new TransformedBitmap(img, new ScaleTransform(scale, scale));
+                        double scale = Math.Min(420.0 / origW, 420.0 / origH);
+                        var scaled = new TransformedBitmap(opaque, new ScaleTransform(scale, scale));
                         scaled.Freeze();
                         toEncode = scaled;
                     }
@@ -98,7 +101,7 @@ public sealed class ClipboardWatcher : IDisposable
                     var encoder = new PngBitmapEncoder();
                     encoder.Frames.Add(BitmapFrame.Create(toEncode));
                     encoder.Save(ms);
-                    if (ms.Length > 0 && ms.Length <= 512 * 1024)
+                    if (ms.Length > 0 && ms.Length <= 768 * 1024)
                     {
                         _store.AddImage(ms.ToArray(), origW, origH);
                     }

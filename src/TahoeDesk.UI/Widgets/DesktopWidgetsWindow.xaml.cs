@@ -534,13 +534,12 @@ public partial class DesktopWidgetsWindow : Window
             var delBtn = new Button
             {
                 Content = "×",
-                Width = 18,
-                Height = 18,
+                Style = Application.Current.TryFindResource("RoundedGlassButtonStyle") as Style,
+                Width = 20,
+                Height = 20,
                 FontSize = 11,
                 Background = Brushes.Transparent,
-                Foreground = subtle,
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand
+                Foreground = subtle
             };
             delBtn.Click += (_, _) =>
             {
@@ -665,11 +664,12 @@ public partial class DesktopWidgetsWindow : Window
         {
             double lat = 39.9042, lon = 116.4074;
             string city = "北京";
+            using var geoCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(3));
             try
             {
-                string geoJson = await WeatherHttp.GetStringAsync("https://ipwho.is/").ConfigureAwait(false);
+                string geoJson = await WeatherHttp.GetStringAsync("http://ip-api.com/json/?lang=zh-CN&fields=lat,lon,city", geoCts.Token).ConfigureAwait(false);
                 using var gdoc = JsonDocument.Parse(geoJson);
-                if (gdoc.RootElement.TryGetProperty("latitude", out var la) && gdoc.RootElement.TryGetProperty("longitude", out var lo))
+                if (gdoc.RootElement.TryGetProperty("lat", out var la) && gdoc.RootElement.TryGetProperty("lon", out var lo))
                 {
                     lat = la.GetDouble();
                     lon = lo.GetDouble();
@@ -681,8 +681,9 @@ public partial class DesktopWidgetsWindow : Window
             }
             catch { }
 
+            using var weatherCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
             string url = $"https://api.open-meteo.com/v1/forecast?latitude={lat:0.####}&longitude={lon:0.####}&current=temperature_2m,weather_code&timezone=auto";
-            string wJson = await WeatherHttp.GetStringAsync(url).ConfigureAwait(false);
+            string wJson = await WeatherHttp.GetStringAsync(url, weatherCts.Token).ConfigureAwait(false);
             using var wdoc = JsonDocument.Parse(wJson);
             var cur = wdoc.RootElement.GetProperty("current");
             double temp = cur.GetProperty("temperature_2m").GetDouble();
@@ -699,6 +700,7 @@ public partial class DesktopWidgetsWindow : Window
         }
         catch
         {
+            _lastWeatherFetchUtc = DateTimeOffset.MinValue; // Allow retry later
             await Dispatcher.InvokeAsync(() => WeatherDescText.Text = "离线/暂不可用");
         }
     }

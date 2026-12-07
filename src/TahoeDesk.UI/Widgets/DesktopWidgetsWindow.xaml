@@ -269,9 +269,9 @@
                     <TextBlock x:Name="WgMediaTitle" Text="暂无媒体播放" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource WgFgBrush}" TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="WgMediaArtist" Text="打开播放器自动同步" FontSize="11" Foreground="{DynamicResource WgSubtleBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,7" />
                     <StackPanel Orientation="Horizontal">
-                        <Button Content="⏮" Width="28" Height="24" FontSize="11" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Margin="0,0,6,0" Click="OnWgMediaPrevClick" />
-                        <Button x:Name="WgMediaPlayBtn" Content="▶" Width="32" Height="24" FontSize="11.5" Background="#D80A84FF" Foreground="White" BorderThickness="0" Cursor="Hand" Margin="0,0,6,0" Click="OnWgMediaPlayPauseClick" />
-                        <Button Content="⏭" Width="28" Height="24" FontSize="11" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Click="OnWgMediaNextClick" />
+                        <Button Content="⏮" Style="{StaticResource RoundedGlassButtonStyle}" Width="30" Height="26" FontSize="11" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Margin="0,0,6,0" Click="OnWgMediaPrevClick" />
+                        <Button x:Name="WgMediaPlayBtn" Content="▶" Style="{StaticResource RoundedGlassButtonStyle}" Width="34" Height="26" FontSize="11.5" Background="#E00A84FF" Foreground="White" Margin="0,0,6,0" Click="OnWgMediaPlayPauseClick" />
+                        <Button Content="⏭" Style="{StaticResource RoundedGlassButtonStyle}" Width="30" Height="26" FontSize="11" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Click="OnWgMediaNextClick" />
                     </StackPanel>
                 </StackPanel>
             </DockPanel>
@@ -319,15 +319,15 @@
                 <DockPanel Margin="0,0,0,4">
                     <TextBlock Text="番茄专注钟" FontSize="12" FontWeight="Bold" Foreground="#FFFF6B4A" VerticalAlignment="Center" />
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                        <Button Content="25m" Padding="6,2" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Margin="0,0,4,0" Click="OnPomo25Click" />
-                        <Button Content="15m" Padding="6,2" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Margin="0,0,4,0" Click="OnPomo15Click" />
-                        <Button Content="5m" Padding="6,2" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Click="OnPomo5Click" />
+                        <Button Content="25m" Style="{StaticResource RoundedGlassButtonStyle}" Padding="7,3" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Margin="0,0,4,0" Click="OnPomo25Click" />
+                        <Button Content="15m" Style="{StaticResource RoundedGlassButtonStyle}" Padding="7,3" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Margin="0,0,4,0" Click="OnPomo15Click" />
+                        <Button Content="5m" Style="{StaticResource RoundedGlassButtonStyle}" Padding="7,3" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Click="OnPomo5Click" />
                     </StackPanel>
                 </DockPanel>
                 <DockPanel VerticalAlignment="Center" Margin="0,4,0,0">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="PomoStartBtn" Content="开始" Padding="12,5" FontSize="11.5" FontWeight="SemiBold" Background="#E0FF453A" Foreground="White" BorderThickness="0" Cursor="Hand" Margin="0,0,6,0" Click="OnPomoToggleClick" />
-                        <Button Content="重置" Padding="9,5" FontSize="11.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" BorderThickness="0" Cursor="Hand" Click="OnPomoResetClick" />
+                        <Button x:Name="PomoStartBtn" Content="开始" Style="{StaticResource RoundedGlassButtonStyle}" Padding="13,6" FontSize="11.5" FontWeight="SemiBold" Background="#E4FF453A" Foreground="White" Margin="0,0,6,0" Click="OnPomoToggleClick" />
+                        <Button Content="重置" Style="{StaticResource RoundedGlassButtonStyle}" Padding="10,6" FontSize="11.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Click="OnPomoResetClick" />
                     </StackPanel>
                     <TextBlock x:Name="PomoTimeText"
                                Text="25:00"

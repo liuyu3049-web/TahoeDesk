@@ -29,19 +29,20 @@ public partial class SpotlightWindow : Window
     private readonly List<Border> _rowVisuals = [];
     private SpotlightFilterMode _filterMode = SpotlightFilterMode.All;
     private nint _previousForegroundHwnd;
+    private nint _selfHwnd;
     private int _selectedIndex;
     private bool _isDarkMode = true;
 
     public SpotlightWindow(DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
+        _ = sampler;
         InitializeComponent();
-        GlassBackdrop.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
 
         SourceInitialized += (_, _) =>
         {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ExcludeFromCapture(hwnd);
+            _selfHwnd = new WindowInteropHelper(this).Handle;
+            WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, _isDarkMode);
         };
     }
 
@@ -62,17 +63,18 @@ public partial class SpotlightWindow : Window
 
     public void ApplySettings(GlassSettings settings, bool isDarkMode)
     {
-        _isDarkMode = isDarkMode;
-        GlassBackdrop.OpacityPreset = settings.OpacityPreset;
-        GlassBackdrop.IsDarkMode = isDarkMode;
+        bool effectiveDark = settings.GlassTint == GlassTintStyle.Dark || isDarkMode;
+        _isDarkMode = effectiveDark;
+        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, settings.OpacityPreset, settings.GlassTint);
+        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, effectiveDark);
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
-        Resources["SpotFgBrush"] = Frozen(isDarkMode ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
-        Resources["SpotSubtleBrush"] = Frozen(isDarkMode ? Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x94, 0x12, 0x13, 0x18));
-        Resources["SpotDividerBrush"] = Frozen(isDarkMode ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00));
-        Resources["SpotBadgeBgBrush"] = Frozen(isDarkMode ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x14, 0x00, 0x00, 0x00));
-        Resources["SpotSelectedBrush"] = Frozen(Color.FromArgb(0xE0, 0x0A, 0x84, 0xFF));
+        Resources["SpotFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
+        Resources["SpotSubtleBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xA4, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x90, 0x12, 0x13, 0x18));
+        Resources["SpotDividerBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x22, 0x00, 0x00, 0x00));
+        Resources["SpotBadgeBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00));
+        Resources["SpotSelectedBrush"] = Frozen(Color.FromArgb(0xE8, 0x0A, 0x84, 0xFF));
     }
 
     private void HideAndReleaseVisuals()
@@ -102,6 +104,7 @@ public partial class SpotlightWindow : Window
         RefreshSearchResults();
 
         Show();
+        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, _isDarkMode);
         Activate();
         QueryBox.Focus();
     }
@@ -117,7 +120,6 @@ public partial class SpotlightWindow : Window
     private void OnFilterAllClick(object sender, MouseButtonEventArgs e) => SetFilter(SpotlightFilterMode.All);
     private void OnFilterAppsClick(object sender, MouseButtonEventArgs e) => SetFilter(SpotlightFilterMode.Apps);
     private void OnFilterClipClick(object sender, MouseButtonEventArgs e) => SetFilter(SpotlightFilterMode.Clipboard);
-    private void OnFilterCmdClick(object sender, MouseButtonEventArgs e) => SetFilter(SpotlightFilterMode.Commands);
 
     private void UpdateFilterPillVisuals()
     {
@@ -137,7 +139,6 @@ public partial class SpotlightWindow : Window
         StylePill(FilterAllPill, _filterMode == SpotlightFilterMode.All);
         StylePill(FilterAppsPill, _filterMode == SpotlightFilterMode.Apps);
         StylePill(FilterClipPill, _filterMode == SpotlightFilterMode.Clipboard);
-        StylePill(FilterCmdPill, _filterMode == SpotlightFilterMode.Commands);
     }
 
     private void OnWindowDeactivated(object? sender, EventArgs e)
@@ -293,14 +294,14 @@ public partial class SpotlightWindow : Window
             }
             else
             {
-                bool isMathOrUnit = cur.Kind is SpotlightResultKind.Calculator or SpotlightResultKind.UnitConversion;
-                PreviewIconHost.Content = BuildResultIcon(cur, size: isMathOrUnit ? 48 : 64);
-                PreviewTitle.FontSize = isMathOrUnit ? 30 : 20;
+                bool isCalc = cur.Kind == SpotlightResultKind.Calculator;
+                PreviewIconHost.Content = BuildResultIcon(cur, size: isCalc ? 48 : 64);
+                PreviewTitle.FontSize = isCalc ? 30 : 20;
                 PreviewTitle.Text = cur.Title;
                 PreviewSubtitle.Text = cur.Subtitle;
                 PreviewHint.Text = cur.Kind switch
                 {
-                    SpotlightResultKind.Calculator or SpotlightResultKind.UnitConversion => "Enter 复制结果到剪贴板",
+                    SpotlightResultKind.Calculator => "Enter 复制结果到剪贴板",
                     SpotlightResultKind.SystemCommand => "Enter 立即执行系统命令",
                     SpotlightResultKind.WebSearch => "Enter 使用默认浏览器搜索",
                     _ => "Enter 打开 · Ctrl+Enter 在资源管理器中显示"
@@ -357,7 +358,7 @@ public partial class SpotlightWindow : Window
             };
         }
 
-        if (item.Kind is SpotlightResultKind.Calculator or SpotlightResultKind.UnitConversion)
+        if (item.Kind == SpotlightResultKind.Calculator)
         {
             return new Border
             {
@@ -367,7 +368,7 @@ public partial class SpotlightWindow : Window
                 Background = new LinearGradientBrush(Color.FromRgb(0xFF, 0x9F, 0x0A), Color.FromRgb(0xFF, 0x6B, 0x00), 90),
                 Child = new TextBlock
                 {
-                    Text = item.Kind == SpotlightResultKind.UnitConversion ? "⇄" : "=",
+                    Text = "=",
                     FontSize = size * 0.54,
                     FontWeight = FontWeights.Bold,
                     Foreground = Brushes.White,
@@ -455,7 +456,6 @@ public partial class SpotlightWindow : Window
             if (e.Key == Key.D1) { SetFilter(SpotlightFilterMode.All); e.Handled = true; return; }
             if (e.Key == Key.D2) { SetFilter(SpotlightFilterMode.Apps); e.Handled = true; return; }
             if (e.Key == Key.D3) { SetFilter(SpotlightFilterMode.Clipboard); e.Handled = true; return; }
-            if (e.Key == Key.D4) { SetFilter(SpotlightFilterMode.Commands); e.Handled = true; return; }
         }
 
         if (_results.Count == 0) return;
@@ -488,7 +488,6 @@ public partial class SpotlightWindow : Window
         switch (item.Kind)
         {
             case SpotlightResultKind.Calculator:
-            case SpotlightResultKind.UnitConversion:
                 try
                 {
                     _clipboardWatcher?.SuppressBriefly();
@@ -544,7 +543,6 @@ public partial class SpotlightWindow : Window
     private static string KindLabel(SpotlightResultKind kind) => kind switch
     {
         SpotlightResultKind.Calculator => "计算",
-        SpotlightResultKind.UnitConversion => "换算",
         SpotlightResultKind.Clipboard => "剪贴板",
         SpotlightResultKind.Application => "应用",
         SpotlightResultKind.SystemCommand => "命令",

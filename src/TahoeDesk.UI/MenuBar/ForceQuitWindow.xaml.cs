@@ -17,16 +17,23 @@ public partial class ForceQuitWindow : Window
 
     public ForceQuitWindow(IWindowTracker tracker, DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
+        _ = sampler;
         InitializeComponent();
         _tracker = tracker;
-        GlassBackdrop.OpacityPreset = preset;
-        GlassBackdrop.IsDarkMode = isDarkMode;
-        if (sampler is not null) GlassBackdrop.AttachSampler(sampler);
+        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, preset, GlassTintStyle.Clear);
+
+        static System.Windows.Media.SolidColorBrush Frozen(System.Windows.Media.Color c) { var b = new System.Windows.Media.SolidColorBrush(c); b.Freeze(); return b; }
+        Resources["FqFgBrush"] = Frozen(isDarkMode ? System.Windows.Media.Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF) : System.Windows.Media.Color.FromArgb(0xF0, 0x12, 0x14, 0x1A));
+        Resources["FqBtnBgBrush"] = Frozen(isDarkMode ? System.Windows.Media.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : System.Windows.Media.Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+        Resources["FqListBgBrush"] = Frozen(isDarkMode ? System.Windows.Media.Color.FromArgb(0x22, 0x00, 0x00, 0x00) : System.Windows.Media.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
 
         RefreshList();
-        SourceInitialized += (_, _) => WindowInteropHelperEx.ExcludeFromCapture(new System.Windows.Interop.WindowInteropHelper(this).Handle);
-        Closed += (_, _) => GlassBackdrop.Dispose();
-        MouseLeftButtonDown += (_, _) => DragMove();
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, isDarkMode);
+        };
+        MouseLeftButtonDown += (_, _) => { try { DragMove(); } catch { } };
     }
 
     private void RefreshList()

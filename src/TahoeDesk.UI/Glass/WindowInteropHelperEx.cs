@@ -13,6 +13,12 @@ public static class WindowInteropHelperEx
     private const nint WS_EX_TRANSPARENT = 0x00000020;
     private const nint WS_EX_TOOLWINDOW = 0x00000080;
     private const nint WS_EX_NOACTIVATE = 0x08000000;
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWA_BORDER_COLOR = 34;
+    private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    private const int DWMWCP_ROUND = 2;
+    private const int DWMSBT_TRANSIENTWINDOW = 3; // Real-time Win11 Acrylic frosted glass
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOACTIVATE = 0x0010;
@@ -34,6 +40,62 @@ public static class WindowInteropHelperEx
         nint style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         style |= WS_EX_TRANSPARENT;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+    }
+
+    /// <summary>
+    /// Applies real-time Windows 11 DWM Acrylic frosted translucent glass with crisp native rounded corners
+    /// and shadow — eliminates stale DXGI frames, self-capture ghosts, and uneven opacity over arbitrary windows.
+    /// </summary>
+    public static void ApplyNativeAcrylicGlass(nint hwnd, bool isDarkMode)
+    {
+        if (hwnd == 0) return;
+        try
+        {
+            int dark = isDarkMode ? 1 : 0;
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+            int corner = DWMWCP_ROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+            int backdrop = DWMSBT_TRANSIENTWINDOW;
+            DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+            int borderColor = isDarkMode ? 0x004A4644 : 0x00D8D4D0;
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Builds a uniform translucent tint overlay brush layered cleanly over real-time DWM Acrylic glass,
+    /// respecting OpacityPreset (Clear/Balanced/Frosted) and GlassTintStyle (Clear/Tinted/Dark).
+    /// </summary>
+    public static SolidColorBrush BuildAcrylicTintBrush(
+        bool isDarkMode,
+        TahoeDesk.Core.Config.GlassOpacityPreset preset,
+        TahoeDesk.Core.Config.GlassTintStyle tintStyle)
+    {
+        bool effectiveDark = tintStyle == TahoeDesk.Core.Config.GlassTintStyle.Dark || isDarkMode;
+        byte alpha = preset switch
+        {
+            TahoeDesk.Core.Config.GlassOpacityPreset.Clear => effectiveDark ? (byte)0x3E : (byte)0x48,
+            TahoeDesk.Core.Config.GlassOpacityPreset.Balanced => effectiveDark ? (byte)0x5C : (byte)0x68,
+            _ => effectiveDark ? (byte)0x7E : (byte)0x8A
+        };
+
+        Color baseCol = effectiveDark
+            ? Color.FromRgb(0x16, 0x18, 0x20)
+            : Color.FromRgb(0xF6, 0xF8, 0xFC);
+
+        if (tintStyle == TahoeDesk.Core.Config.GlassTintStyle.Tinted)
+        {
+            var ac = WallpaperLuminanceSampler.GetWallpaperAccentColor();
+            byte r = (byte)Math.Clamp(Math.Round(baseCol.R * 0.72 + ac.R * 0.28), 0, 255);
+            byte g = (byte)Math.Clamp(Math.Round(baseCol.G * 0.72 + ac.G * 0.28), 0, 255);
+            byte b = (byte)Math.Clamp(Math.Round(baseCol.B * 0.72 + ac.B * 0.28), 0, 255);
+            baseCol = Color.FromRgb(r, g, b);
+        }
+
+        var brush = new SolidColorBrush(Color.FromArgb(alpha, baseCol.R, baseCol.G, baseCol.B));
+        brush.Freeze();
+        return brush;
     }
 
     /// <summary>
@@ -85,4 +147,7 @@ public static class WindowInteropHelperEx
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
 }
