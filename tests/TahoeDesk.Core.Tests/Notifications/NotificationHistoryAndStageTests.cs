@@ -80,6 +80,40 @@ public sealed class NotificationHistoryAndStageTests
     }
 
     [Fact]
+    public void StageManagerCoordinator_ComputesProportionalNonUniformCardSizesAndPerspectiveOffsets()
+    {
+        var sizes = new (double WidthDip, double HeightDip)[]
+        {
+            (840, 780),   // medium square-ish
+            (1040, 660),  // landscape terminal
+            (380, 880),   // tall narrow vertical window
+            (1560, 920),  // large wide window
+            (860, 780)    // bottom medium square
+        };
+
+        var layout = StageManagerCoordinator.ComputeProportionalLayout(
+            sizes,
+            monitorTopDip: 0,
+            monitorWidthDip: 1600,
+            monitorHeightDip: 1000);
+
+        Assert.Equal(5, layout.Count);
+
+        // Tall narrow window must remain taller than wide and visibly narrower than the large wide window
+        Assert.True(layout[2].ThumbHeightDip > layout[2].ThumbWidthDip * 1.5);
+        Assert.True(layout[3].ThumbWidthDip > layout[2].ThumbWidthDip * 2.0);
+        Assert.True(layout[3].ThumbWidthDip > layout[0].ThumbWidthDip * 1.3);
+
+        // Perspective vertical offsets progress cleanly from negative (top) to positive (bottom)
+        Assert.True(layout[0].VerticalOffsetNorm < -0.3);
+        Assert.True(layout[4].VerticalOffsetNorm > 0.3);
+
+        // Entire stack stays clear of top MenuBar (38) and bottom Dock (96)
+        Assert.True(layout[0].TopDip >= 38);
+        Assert.True(layout[^1].TopDip + layout[^1].ThumbHeightDip <= 1000 - 90);
+    }
+
+    [Fact]
     public void LiveSystemMetricsProvider_FormatsNetworkSpeedsCleanly()
     {
         Assert.Equal("512 B/s", LiveSystemMetricsProvider.FormatSpeed(512));

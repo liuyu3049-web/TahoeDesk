@@ -843,7 +843,12 @@ public partial class App : Application
                     stableCopy = _stableRunningOrder.ToList();
                 }
 
-                if (settingsSnapshot.ShowMinimizedWindowsInDock)
+                if (settingsSnapshot.EnableStageManager)
+                {
+                    var aliveHwnds = new HashSet<nint>(windows.Select(w => w.Hwnd));
+                    _snapshotCache.Prune(aliveHwnds);
+                }
+                else if (settingsSnapshot.ShowMinimizedWindowsInDock)
                 {
                     var minimizedHwnds = new HashSet<nint>(windows.Where(w => w.IsMinimized).Select(w => w.Hwnd));
                     _snapshotCache.Prune(minimizedHwnds);
@@ -1263,8 +1268,8 @@ public partial class App : Application
             }
         }
 
-        if (!_settings.ShowMinimizedWindowsInDock) return;
-        var snap = WindowThumbnailCapturer.CaptureThumbnail(hwnd);
+        if (!_settings.ShowMinimizedWindowsInDock && !_settings.EnableStageManager) return;
+        var snap = WindowThumbnailCapturer.CaptureThumbnail(hwnd, targetWidth: 380, targetHeight: 380);
         if (snap is not null)
         {
             _snapshotCache.Put(hwnd, snap);
@@ -1523,7 +1528,7 @@ public partial class App : Application
         {
             if (_stageManager is null)
             {
-                _stageManager = new StageManagerWindow(primary.Monitor, _backdropSampler, _settings.OpacityPreset, isDark);
+                _stageManager = new StageManagerWindow(primary.Monitor, _backdropSampler, _settings.OpacityPreset, isDark, _snapshotCache);
             }
             else
             {

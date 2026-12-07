@@ -14,10 +14,72 @@ namespace TahoeDesk.UI.Dock;
 public static class WindowThumbnailCapturer
 {
     private const uint PW_RENDERFULLCONTENT = 0x00000002;
+    private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    private const int SW_SHOWMAXIMIZED = 3;
+    private const uint WPF_RESTORETOMAXIMIZED = 0x0002;
     private const int HALFTONE = 4;
     private const int SRCCOPY = 0x00CC0020;
 
-    public static BitmapSource? CaptureThumbnail(nint hwnd, int targetWidth = 160, int targetHeight = 112)
+    /// <summary>
+    /// Queries a window's true visual dimensions in DIPs even if currently minimized.
+    /// Uses DWMWA_EXTENDED_FRAME_BOUNDS when visible, or GetWindowPlacement.rcNormalPosition when minimized.
+    /// </summary>
+    public static (double WidthDip, double HeightDip) GetVisualWindowSizeDip(
+        nint hwnd,
+        double dpiScale,
+        double fallbackMonitorWidthDip,
+        double fallbackMonitorHeightDip)
+    {
+        double scale = dpiScale > 0.25 ? dpiScale : 1.0;
+        if (hwnd == 0 || !IsWindow(hwnd))
+        {
+            return (fallbackMonitorWidthDip * 0.62, fallbackMonitorHeightDip * 0.62);
+        }
+
+        if (IsIconic(hwnd))
+        {
+            var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+            if (GetWindowPlacement(hwnd, ref wp))
+            {
+                if ((wp.flags & WPF_RESTORETOMAXIMIZED) != 0 || wp.showCmd == SW_SHOWMAXIMIZED)
+                {
+                    return (fallbackMonitorWidthDip, Math.Max(300, fallbackMonitorHeightDip - 110));
+                }
+
+                int nw = wp.rcNormalPosition.Right - wp.rcNormalPosition.Left;
+                int nh = wp.rcNormalPosition.Bottom - wp.rcNormalPosition.Top;
+                if (nw >= 120 && nh >= 100 && nw <= 10000 && nh <= 10000)
+                {
+                    return (nw / scale, nh / scale);
+                }
+            }
+            return (fallbackMonitorWidthDip * 0.62, fallbackMonitorHeightDip * 0.62);
+        }
+
+        if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT extRc, Marshal.SizeOf<RECT>()) == 0)
+        {
+            int w = extRc.Right - extRc.Left;
+            int h = extRc.Bottom - extRc.Top;
+            if (w >= 120 && h >= 100 && w <= 10000 && h <= 10000)
+            {
+                return (w / scale, h / scale);
+            }
+        }
+
+        if (GetWindowRect(hwnd, out RECT rc))
+        {
+            int w = rc.Right - rc.Left;
+            int h = rc.Bottom - rc.Top;
+            if (w >= 120 && h >= 100 && w <= 10000 && h <= 10000)
+            {
+                return (w / scale, h / scale);
+            }
+        }
+
+        return (fallbackMonitorWidthDip * 0.62, fallbackMonitorHeightDip * 0.62);
+    }
+
+    public static BitmapSource? CaptureThumbnail(nint hwnd, int targetWidth = 360, int targetHeight = 360)
     {
         if (hwnd == 0 || !IsWindow(hwnd) || IsIconic(hwnd)) return null;
         if (!GetWindowRect(hwnd, out RECT rc)) return null;
@@ -25,6 +87,23 @@ public static class WindowThumbnailCapturer
         int srcW = rc.Right - rc.Left;
         int srcH = rc.Bottom - rc.Top;
         if (srcW < 64 || srcH < 48 || srcW > 8192 || srcH > 8192) return null;
+
+        // Crop invisible Win11 resize borders when DWM extended frame bounds are available
+        int cropX = 0, cropY = 0, cropW = srcW, cropH = srcH;
+        if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT extRc, Marshal.SizeOf<RECT>()) == 0)
+        {
+            int ex = Math.Clamp(extRc.Left - rc.Left, 0, srcW - 32);
+            int ey = Math.Clamp(extRc.Top - rc.Top, 0, srcH - 32);
+            int ew = Math.Clamp(extRc.Right - extRc.Left, 32, srcW - ex);
+            int eh = Math.Clamp(extRc.Bottom - extRc.Top, 32, srcH - ey);
+            if (ew >= 64 && eh >= 48)
+            {
+                cropX = ex;
+                cropY = ey;
+                cropW = ew;
+                cropH = eh;
+            }
+        }
 
         nint screenDc = GetDC(0);
         if (screenDc == 0) return null;
@@ -44,10 +123,11 @@ public static class WindowThumbnailCapturer
                 return null;
             }
 
-            // Preserve aspect ratio inside targetWidth x targetHeight
-            double scale = Math.Min((double)targetWidth / srcW, (double)targetHeight / srcH);
-            int dstW = Math.Max(24, (int)Math.Round(srcW * scale));
-            int dstH = Math.Max(18, (int)Math.Round(srcH * scale));
+            // Preserve exact visual aspect ratio inside targetWidth x targetHeight
+            double scale = Math.Min((double)targetWidth / cropW, (double)targetHeight / cropH);
+            if (scale > 1.0) scale = 1.0;
+            int dstW = Math.Max(32, (int)Math.Round(cropW * scale));
+            int dstH = Math.Max(24, (int)Math.Round(cropH * scale));
 
             thumbDc = CreateCompatibleDC(screenDc);
             thumbBmp = CreateCompatibleBitmap(screenDc, dstW, dstH);
@@ -55,15 +135,16 @@ public static class WindowThumbnailCapturer
             oldThumb = SelectObject(thumbDc, thumbBmp);
 
             SetStretchBltMode(thumbDc, HALFTONE);
-            StretchBlt(thumbDc, 0, 0, dstW, dstH, fullDc, 0, 0, srcW, srcH, SRCCOPY);
+            StretchBlt(thumbDc, 0, 0, dstW, dstH, fullDc, cropX, cropY, cropW, cropH, SRCCOPY);
 
-            var bmp = Imaging.CreateBitmapSourceFromHBitmap(
+            var rawBmp = Imaging.CreateBitmapSourceFromHBitmap(
                 thumbBmp,
                 IntPtr.Zero,
                 Int32Rect.Empty,
                 BitmapSizeOptions.FromEmptyOptions());
-            bmp.Freeze();
-            return bmp;
+            var opaqueBmp = new FormatConvertedBitmap(rawBmp, PixelFormats.Bgr32, null, 0);
+            opaqueBmp.Freeze();
+            return opaqueBmp;
         }
         catch
         {
@@ -85,6 +166,27 @@ public static class WindowThumbnailCapturer
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WINDOWPLACEMENT
+    {
+        public int length;
+        public uint flags;
+        public int showCmd;
+        public POINT ptMinPosition;
+        public POINT ptMaxPosition;
+        public RECT rcNormalPosition;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowPlacement(nint hWnd, ref WINDOWPLACEMENT lpwndpl);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
