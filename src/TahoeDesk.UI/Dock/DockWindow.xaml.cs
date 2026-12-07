@@ -72,6 +72,7 @@ public partial class DockWindow : Window
     private bool _isDarkMode;
     private IReadOnlyList<DockItemModel> _lastItems = [];
     private double? _rawPointerX;
+    private double? _contextMenuLockedPointerX;
     private bool _pointerActive;
     private double _lastFrameSeconds;
     private double _lastCursorPollMs;
@@ -116,6 +117,17 @@ public partial class DockWindow : Window
             WindowInteropHelperEx.ApplyShellOverlayStyles(hwnd);
             _contextMenu.OwnerAnchorHwnd = hwnd;
             _folderStackPopup.OwnerAnchorHwnd = hwnd;
+        };
+        _contextMenu.Closed += (_, _) =>
+        {
+            _contextMenuLockedPointerX = null;
+            if (!IsMouseOver)
+            {
+                _rawPointerX = null;
+                _pointerActive = false;
+                _hoveredItemId = null;
+                _layoutDirty = true;
+            }
         };
         MouseMove += OnDockMouseMove;
         MouseLeave += OnDockMouseLeave;
@@ -739,6 +751,11 @@ public partial class DockWindow : Window
 
     private void OnDockMouseMove(object sender, MouseEventArgs e)
     {
+        if (_contextMenu.IsOpen && _contextMenuLockedPointerX.HasValue)
+        {
+            return;
+        }
+
         var pt = e.GetPosition(RootContainer);
         double relCenter = pt.X - RootContainer.ActualWidth * 0.5;
         bool insideCapsuleX = Math.Abs(relCenter) <= (_currentCapsuleWidth * 0.5 + 8.0);
@@ -764,13 +781,23 @@ public partial class DockWindow : Window
 
     private void OnDockMouseLeave(object sender, MouseEventArgs e)
     {
-        _rawPointerX = null;
-        _pointerActive = false;
         _hoveredItemId = null;
         _pendingPreviewSlot = null;
         _previewHoverTimer.Stop();
         _previewWindow?.ScheduleHide();
         HideInlineTooltip();
+
+        // Native macOS behavior: keep the right-clicked Dock icon magnified while its context menu is open!
+        if (_contextMenu.IsOpen && _contextMenuLockedPointerX.HasValue)
+        {
+            _rawPointerX = _contextMenuLockedPointerX;
+            _pointerActive = true;
+            _layoutDirty = true;
+            return;
+        }
+
+        _rawPointerX = null;
+        _pointerActive = false;
         _layoutDirty = true;
     }
 
@@ -1356,9 +1383,30 @@ public partial class DockWindow : Window
             entries.Add(new(model.Title, OnClick: () => HandleItemClick(model)));
         }
 
+        // Lock magnification centered on the right-clicked icon (matching native macOS Dock behavior)
+        double canvasW = IconsCanvas.ActualWidth > 10 ? IconsCanvas.ActualWidth : Width;
+        var targetSlot = _slots.FirstOrDefault(s => ReferenceEquals(s.Container, anchor) || string.Equals(s.Model.Id, model.Id, StringComparison.Ordinal));
+        double lockedRelX = targetSlot is not null
+            ? (targetSlot.SlotTranslate.X + _settings.DockIconSize * 0.5) - canvasW * 0.5
+            : (_rawPointerX ?? 0.0);
+        _contextMenuLockedPointerX = lockedRelX;
+        _rawPointerX = lockedRelX;
+        _pointerActive = true;
+        _layoutDirty = true;
+
+        _pendingPreviewSlot = null;
+        _previewHoverTimer.Stop();
+        _previewWindow?.HidePreview();
+        HideInlineTooltip();
+
+        double activeScale = _settings.DockMagnificationEnabled
+            ? Math.Max(targetSlot?.IconScale.ScaleY ?? 1.0, _settings.DockMagnificationScale)
+            : 1.0;
+        double magnifiedLift = Math.Round(_settings.DockIconSize * Math.Max(0.0, activeScale - 1.0));
+
         _contextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
         _contextMenu.PlacementTarget = anchor;
-        _contextMenu.VerticalOffset = -8;
+        _contextMenu.VerticalOffset = -(magnifiedLift + 8.0);
         _contextMenu.Populate(entries, _isDarkMode);
         _contextMenu.IsOpen = true;
     }
