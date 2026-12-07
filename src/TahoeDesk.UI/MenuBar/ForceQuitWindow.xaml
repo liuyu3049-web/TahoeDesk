@@ -12,16 +12,18 @@
         WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
-        TextOptions.TextFormattingMode="Ideal"
-        TextOptions.TextRenderingMode="Grayscale"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
         Topmost="True">
-    <Grid>
-        <glass:LiquidGlassSurface x:Name="GlassBackdrop"
-                                  CornerRadius="20"
-                                  ShadowPadding="16"
-                                  IsOverlayCard="True"
-                                  IsDarkMode="True" />
-        <DockPanel Margin="30,26,30,26">
+    <Grid Margin="14,10,14,16">
+        <Border x:Name="ShellCard"
+                CornerRadius="20"
+                BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.30" Color="#000000" />
+            </Border.Effect>
+        </Border>
+        <DockPanel Margin="18,16,18,16">
             <TextBlock DockPanel.Dock="Top"
                        Text="强制退出应用程序"
                        FontSize="15"

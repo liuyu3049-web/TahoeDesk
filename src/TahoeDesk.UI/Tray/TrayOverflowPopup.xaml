@@ -8,15 +8,20 @@
        Placement="Bottom">
     <Grid MinWidth="212"
           MaxWidth="268"
-          TextOptions.TextFormattingMode="Ideal"
-          TextOptions.TextRenderingMode="Grayscale">
-        <glass:LiquidGlassSurface x:Name="GlassBackdrop"
-                                  CornerRadius="14"
-                                  ShadowPadding="16"
-                                  IsOverlayCard="True"
-                                  IsDarkMode="True" />
+          Margin="12,6,12,14"
+          UseLayoutRounding="True"
+          SnapsToDevicePixels="True"
+          TextOptions.TextFormattingMode="Display"
+          TextOptions.TextRenderingMode="ClearType">
+        <Border x:Name="ShellCard"
+                CornerRadius="16"
+                BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="20" ShadowDepth="5" Opacity="0.28" Color="#000000" />
+            </Border.Effect>
+        </Border>
 
-        <StackPanel Margin="24,22,24,22">
+        <StackPanel Margin="14,12,14,12">
             <WrapPanel x:Name="IconsWrapPanel"
                        Orientation="Horizontal"
                        ItemWidth="36"

@@ -56,12 +56,9 @@ public partial class TrayOverflowPopup : Popup
     public void ConfigureVisuals(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
         _isDarkMode = isDarkMode;
-        GlassBackdrop.OpacityPreset = preset;
-        GlassBackdrop.IsDarkMode = isDarkMode;
-        if (sampler is not null)
-        {
-            GlassBackdrop.AttachSampler(sampler);
-        }
+        _ = sampler;
+        _ = preset;
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
 
         Resources["TrayFgBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["TraySubtleBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xA0, 0x12, 0x13, 0x18));

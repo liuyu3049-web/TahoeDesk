@@ -17,21 +17,18 @@ public partial class ForceQuitWindow : Window
 
     public ForceQuitWindow(IWindowTracker tracker, DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
+        _ = sampler;
+        _ = preset;
         InitializeComponent();
         _tracker = tracker;
-        var primaryMon = TahoeDesk.Core.Shell.MonitorContext.GetPrimaryMonitor();
-        sampler?.CaptureFreshFrameForMonitor(primaryMon.Bounds);
-        GlassBackdrop.OpacityPreset = preset;
-        GlassBackdrop.IsDarkMode = isDarkMode;
-        if (sampler is not null) GlassBackdrop.AttachSampler(sampler);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
 
         static System.Windows.Media.SolidColorBrush Frozen(System.Windows.Media.Color c) { var b = new System.Windows.Media.SolidColorBrush(c); b.Freeze(); return b; }
         Resources["FqFgBrush"] = Frozen(isDarkMode ? System.Windows.Media.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : System.Windows.Media.Color.FromArgb(0xFF, 0x0C, 0x0E, 0x14));
         Resources["FqBtnBgBrush"] = Frozen(isDarkMode ? System.Windows.Media.Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : System.Windows.Media.Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
-        Resources["FqListBgBrush"] = Frozen(isDarkMode ? System.Windows.Media.Color.FromArgb(0x22, 0x00, 0x00, 0x00) : System.Windows.Media.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+        Resources["FqListBgBrush"] = Frozen(isDarkMode ? System.Windows.Media.Color.FromArgb(0x22, 0x00, 0x00, 0x00) : System.Windows.Media.Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF));
 
         RefreshList();
-        Closed += (_, _) => GlassBackdrop.Dispose();
         MouseLeftButtonDown += (_, _) => { try { DragMove(); } catch { } };
     }
 

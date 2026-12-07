@@ -19,8 +19,6 @@ public partial class QuickSettingsWindow : Window
     private readonly Func<string?>? _onExportDiagnostics;
     private readonly Action<string>? _onQuickCommand;
     private GlassSettings _current;
-    private bool _isDarkMode;
-    private nint _selfHwnd;
     private bool _loading = true;
 
     public QuickSettingsWindow(
@@ -35,7 +33,6 @@ public partial class QuickSettingsWindow : Window
         _ = sampler;
         InitializeComponent();
         _current = settings;
-        _isDarkMode = isDarkMode;
         _onUpdated = onUpdated;
         _onRestoreAndExit = onRestoreAndExit;
         _onExportDiagnostics = onExportDiagnostics;
@@ -86,11 +83,6 @@ public partial class QuickSettingsWindow : Window
         VersionFooterText.Text = $"TahoeDesk v{DiagnosticsReportBuilder.AppVersion} · Liquid Glass Desktop Shell";
         _loading = false;
 
-        SourceInitialized += (_, _) =>
-        {
-            _selfHwnd = new WindowInteropHelper(this).Handle;
-            ApplyDwmAcrylic(_isDarkMode);
-        };
         MouseLeftButtonDown += (_, _) =>
         {
             try { DragMove(); } catch { }
@@ -108,9 +100,6 @@ public partial class QuickSettingsWindow : Window
 
     private void ApplyWindowTheme(bool isDarkMode)
     {
-        _isDarkMode = isDarkMode;
-        ApplyDwmAcrylic(isDarkMode);
-
         static SolidColorBrush Frozen(Color c)
         {
             var b = new SolidColorBrush(c);
@@ -118,22 +107,17 @@ public partial class QuickSettingsWindow : Window
             return b;
         }
 
-        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, _current.OpacityPreset, _current.GlassTint);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
         Resources["SettingsFgBrush"] = Frozen(
             isDarkMode ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["SettingsSubtleBrush"] = Frozen(
             isDarkMode ? Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x9E, 0x12, 0x13, 0x18));
         Resources["SettingsCardBgBrush"] = Frozen(
-            isDarkMode ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x8A, 0xFF, 0xFF, 0xFF));
+            isDarkMode ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF));
         Resources["SettingsCardBorderBrush"] = Frozen(
-            isDarkMode ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0x00, 0x00, 0x00));
+            isDarkMode ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00));
         Resources["SettingsCloseBgBrush"] = Frozen(
-            isDarkMode ? Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
-    }
-
-    private void ApplyDwmAcrylic(bool isDark)
-    {
-        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, isDark, _current.OpacityPreset, _current.GlassTint);
+            isDarkMode ? Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00));
     }
 
     private static void SelectComboByTag(ComboBox combo, string tag)

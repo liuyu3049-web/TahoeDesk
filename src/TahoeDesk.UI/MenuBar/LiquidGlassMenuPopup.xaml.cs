@@ -37,6 +37,7 @@ public partial class LiquidGlassMenuPopup : Popup
     }
 
     private DxgiBackdropSampler? _sampler;
+    private GlassOpacityPreset _preset = GlassOpacityPreset.Clear;
     private LiquidGlassMenuPopup? _openSubmenu;
     private readonly OutsideClickDismissHook? _dismissHook;
     private readonly bool _isRoot;
@@ -87,12 +88,8 @@ public partial class LiquidGlassMenuPopup : Popup
     public void ConfigureVisuals(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
         _sampler = sampler;
-        GlassBackdrop.OpacityPreset = preset;
-        GlassBackdrop.IsDarkMode = isDarkMode;
-        if (sampler is not null)
-        {
-            GlassBackdrop.AttachSampler(sampler);
-        }
+        _preset = preset;
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
     }
 
     public void Populate(IReadOnlyList<PopupMenuEntry> entries, bool isDarkMode)
@@ -272,7 +269,7 @@ public partial class LiquidGlassMenuPopup : Popup
             HorizontalOffset = -6,
             VerticalOffset = -12
         };
-        _openSubmenu.ConfigureVisuals(_sampler, GlassBackdrop.OpacityPreset, isDarkMode);
+        _openSubmenu.ConfigureVisuals(_sampler, _preset, isDarkMode);
         _openSubmenu.Populate(children, isDarkMode);
         _openSubmenu.IsOpen = true;
     }

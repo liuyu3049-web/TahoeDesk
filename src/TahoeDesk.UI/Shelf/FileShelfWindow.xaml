@@ -15,17 +15,19 @@
         Topmost="True"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
-        TextOptions.TextFormattingMode="Ideal"
-        TextOptions.TextRenderingMode="Grayscale"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
         DragOver="OnShelfDragOver"
         Drop="OnShelfDrop">
-    <Grid>
-        <glass:LiquidGlassSurface x:Name="GlassBackdrop"
-                                  CornerRadius="20"
-                                  ShadowPadding="14"
-                                  IsOverlayCard="True"
-                                  IsDarkMode="True" />
-        <StackPanel Margin="26,22,26,22">
+    <Grid Margin="12,8,12,14">
+        <Border x:Name="ShellCard"
+                CornerRadius="20"
+                BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.30" Color="#000000" />
+            </Border.Effect>
+        </Border>
+        <StackPanel Margin="14,14,14,14">
             <!-- Header (Draggable) -->
             <DockPanel Margin="0,0,0,10" Cursor="SizeAll" MouseLeftButtonDown="OnHeaderMouseDown">
                 <Button Content="✕"

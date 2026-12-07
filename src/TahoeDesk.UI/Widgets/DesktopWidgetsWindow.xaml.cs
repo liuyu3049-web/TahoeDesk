@@ -69,18 +69,10 @@ public partial class DesktopWidgetsWindow : Window
 
     public DesktopWidgetsWindow(MonitorContext monitor, DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
+        _ = sampler;
         _monitor = monitor;
         _settings = settings;
         InitializeComponent();
-
-        CalGlass.AttachSampler(sampler);
-        ClockGlass.AttachSampler(sampler);
-        SystemGlass.AttachSampler(sampler);
-        NotesGlass.AttachSampler(sampler);
-        NowPlayingGlass.AttachSampler(sampler);
-        TodoGlass.AttachSampler(sampler);
-        PomodoroGlass.AttachSampler(sampler);
-        WeatherGlass.AttachSampler(sampler);
 
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _clockTimer.Tick += (_, _) => UpdateClock();
@@ -144,14 +136,6 @@ public partial class DesktopWidgetsWindow : Window
             _mediaTimer.Stop();
             _pomoTimer.Stop();
             _notesSaveTimer.Stop();
-            CalGlass.Dispose();
-            ClockGlass.Dispose();
-            SystemGlass.Dispose();
-            NotesGlass.Dispose();
-            NowPlayingGlass.Dispose();
-            TodoGlass.Dispose();
-            PomodoroGlass.Dispose();
-            WeatherGlass.Dispose();
         };
 
         ApplySettings(monitor, settings, isDarkMode);
@@ -172,15 +156,6 @@ public partial class DesktopWidgetsWindow : Window
         TodoCard.Visibility = settings.WidgetTodoEnabled ? Visibility.Visible : Visibility.Collapsed;
         PomodoroCard.Visibility = settings.WidgetPomodoroEnabled ? Visibility.Visible : Visibility.Collapsed;
         WeatherCard.Visibility = settings.WidgetWeatherEnabled ? Visibility.Visible : Visibility.Collapsed;
-
-        CalGlass.OpacityPreset = settings.OpacityPreset;
-        ClockGlass.OpacityPreset = settings.OpacityPreset;
-        SystemGlass.OpacityPreset = settings.OpacityPreset;
-        NotesGlass.OpacityPreset = settings.OpacityPreset;
-        NowPlayingGlass.OpacityPreset = settings.OpacityPreset;
-        TodoGlass.OpacityPreset = settings.OpacityPreset;
-        PomodoroGlass.OpacityPreset = settings.OpacityPreset;
-        WeatherGlass.OpacityPreset = settings.OpacityPreset;
 
         if (!string.Equals(NotesTextBox.Text, settings.DesktopNotesText, StringComparison.Ordinal))
         {
@@ -239,14 +214,14 @@ public partial class DesktopWidgetsWindow : Window
     {
         static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
-        CalGlass.IsDarkMode = isDark;
-        ClockGlass.IsDarkMode = isDark;
-        SystemGlass.IsDarkMode = isDark;
-        NotesGlass.IsDarkMode = isDark;
-        NowPlayingGlass.IsDarkMode = isDark;
-        TodoGlass.IsDarkMode = isDark;
-        PomodoroGlass.IsDarkMode = isDark;
-        WeatherGlass.IsDarkMode = isDark;
+        WindowInteropHelperEx.ApplyUnifiedShellCard(CalShell, isDark);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ClockShell, isDark);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(SystemShell, isDark);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(NotesShell, isDark);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(NowPlayingShell, isDark);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(TodoShell, isDark);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(PomodoroShell, isDark);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(WeatherShell, isDark);
 
         var fg = Freeze(isDark ? Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF6, 0x0F, 0x11, 0x17));
         var subtle = Freeze(isDark ? Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xC8, 0x14, 0x16, 0x20));
@@ -268,60 +243,9 @@ public partial class DesktopWidgetsWindow : Window
         double w = NotesClipContainer.ActualWidth;
         double h = NotesClipContainer.ActualHeight;
         if (w < 8 || h < 8) return;
-        NotesClipContainer.Clip = BuildSquircleGeometry(w, h, cornerRadius: 21.2);
-    }
-
-    /// <summary>
-    /// Generates an exact Apple Squircle superellipse clip (exponent p=2.4) matching
-    /// LiquidGlass.hlsl sdSquircle() to subpixel accuracy so the Notes header hugs the
-    /// glass rim seamlessly around top-left and top-right corners with zero white gap.
-    /// </summary>
-    private static Geometry BuildSquircleGeometry(double width, double height, double cornerRadius)
-    {
-        double r = Math.Min(cornerRadius, Math.Min(width * 0.5, height * 0.5));
-        const double exp = 2.0 / 2.4;
-        const int steps = 16;
-
-        var pts = new List<Point>((steps + 1) * 4);
-
-        // Top-left corner: (0, r) -> (r, 0)
-        for (int i = 0; i <= steps; i++)
-        {
-            double a = (Math.PI * 0.5) * i / steps;
-            double x = r - r * Math.Pow(Math.Cos(a), exp);
-            double y = r - r * Math.Pow(Math.Sin(a), exp);
-            pts.Add(new Point(x, y));
-        }
-        // Top-right corner: (w - r, 0) -> (w, r)
-        for (int i = 0; i <= steps; i++)
-        {
-            double a = (Math.PI * 0.5) * i / steps;
-            double x = (width - r) + r * Math.Pow(Math.Sin(a), exp);
-            double y = r - r * Math.Pow(Math.Cos(a), exp);
-            pts.Add(new Point(x, y));
-        }
-        // Bottom-right corner: (w, h - r) -> (w - r, h)
-        for (int i = 0; i <= steps; i++)
-        {
-            double a = (Math.PI * 0.5) * i / steps;
-            double x = (width - r) + r * Math.Pow(Math.Cos(a), exp);
-            double y = (height - r) + r * Math.Pow(Math.Sin(a), exp);
-            pts.Add(new Point(x, y));
-        }
-        // Bottom-left corner: (r, h) -> (0, h - r)
-        for (int i = 0; i <= steps; i++)
-        {
-            double a = (Math.PI * 0.5) * i / steps;
-            double x = r - r * Math.Pow(Math.Sin(a), exp);
-            double y = (height - r) + r * Math.Pow(Math.Cos(a), exp);
-            pts.Add(new Point(x, y));
-        }
-
-        var fig = new PathFigure { StartPoint = pts[0], IsClosed = true, IsFilled = true };
-        fig.Segments.Add(new PolyLineSegment(pts.GetRange(1, pts.Count - 1), isStroked: false));
-        var geo = new PathGeometry([fig]);
+        var geo = new RectangleGeometry(new Rect(0, 0, w, h), 19, 19);
         geo.Freeze();
-        return geo;
+        NotesClipContainer.Clip = geo;
     }
 
     private void UpdateClock()

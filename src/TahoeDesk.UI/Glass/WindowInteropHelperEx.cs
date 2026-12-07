@@ -36,6 +36,39 @@ public static class WindowInteropHelperEx
 
     public static SolidColorBrush AcrylicHitTestBrush => HitTestTransparentBrush;
 
+    private static readonly LinearGradientBrush UnifiedLightShellBg = CreateFrozenGrad(
+        Color.FromArgb(0xEC, 0xF6, 0xF8, 0xFC),
+        Color.FromArgb(0xE0, 0xE9, 0xEE, 0xF7));
+    private static readonly LinearGradientBrush UnifiedDarkShellBg = CreateFrozenGrad(
+        Color.FromArgb(0xDC, 0x20, 0x23, 0x2E),
+        Color.FromArgb(0xD2, 0x16, 0x18, 0x22));
+    private static readonly SolidColorBrush UnifiedLightShellBorder = CreateFrozenBrush(Color.FromArgb(0x30, 0x00, 0x00, 0x00));
+    private static readonly SolidColorBrush UnifiedDarkShellBorder = CreateFrozenBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+
+    private static LinearGradientBrush CreateFrozenGrad(Color top, Color bottom)
+    {
+        var g = new LinearGradientBrush(top, bottom, 90);
+        g.Freeze();
+        return g;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
+    /// <summary>
+    /// Applies the unified Notification-Center-style soft translucent frosted card shell
+    /// (crisp ClearType text, gentle translucency, subtle 1px border, zero DXGI/DWM artifacts).
+    /// </summary>
+    public static void ApplyUnifiedShellCard(System.Windows.Controls.Border shellBorder, bool isDarkMode)
+    {
+        shellBorder.Background = isDarkMode ? UnifiedDarkShellBg : UnifiedLightShellBg;
+        shellBorder.BorderBrush = isDarkMode ? UnifiedDarkShellBorder : UnifiedLightShellBorder;
+    }
+
     public static void ApplyShellOverlayStyles(nint hwnd)
     {
         if (hwnd == 0) return;

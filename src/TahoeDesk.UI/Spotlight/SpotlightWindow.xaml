@@ -13,18 +13,20 @@
         Topmost="True"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
-        TextOptions.TextFormattingMode="Ideal"
-        TextOptions.TextRenderingMode="Grayscale"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
         PreviewKeyDown="OnWindowPreviewKeyDown"
         Deactivated="OnWindowDeactivated">
-    <Grid>
-        <glass:LiquidGlassSurface x:Name="GlassBackdrop"
-                                  CornerRadius="20"
-                                  ShadowPadding="16"
-                                  IsOverlayCard="True"
-                                  IsDarkMode="True" />
+    <Grid Margin="14,10,14,16">
+        <Border x:Name="ShellCard"
+                CornerRadius="20"
+                BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.30" Color="#000000" />
+            </Border.Effect>
+        </Border>
 
-        <StackPanel Margin="28,24,28,24">
+        <StackPanel Margin="18,14,18,14">
             <!-- Top Search Input Bar -->
             <DockPanel Height="42">
                 <TextBlock Text="⌕"

@@ -11,12 +11,10 @@ public partial class AboutPcDialog : Window
 {
     public AboutPcDialog(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
+        _ = sampler;
+        _ = preset;
         InitializeComponent();
-        var primaryMon = TahoeDesk.Core.Shell.MonitorContext.GetPrimaryMonitor();
-        sampler?.CaptureFreshFrameForMonitor(primaryMon.Bounds);
-        GlassBackdrop.OpacityPreset = preset;
-        GlassBackdrop.IsDarkMode = isDarkMode;
-        if (sampler is not null) GlassBackdrop.AttachSampler(sampler);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
         ApplyTheme(isDarkMode);
 
         var info = SystemHardwareInfoProvider.Collect();
@@ -36,7 +34,6 @@ public partial class AboutPcDialog : Window
         UptimeText.Text = info.UptimeSummary;
         ShellVersionText.Text = info.ShellVersion;
 
-        Closed += (_, _) => GlassBackdrop.Dispose();
         MouseLeftButtonDown += (_, _) =>
         {
             try { DragMove(); } catch { }

@@ -45,12 +45,9 @@ public partial class BatteryPopup : Popup
 
     public void ConfigureVisuals(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
-        GlassBackdrop.OpacityPreset = preset;
-        GlassBackdrop.IsDarkMode = isDarkMode;
-        if (sampler is not null)
-        {
-            GlassBackdrop.AttachSampler(sampler);
-        }
+        _ = sampler;
+        _ = preset;
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
 
         Resources["BatFgBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["BatSubtleBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x92, 0x12, 0x13, 0x18));

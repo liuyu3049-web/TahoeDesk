@@ -10,18 +10,20 @@
         Background="Transparent"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
-        TextOptions.TextFormattingMode="Ideal"
-        TextOptions.TextRenderingMode="Grayscale"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         Topmost="True">
-    <Grid>
-        <glass:LiquidGlassSurface x:Name="GlassBackdrop"
-                                  CornerRadius="22"
-                                  ShadowPadding="16"
-                                  IsOverlayCard="True"
-                                  IsDarkMode="True" />
-        <StackPanel Margin="34,28,34,28">
+    <Grid Margin="14,10,14,16">
+        <Border x:Name="ShellCard"
+                CornerRadius="20"
+                BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.30" Color="#000000" />
+            </Border.Effect>
+        </Border>
+        <StackPanel Margin="22,18,22,18">
             <Image Source="pack://application:,,,/Assets/TahoeDesk.png"
                    Width="76"
                    Height="76"

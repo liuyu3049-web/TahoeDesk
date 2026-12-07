@@ -37,7 +37,6 @@ public partial class SpotlightWindow : Window
     {
         _sampler = sampler;
         InitializeComponent();
-        GlassBackdrop.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
     }
 
@@ -60,8 +59,7 @@ public partial class SpotlightWindow : Window
     {
         bool effectiveDark = settings.GlassTint == GlassTintStyle.Dark || isDarkMode;
         _isDarkMode = effectiveDark;
-        GlassBackdrop.OpacityPreset = settings.OpacityPreset;
-        GlassBackdrop.IsDarkMode = effectiveDark;
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, effectiveDark);
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
@@ -98,12 +96,7 @@ public partial class SpotlightWindow : Window
         UpdateFilterPillVisuals();
         RefreshSearchResults();
 
-        // Capture exact live screen pixels BEFORE Spotlight opens -> true frosted glass over ANY window behind!
-        if (!IsVisible)
-        {
-            _sampler.CaptureFreshFrameForMonitor(monitor.Bounds);
-        }
-
+        _ = _sampler;
         Show();
         Activate();
         QueryBox.Focus();

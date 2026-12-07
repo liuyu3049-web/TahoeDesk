@@ -29,7 +29,6 @@ public partial class FileShelfWindow : Window
     {
         _sampler = sampler;
         InitializeComponent();
-        GlassBackdrop.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
 
         SourceInitialized += (_, _) =>
@@ -37,25 +36,24 @@ public partial class FileShelfWindow : Window
             _selfHwnd = new WindowInteropHelper(this).Handle;
             WindowInteropHelperEx.ApplyShellOverlayStyles(_selfHwnd);
         };
-        LocationChanged += (_, _) => GlassBackdrop.NotifyMoved();
     }
 
     public void ApplySettings(GlassSettings settings, bool isDarkMode)
     {
         bool effectiveDark = settings.GlassTint == GlassTintStyle.Dark || isDarkMode;
-        GlassBackdrop.OpacityPreset = settings.OpacityPreset;
-        GlassBackdrop.IsDarkMode = effectiveDark;
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, effectiveDark);
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
         Resources["ShelfFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0x0C, 0x0E, 0x14));
         Resources["ShelfSubtleBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xA4, 0x14, 0x18, 0x22));
         Resources["ShelfPillBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
-        Resources["ShelfDropBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF));
-        Resources["ShelfBorderBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0x00, 0x00, 0x00));
+        Resources["ShelfDropBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+        Resources["ShelfBorderBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0x00, 0x00, 0x00));
     }
 
     public void SummonNearPoint(int screenPxX, int screenPxY, MonitorContext monitor)
     {
+        _ = _sampler;
         double scale = Math.Max(0.5, monitor.DpiScale);
         double monL = monitor.Bounds.Left / scale;
         double monT = monitor.Bounds.Top / scale;
@@ -67,11 +65,7 @@ public partial class FileShelfWindow : Window
         Left = Math.Clamp(targetL, monL + 14, Math.Max(monL + 14, monR - Width - 14));
         Top = Math.Clamp(targetT, monT + 38, Math.Max(monT + 38, monB - 240));
 
-        if (!IsVisible)
-        {
-            _sampler.CaptureFreshFrameForMonitor(monitor.Bounds);
-            Show();
-        }
+        if (!IsVisible) Show();
         WindowInteropHelperEx.EnsureTopmost(_selfHwnd != 0 ? _selfHwnd : new WindowInteropHelper(this).Handle);
     }
 
@@ -86,7 +80,6 @@ public partial class FileShelfWindow : Window
         double scale = Math.Max(0.5, monitor.DpiScale);
         Left = (monitor.Bounds.Right / scale) - Width - 20;
         Top = (monitor.Bounds.Top / scale) + Math.Max(90, monitor.HeightDip * 0.28);
-        _sampler.CaptureFreshFrameForMonitor(monitor.Bounds);
         Show();
         WindowInteropHelperEx.EnsureTopmost(_selfHwnd != 0 ? _selfHwnd : new WindowInteropHelper(this).Handle);
     }

@@ -43,7 +43,6 @@ public partial class QuickLookWindow : Window
     {
         _sampler = sampler;
         InitializeComponent();
-        GlassBackdrop.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
 
         _mediaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
@@ -53,8 +52,7 @@ public partial class QuickLookWindow : Window
     public void ApplySettings(GlassSettings settings, bool isDarkMode)
     {
         bool effectiveDark = settings.GlassTint == GlassTintStyle.Dark || isDarkMode;
-        GlassBackdrop.OpacityPreset = settings.OpacityPreset;
-        GlassBackdrop.IsDarkMode = effectiveDark;
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, effectiveDark);
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
         Resources["QlFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0x0C, 0x0E, 0x14));
@@ -103,11 +101,8 @@ public partial class QuickLookWindow : Window
             }
         }
 
-        if (!IsVisible)
-        {
-            _sampler.CaptureFreshFrameForMonitor(monitor.Bounds);
-            Show();
-        }
+        _ = _sampler;
+        if (!IsVisible) Show();
         Activate();
         Focus();
     }

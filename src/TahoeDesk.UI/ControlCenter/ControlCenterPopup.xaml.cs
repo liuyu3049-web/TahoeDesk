@@ -167,12 +167,8 @@ public partial class ControlCenterPopup : Popup
     public void ConfigureVisuals(DxgiBackdropSampler? sampler, GlassSettings settings, bool isDarkMode)
     {
         _currentTheme = settings.Theme;
-        GlassBackdrop.OpacityPreset = settings.OpacityPreset;
-        GlassBackdrop.IsDarkMode = isDarkMode;
-        if (sampler is not null)
-        {
-            GlassBackdrop.AttachSampler(sampler);
-        }
+        _ = sampler;
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
 
         Resources["CcFgBrush"] = isDarkMode ? DarkFgBrush : LightFgBrush;
         Resources["CcSubtleBrush"] = isDarkMode ? DarkSubtleBrush : LightSubtleBrush;

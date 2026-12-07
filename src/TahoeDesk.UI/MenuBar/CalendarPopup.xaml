@@ -6,15 +6,20 @@
        PopupAnimation="Fade"
        StaysOpen="False"
        Placement="Bottom">
-    <Grid Width="312"
+    <Grid Width="304"
+          Margin="12,6,12,14"
+          UseLayoutRounding="True"
+          SnapsToDevicePixels="True"
           TextOptions.TextFormattingMode="Display"
           TextOptions.TextRenderingMode="ClearType">
-        <glass:LiquidGlassSurface x:Name="GlassBackdrop"
-                                  CornerRadius="16"
-                                  ShadowPadding="16"
-                                  IsOverlayCard="True"
-                                  IsDarkMode="True" />
-        <StackPanel Margin="26,24,26,24">
+        <Border x:Name="ShellCard"
+                CornerRadius="18"
+                BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="20" ShadowDepth="5" Opacity="0.28" Color="#000000" />
+            </Border.Effect>
+        </Border>
+        <StackPanel Margin="14,14,14,14">
             <DockPanel Margin="0,0,0,10">
                 <TextBlock x:Name="MonthTitleText"
                            FontSize="15"
