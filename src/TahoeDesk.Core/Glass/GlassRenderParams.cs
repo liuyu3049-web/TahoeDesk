@@ -24,24 +24,24 @@ public readonly record struct GlassRenderParams(
         if (isOverlayCard)
         {
             // Menus, Calendar, and Settings panels sit over arbitrary busy/white windows:
-            // use stronger blur & richer adaptive tint with clean subtle bevel refraction.
+            // use rich 22px frosted blur with genuine macOS translucent glass (not opaque paint!).
             return preset switch
             {
                 GlassOpacityPreset.Clear => new GlassRenderParams(
                     CornerRadiusPx: cornerRadiusPx,
                     RefractionBandPx: 8f,
                     RefractionStrength: 0.0028f,
-                    BlurRadius: 18f,
-                    TintAlpha: isDarkMode ? 0.62f : 0.72f,
-                    SpecularStrength: isDarkMode ? 0.34f : 0.55f,
+                    BlurRadius: 22f,
+                    TintAlpha: isDarkMode ? 0.56f : 0.54f,
+                    SpecularStrength: isDarkMode ? 0.36f : 0.58f,
                     IsDarkMode: isDarkMode),
 
                 GlassOpacityPreset.Balanced => new GlassRenderParams(
                     CornerRadiusPx: cornerRadiusPx,
                     RefractionBandPx: 7f,
                     RefractionStrength: 0.0022f,
-                    BlurRadius: 22f,
-                    TintAlpha: isDarkMode ? 0.72f : 0.80f,
+                    BlurRadius: 24f,
+                    TintAlpha: isDarkMode ? 0.58f : 0.62f,
                     SpecularStrength: isDarkMode ? 0.30f : 0.48f,
                     IsDarkMode: isDarkMode),
 
@@ -50,7 +50,7 @@ public readonly record struct GlassRenderParams(
                     RefractionBandPx: 6f,
                     RefractionStrength: 0.0016f,
                     BlurRadius: 26f,
-                    TintAlpha: isDarkMode ? 0.82f : 0.88f,
+                    TintAlpha: isDarkMode ? 0.74f : 0.78f,
                     SpecularStrength: isDarkMode ? 0.24f : 0.40f,
                     IsDarkMode: isDarkMode)
             };

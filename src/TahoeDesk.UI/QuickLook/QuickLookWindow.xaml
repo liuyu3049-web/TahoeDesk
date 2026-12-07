@@ -4,7 +4,7 @@
         Title="TahoeDesk QuickLook"
         Width="720"
         Height="500"
-        WindowStyle="None"
+        WindowStyle="SingleBorderWindow"
         AllowsTransparency="False"
         Background="Transparent"
         ResizeMode="NoResize"

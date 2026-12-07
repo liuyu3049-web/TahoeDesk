@@ -4,7 +4,7 @@
         Title="TahoeDesk 文件暂存架"
         Width="256"
         SizeToContent="Height"
-        WindowStyle="None"
+        WindowStyle="SingleBorderWindow"
         AllowsTransparency="False"
         Background="Transparent"
         ResizeMode="NoResize"

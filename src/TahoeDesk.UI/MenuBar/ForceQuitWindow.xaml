@@ -4,7 +4,7 @@
         Title="强制退出应用程序"
         Width="344"
         Height="386"
-        WindowStyle="None"
+        WindowStyle="SingleBorderWindow"
         AllowsTransparency="False"
         Background="Transparent"
         ResizeMode="NoResize"

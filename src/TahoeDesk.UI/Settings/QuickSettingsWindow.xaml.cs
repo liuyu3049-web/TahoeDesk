@@ -118,7 +118,7 @@ public partial class QuickSettingsWindow : Window
             return b;
         }
 
-        RootBackdropGrid.Background = WindowInteropHelperEx.AcrylicHitTestBrush;
+        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, _current.OpacityPreset, _current.GlassTint);
         Resources["SettingsFgBrush"] = Frozen(
             isDarkMode ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["SettingsSubtleBrush"] = Frozen(

@@ -4,7 +4,7 @@
         Title="TahoeDesk Spotlight"
         Width="688"
         SizeToContent="Height"
-        WindowStyle="None"
+        WindowStyle="SingleBorderWindow"
         AllowsTransparency="False"
         Background="Transparent"
         ResizeMode="NoResize"

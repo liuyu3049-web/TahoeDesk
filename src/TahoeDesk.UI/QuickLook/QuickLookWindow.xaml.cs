@@ -64,7 +64,7 @@ public partial class QuickLookWindow : Window
         _isDarkMode = effectiveDark;
         _opacityPreset = settings.OpacityPreset;
         _tintStyle = settings.GlassTint;
-        RootBackdropGrid.Background = WindowInteropHelperEx.AcrylicHitTestBrush;
+        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, _opacityPreset, _tintStyle);
         WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, effectiveDark, _opacityPreset, _tintStyle);
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }

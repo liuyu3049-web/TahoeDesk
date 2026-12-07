@@ -192,11 +192,93 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
         lock (_gate)
         {
             if (_disposed || _device is null || _context is null || _outputs.Count == 0) return;
+
+            int cx = (monitorBoundsPx.Left + monitorBoundsPx.Right) / 2;
+            int cy = (monitorBoundsPx.Top + monitorBoundsPx.Bottom) / 2;
+            OutputCaptureSlot? slot = null;
+            foreach (var candidate in _outputs)
+            {
+                var b = candidate.DesktopBounds;
+                if (cx >= b.Left && cx < b.Right && cy >= b.Top && cy < b.Bottom)
+                {
+                    slot = candidate;
+                    break;
+                }
+            }
+            slot ??= _outputs[0];
+
+            // Capture an instant, 100%-fresh live screen snapshot (half-res ~1.5ms StretchBlt) into slot.Texture
+            // so MenuBar / Control Center / Dock popups ALWAYS blur the real live windows behind them (Explorer, WeChat,
+            // Browser, Desktop) with zero DXGI WaitTimeout staleness and zero extra DXGI ring-buffer RAM!
+            if (TryCaptureLiveGdiSnapshotForSlot(slot))
+            {
+                return;
+            }
         }
 
-        // Force a fresh live acquire (preferCachedFrame: false) right before any popup becomes visible
-        // so MenuBar / Control Center / Dock popups always blur the REAL live windows behind them!
+        // Fallback to live DXGI acquire if GDI snapshot unavailable
         TryGetOutputForRect(monitorBoundsPx, out _, out _, out _, preferCachedFrame: false);
+    }
+
+    private bool TryCaptureLiveGdiSnapshotForSlot(OutputCaptureSlot slot)
+    {
+        if (_device is null || _context is null) return false;
+        var b = slot.DesktopBounds;
+        if (b.Width < 16 || b.Height < 16) return false;
+
+        int capW = Math.Max(16, b.Width / 2);
+        int capH = Math.Max(16, b.Height / 2);
+
+        nint screenDc = 0;
+        nint memDc = 0;
+        nint hBmp = 0;
+        nint oldObj = 0;
+        try
+        {
+            screenDc = GetDC(0);
+            if (screenDc == 0) return false;
+            memDc = CreateCompatibleDC(screenDc);
+            if (memDc == 0) return false;
+
+            var bmi = new BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = capW,
+                biHeight = -capH, // top-down BGRA
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0 // BI_RGB
+            };
+
+            hBmp = CreateDIBSection(memDc, ref bmi, 0, out nint dibBits, 0, 0);
+            if (hBmp == 0 || dibBits == 0) return false;
+
+            oldObj = SelectObject(memDc, hBmp);
+            SetStretchBltMode(memDc, 4 /* HALFTONE */);
+            if (!StretchBlt(memDc, 0, 0, capW, capH, screenDc, b.Left, b.Top, b.Width, b.Height, 0x00CC0020 /* SRCCOPY */))
+            {
+                return false;
+            }
+
+            int rowPitch = capW * 4;
+            EnsureSlotTexture(slot, capW, capH, Vortice.DXGI.Format.B8G8R8A8_UNorm);
+            if (slot.Texture is null || slot.Srv is null) return false;
+
+            _context.UpdateSubresource(slot.Texture, 0, null, dibBits, (uint)rowPitch, (uint)(rowPitch * capH));
+            slot.FrameVersion++;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (oldObj != 0 && memDc != 0) SelectObject(memDc, oldObj);
+            if (hBmp != 0) DeleteObject(hBmp);
+            if (memDc != 0) DeleteDC(memDc);
+            if (screenDc != 0) ReleaseDC(0, screenDc);
+        }
     }
 
     /// <summary>
@@ -677,8 +759,54 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
         }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
     [DllImport("user32.dll")]
     private static extern nint GetDesktopWindow();
+
+    [DllImport("user32.dll")]
+    private static extern nint GetDC(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(nint hWnd, nint hDC);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateCompatibleDC(nint hdc);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteDC(nint hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateDIBSection(nint hdc, ref BITMAPINFOHEADER pbmi, uint usage, out nint ppvBits, nint hSection, uint offset);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint SelectObject(nint hdc, nint h);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteObject(nint ho);
+
+    [DllImport("gdi32.dll")]
+    private static extern int SetStretchBltMode(nint hdc, int mode);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool StretchBlt(nint hdcDest, int xDest, int yDest, int wDest, int hDest, nint hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, uint rop);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]

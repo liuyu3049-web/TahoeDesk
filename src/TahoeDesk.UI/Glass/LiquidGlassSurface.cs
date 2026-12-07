@@ -316,7 +316,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
                 CustomTintR = ac.R / 255f,
                 CustomTintG = ac.G / 255f,
                 CustomTintB = ac.B / 255f,
-                CustomTintWeight = IsOverlayCard ? 0.30f : 0.42f
+                CustomTintWeight = IsOverlayCard ? 0.12f : 0.28f
             };
         }
         else if (_globalTintStyle == GlassTintStyle.Dark)
