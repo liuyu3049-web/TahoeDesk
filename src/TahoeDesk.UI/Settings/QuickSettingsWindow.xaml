@@ -4,7 +4,7 @@
         Title="TahoeDesk 设置"
         Width="454"
         Height="584"
-        WindowStyle="SingleBorderWindow"
+        WindowStyle="None"
         AllowsTransparency="False"
         Background="Transparent"
         ResizeMode="NoResize"

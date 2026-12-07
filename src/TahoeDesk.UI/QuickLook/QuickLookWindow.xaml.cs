@@ -35,42 +35,31 @@ public partial class QuickLookWindow : Window
     };
 
     private readonly DispatcherTimer _mediaTimer;
-    private nint _selfHwnd;
-    private bool _isDarkMode = true;
-    private GlassOpacityPreset _opacityPreset = GlassOpacityPreset.Clear;
-    private GlassTintStyle _tintStyle = GlassTintStyle.Clear;
+    private readonly DxgiBackdropSampler _sampler;
     private string? _currentPath;
     private bool _mediaPlaying;
 
     public QuickLookWindow(DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
-        _ = sampler;
+        _sampler = sampler;
         InitializeComponent();
+        GlassBackdrop.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
 
         _mediaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _mediaTimer.Tick += (_, _) => UpdateMediaProgress();
-
-        SourceInitialized += (_, _) =>
-        {
-            _selfHwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, _isDarkMode, _opacityPreset, _tintStyle);
-        };
     }
 
     public void ApplySettings(GlassSettings settings, bool isDarkMode)
     {
         bool effectiveDark = settings.GlassTint == GlassTintStyle.Dark || isDarkMode;
-        _isDarkMode = effectiveDark;
-        _opacityPreset = settings.OpacityPreset;
-        _tintStyle = settings.GlassTint;
-        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, _opacityPreset, _tintStyle);
-        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, effectiveDark, _opacityPreset, _tintStyle);
+        GlassBackdrop.OpacityPreset = settings.OpacityPreset;
+        GlassBackdrop.IsDarkMode = effectiveDark;
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
-        Resources["QlFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
-        Resources["QlSubtleBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xA4, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x8E, 0x12, 0x13, 0x18));
-        Resources["QlPillBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+        Resources["QlFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0x0C, 0x0E, 0x14));
+        Resources["QlSubtleBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xA4, 0x14, 0x18, 0x22));
+        Resources["QlPillBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
         Resources["QlViewportBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x46, 0x0B, 0x0D, 0x13) : Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
     }
 
@@ -114,7 +103,11 @@ public partial class QuickLookWindow : Window
             }
         }
 
-        if (!IsVisible) Show();
+        if (!IsVisible)
+        {
+            _sampler.CaptureFreshFrameForMonitor(monitor.Bounds);
+            Show();
+        }
         Activate();
         Focus();
     }

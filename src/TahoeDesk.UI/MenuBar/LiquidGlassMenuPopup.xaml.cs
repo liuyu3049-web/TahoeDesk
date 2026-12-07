@@ -22,11 +22,19 @@ public sealed record PopupMenuEntry(
 
 public partial class LiquidGlassMenuPopup : Popup
 {
-    private static readonly SolidColorBrush HoverPillBrush = new(Color.FromRgb(0x0A, 0x84, 0xFF));
-    private static readonly SolidColorBrush DarkTextBrush = new(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush LightTextBrush = new(Color.FromArgb(0xEC, 0x16, 0x16, 0x1A));
-    private static readonly SolidColorBrush DarkSubtleBrush = new(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush LightSubtleBrush = new(Color.FromArgb(0x88, 0x16, 0x16, 0x1A));
+    private static readonly SolidColorBrush HoverPillBrush = CreateFrozenBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
+    private static readonly SolidColorBrush DarkTextBrush = CreateFrozenBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightTextBrush = CreateFrozenBrush(Color.FromArgb(0xFF, 0x0C, 0x0E, 0x14));
+    private static readonly SolidColorBrush DarkSubtleBrush = CreateFrozenBrush(Color.FromArgb(0xBC, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightSubtleBrush = CreateFrozenBrush(Color.FromArgb(0xB4, 0x1A, 0x1E, 0x28));
+    private static readonly FontFamily MenuFont = new("SF Pro Text, PingFang SC, Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+
+    private static SolidColorBrush CreateFrozenBrush(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
 
     private DxgiBackdropSampler? _sampler;
     private LiquidGlassMenuPopup? _openSubmenu;
@@ -167,7 +175,9 @@ public partial class LiquidGlassMenuPopup : Popup
         var titleBlock = new TextBlock
         {
             Text = entry.Title,
+            FontFamily = MenuFont,
             FontSize = 13,
+            FontWeight = FontWeights.Normal,
             Foreground = primaryBrush,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 20, 0)
@@ -181,6 +191,7 @@ public partial class LiquidGlassMenuPopup : Popup
             trailingBlock = new TextBlock
             {
                 Text = "›",
+                FontFamily = MenuFont,
                 FontSize = 14,
                 Foreground = subtleBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -191,6 +202,7 @@ public partial class LiquidGlassMenuPopup : Popup
             trailingBlock = new TextBlock
             {
                 Text = entry.ShortcutText,
+                FontFamily = MenuFont,
                 FontSize = 12,
                 Foreground = subtleBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -205,8 +217,9 @@ public partial class LiquidGlassMenuPopup : Popup
 
         var row = new Border
         {
+            Height = 28,
             CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(8, 3, 10, 3),
+            Padding = new Thickness(8, 0, 10, 0),
             Background = Brushes.Transparent,
             Opacity = entry.IsEnabled ? 1.0 : 0.42,
             Child = grid

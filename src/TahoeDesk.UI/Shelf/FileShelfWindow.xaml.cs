@@ -19,42 +19,38 @@ public partial class FileShelfWindow : Window
     private sealed record ShelfItem(string DisplayName, string Payload, bool IsFile);
 
     private readonly List<ShelfItem> _items = [];
+    private readonly DxgiBackdropSampler _sampler;
     private nint _selfHwnd;
-    private bool _isDarkMode = true;
-    private GlassOpacityPreset _opacityPreset = GlassOpacityPreset.Clear;
-    private GlassTintStyle _tintStyle = GlassTintStyle.Clear;
     private Point _dragStartPoint;
     private bool _dragAllArmed;
     private ShelfItem? _dragSingleItem;
 
     public FileShelfWindow(DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
-        _ = sampler;
+        _sampler = sampler;
         InitializeComponent();
+        GlassBackdrop.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
 
         SourceInitialized += (_, _) =>
         {
             _selfHwnd = new WindowInteropHelper(this).Handle;
             WindowInteropHelperEx.ApplyShellOverlayStyles(_selfHwnd);
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, _isDarkMode, _opacityPreset, _tintStyle);
         };
+        LocationChanged += (_, _) => GlassBackdrop.NotifyMoved();
     }
 
     public void ApplySettings(GlassSettings settings, bool isDarkMode)
     {
         bool effectiveDark = settings.GlassTint == GlassTintStyle.Dark || isDarkMode;
-        _isDarkMode = effectiveDark;
-        _opacityPreset = settings.OpacityPreset;
-        _tintStyle = settings.GlassTint;
-        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, _opacityPreset, _tintStyle);
-        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, effectiveDark, _opacityPreset, _tintStyle);
+        GlassBackdrop.OpacityPreset = settings.OpacityPreset;
+        GlassBackdrop.IsDarkMode = effectiveDark;
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
-        Resources["ShelfFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
-        Resources["ShelfSubtleBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xA4, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x88, 0x12, 0x13, 0x18));
-        Resources["ShelfPillBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
-        Resources["ShelfDropBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF));
+        Resources["ShelfFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0x0C, 0x0E, 0x14));
+        Resources["ShelfSubtleBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xA4, 0x14, 0x18, 0x22));
+        Resources["ShelfPillBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
+        Resources["ShelfDropBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF));
         Resources["ShelfBorderBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0x00, 0x00, 0x00));
     }
 
@@ -71,8 +67,12 @@ public partial class FileShelfWindow : Window
         Left = Math.Clamp(targetL, monL + 14, Math.Max(monL + 14, monR - Width - 14));
         Top = Math.Clamp(targetT, monT + 38, Math.Max(monT + 38, monB - 240));
 
-        if (!IsVisible) Show();
-        WindowInteropHelperEx.EnsureTopmost(new WindowInteropHelper(this).Handle);
+        if (!IsVisible)
+        {
+            _sampler.CaptureFreshFrameForMonitor(monitor.Bounds);
+            Show();
+        }
+        WindowInteropHelperEx.EnsureTopmost(_selfHwnd != 0 ? _selfHwnd : new WindowInteropHelper(this).Handle);
     }
 
     public void ToggleOnMonitor(MonitorContext monitor)
@@ -86,8 +86,9 @@ public partial class FileShelfWindow : Window
         double scale = Math.Max(0.5, monitor.DpiScale);
         Left = (monitor.Bounds.Right / scale) - Width - 20;
         Top = (monitor.Bounds.Top / scale) + Math.Max(90, monitor.HeightDip * 0.28);
+        _sampler.CaptureFreshFrameForMonitor(monitor.Bounds);
         Show();
-        WindowInteropHelperEx.EnsureTopmost(new WindowInteropHelper(this).Handle);
+        WindowInteropHelperEx.EnsureTopmost(_selfHwnd != 0 ? _selfHwnd : new WindowInteropHelper(this).Handle);
     }
 
     public void AddExternalFiles(IEnumerable<string> paths)

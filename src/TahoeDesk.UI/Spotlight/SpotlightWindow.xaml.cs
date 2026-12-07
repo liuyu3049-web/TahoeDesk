@@ -20,6 +20,7 @@ namespace TahoeDesk.UI.Spotlight;
 public partial class SpotlightWindow : Window
 {
     private readonly SpotlightSearchEngine _engine = new();
+    private readonly DxgiBackdropSampler _sampler;
     private ClipboardHistoryStore? _clipboardStore;
     private ClipboardWatcher? _clipboardWatcher;
 
@@ -29,23 +30,15 @@ public partial class SpotlightWindow : Window
     private readonly List<Border> _rowVisuals = [];
     private SpotlightFilterMode _filterMode = SpotlightFilterMode.All;
     private nint _previousForegroundHwnd;
-    private nint _selfHwnd;
     private int _selectedIndex;
     private bool _isDarkMode = true;
-    private GlassOpacityPreset _opacityPreset = GlassOpacityPreset.Clear;
-    private GlassTintStyle _tintStyle = GlassTintStyle.Clear;
 
     public SpotlightWindow(DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
-        _ = sampler;
+        _sampler = sampler;
         InitializeComponent();
+        GlassBackdrop.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
-
-        SourceInitialized += (_, _) =>
-        {
-            _selfHwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, _isDarkMode, _opacityPreset, _tintStyle);
-        };
     }
 
     public event Action<string>? SystemCommandRequested;
@@ -67,18 +60,16 @@ public partial class SpotlightWindow : Window
     {
         bool effectiveDark = settings.GlassTint == GlassTintStyle.Dark || isDarkMode;
         _isDarkMode = effectiveDark;
-        _opacityPreset = settings.OpacityPreset;
-        _tintStyle = settings.GlassTint;
-        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, _opacityPreset, _tintStyle);
-        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, effectiveDark, _opacityPreset, _tintStyle);
+        GlassBackdrop.OpacityPreset = settings.OpacityPreset;
+        GlassBackdrop.IsDarkMode = effectiveDark;
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
-        Resources["SpotFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
-        Resources["SpotSubtleBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xA4, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x90, 0x12, 0x13, 0x18));
-        Resources["SpotDividerBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x22, 0x00, 0x00, 0x00));
-        Resources["SpotBadgeBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00));
-        Resources["SpotSelectedBrush"] = Frozen(Color.FromArgb(0xE8, 0x0A, 0x84, 0xFF));
+        Resources["SpotFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0x0C, 0x0E, 0x14));
+        Resources["SpotSubtleBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xA8, 0x14, 0x18, 0x22));
+        Resources["SpotDividerBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0x00, 0x00, 0x00));
+        Resources["SpotBadgeBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+        Resources["SpotSelectedBrush"] = Frozen(Color.FromArgb(0xEB, 0x0A, 0x84, 0xFF));
     }
 
     private void HideAndReleaseVisuals()
@@ -107,8 +98,13 @@ public partial class SpotlightWindow : Window
         UpdateFilterPillVisuals();
         RefreshSearchResults();
 
+        // Capture exact live screen pixels BEFORE Spotlight opens -> true frosted glass over ANY window behind!
+        if (!IsVisible)
+        {
+            _sampler.CaptureFreshFrameForMonitor(monitor.Bounds);
+        }
+
         Show();
-        WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, _isDarkMode, _opacityPreset, _tintStyle);
         Activate();
         QueryBox.Focus();
     }

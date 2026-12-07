@@ -6,7 +6,12 @@
        PopupAnimation="None"
        StaysOpen="False"
        Placement="Bottom">
-    <Grid x:Name="RootGrid" MinWidth="228">
+    <Grid x:Name="RootGrid"
+          MinWidth="228"
+          UseLayoutRounding="True"
+          SnapsToDevicePixels="True"
+          TextOptions.TextFormattingMode="Ideal"
+          TextOptions.TextRenderingMode="Grayscale">
         <glass:LiquidGlassSurface x:Name="GlassBackdrop"
                                   CornerRadius="12"
                                   ShadowPadding="16"

@@ -11,9 +11,12 @@ public partial class AboutPcDialog : Window
 {
     public AboutPcDialog(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
-        _ = sampler;
         InitializeComponent();
-        RootBackdropGrid.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, preset, GlassTintStyle.Clear);
+        var primaryMon = TahoeDesk.Core.Shell.MonitorContext.GetPrimaryMonitor();
+        sampler?.CaptureFreshFrameForMonitor(primaryMon.Bounds);
+        GlassBackdrop.OpacityPreset = preset;
+        GlassBackdrop.IsDarkMode = isDarkMode;
+        if (sampler is not null) GlassBackdrop.AttachSampler(sampler);
         ApplyTheme(isDarkMode);
 
         var info = SystemHardwareInfoProvider.Collect();
@@ -33,11 +36,7 @@ public partial class AboutPcDialog : Window
         UptimeText.Text = info.UptimeSummary;
         ShellVersionText.Text = info.ShellVersion;
 
-        SourceInitialized += (_, _) =>
-        {
-            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, isDarkMode, preset, GlassTintStyle.Clear);
-        };
+        Closed += (_, _) => GlassBackdrop.Dispose();
         MouseLeftButtonDown += (_, _) =>
         {
             try { DragMove(); } catch { }

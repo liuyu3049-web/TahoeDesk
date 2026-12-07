@@ -197,6 +197,8 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         set => SetValue(BackdropSampleModeProperty, value);
     }
 
+    public void NotifyMoved() => SyncRenderingHook();
+
     public void AttachSampler(DxgiBackdropSampler sampler)
     {
         if (ReferenceEquals(_attachedSampler, sampler) && _renderer is not null)
