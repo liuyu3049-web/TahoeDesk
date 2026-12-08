@@ -45,6 +45,50 @@ public static class SharedIconCache
     public static BitmapSource? GetOrExtract(string? path, int sizePx = 96)
         => GetOrExtractWithShape(path, sizePx)?.Bitmap;
 
+    /// <summary>
+    /// Extracts the best available icon for a running/pinned app:
+    /// prefers live window HICON when a local .exe embeds zero Win32 icons (avoiding the generic white default box),
+    /// otherwise uses standard Shell/UWP extraction and falls back to live window HICON if needed.
+    /// </summary>
+    public static CachedIconEntry? GetOrExtractForWindow(string? path, nint fallbackHwnd, int sizePx = 96)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return fallbackHwnd != 0 ? CreateEntryFromRaw(IconExtractor.ExtractWindowIconRaw(fallbackHwnd, sizePx)) : null;
+        }
+
+        if (fallbackHwnd != 0 && !IconExtractor.HasEmbeddedExeIcon(path))
+        {
+            string winKey = $"win|{sizePx}|{path}";
+            if (Cache.TryGetValue(winKey, out var cachedWin) && cachedWin is not null)
+            {
+                return cachedWin;
+            }
+
+            var liveEntry = CreateEntryFromRaw(IconExtractor.ExtractWindowIconRaw(fallbackHwnd, sizePx));
+            if (liveEntry is not null)
+            {
+                Cache[winKey] = liveEntry;
+                return liveEntry;
+            }
+        }
+
+        var entry = GetOrExtractWithShape(path, sizePx);
+        if (entry is not null) return entry;
+
+        if (fallbackHwnd != 0)
+        {
+            var liveFallback = CreateEntryFromRaw(IconExtractor.ExtractWindowIconRaw(fallbackHwnd, sizePx));
+            if (liveFallback is not null)
+            {
+                Cache[MakeKey(path, sizePx)] = liveFallback;
+                return liveFallback;
+            }
+        }
+
+        return null;
+    }
+
     public static CachedIconEntry? GetOrExtractWithShape(string? path, int sizePx = 96)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
@@ -114,8 +158,10 @@ public static class SharedIconCache
     }
 
     private static CachedIconEntry? TryExtractShellIcon(string path, int sizePx)
+        => CreateEntryFromRaw(IconExtractor.ExtractRaw(path, sizePx));
+
+    private static CachedIconEntry? CreateEntryFromRaw(RawIconBitmap? raw)
     {
-        var raw = IconExtractor.ExtractRaw(path, sizePx);
         if (raw is null) return null;
 
         bool transparentCorners = IconShapeAnalyzer.HasTransparentCorners(raw);

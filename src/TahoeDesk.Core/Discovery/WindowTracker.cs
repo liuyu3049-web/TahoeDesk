@@ -309,13 +309,15 @@ public sealed class WindowTracker : IWindowTracker
         string className = GetClassName(hwnd);
         string title = GetWindowTitle(hwnd);
         GetWindowThreadProcessId(hwnd, out uint pid);
-        string exePath = QueryProcessPath(pid);
-        string procName = string.IsNullOrEmpty(exePath) ? string.Empty : Path.GetFileNameWithoutExtension(exePath);
+        var (effectivePid, exePath, shellAppName) = ResolveEffectiveAppIdentity(hwnd, pid, className);
+        string procName = !string.IsNullOrWhiteSpace(shellAppName)
+            ? shellAppName
+            : (string.IsNullOrEmpty(exePath) ? string.Empty : Path.GetFileNameWithoutExtension(exePath));
         GetWindowRect(hwnd, out RECT rc);
         bool minimized = IsIconic(hwnd);
         bool maximized = IsZoomed(hwnd);
         bool cloaked = IsCloaked(hwnd);
-        return new ForegroundWindowInfo(hwnd, pid, className, procName, new(rc.Left, rc.Top, rc.Right, rc.Bottom), minimized, cloaked, title, maximized);
+        return new ForegroundWindowInfo(hwnd, effectivePid, className, procName, new(rc.Left, rc.Top, rc.Right, rc.Bottom), minimized, cloaked, title, maximized);
     }
 
     public static nint GetCurrentForegroundHwnd() => GetForegroundWindow();
@@ -332,7 +334,8 @@ public sealed class WindowTracker : IWindowTracker
         if (hwnd == 0 || string.IsNullOrWhiteSpace(exePath) || !IsWindow(hwnd)) return false;
         GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == 0) return false;
-        string actual = QueryProcessPath(pid);
+        string className = GetClassName(hwnd);
+        var (_, actual, _) = ResolveEffectiveAppIdentity(hwnd, pid, className);
         return !string.IsNullOrWhiteSpace(actual) && string.Equals(actual, exePath, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -469,45 +472,189 @@ public sealed class WindowTracker : IWindowTracker
             return false;
         }
 
-        string exePath = QueryProcessPath(pid);
+        var (effectivePid, exePath, shellDisplayName) = ResolveEffectiveAppIdentity(hwnd, pid, className);
         if (string.IsNullOrWhiteSpace(exePath)) return false;
 
-        string appName = ResolveDisplayName(exePath);
+        // Skip orphaned/empty ApplicationFrameHost shells that have no hosted UWP CoreWindow process
+        if (exePath.EndsWith(@"\ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase) && effectivePid == pid)
+        {
+            return false;
+        }
+
+        string appName = !string.IsNullOrWhiteSpace(shellDisplayName)
+            ? shellDisplayName
+            : ResolveDisplayNameForPath(exePath);
+        if (string.Equals(appName, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
+        {
+            appName = title;
+        }
+
         GetWindowRect(hwnd, out RECT rc);
         var bounds = new ScreenRect(rc.Left, rc.Top, rc.Right, rc.Bottom);
         info = new WindowInfo(
             hwnd,
-            pid,
+            effectivePid,
             exePath,
             appName,
             title,
             className,
             IsIconic(hwnd),
-            IsFlashing: _flashingPids.ContainsKey(pid) || _flashingExes.ContainsKey(exePath),
+            IsFlashing: _flashingPids.ContainsKey(pid) || _flashingPids.ContainsKey(effectivePid) || _flashingExes.ContainsKey(exePath),
             IsMaximized: IsZoomed(hwnd),
             Bounds: bounds);
         return true;
     }
 
-    private static string ResolveDisplayName(string exePath)
+    public static string ResolveDisplayNameForPath(string path)
     {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
         if (DisplayNameCache.Count > 512)
         {
             DisplayNameCache.Clear();
         }
 
-        return DisplayNameCache.GetOrAdd(exePath, static path =>
+        return DisplayNameCache.GetOrAdd(path, static p =>
         {
+            if (p.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+            {
+                string? shellName = TryQueryShellDisplayName(p);
+                if (!string.IsNullOrWhiteSpace(shellName)) return shellName;
+                int excl = p.LastIndexOf('!');
+                int slash = p.LastIndexOf('\\');
+                if (slash >= 0 && slash + 1 < p.Length)
+                {
+                    return excl > slash ? p[(slash + 1)..excl] : p[(slash + 1)..];
+                }
+                return p;
+            }
+
             try
             {
-                var vi = FileVersionInfo.GetVersionInfo(path);
+                var vi = FileVersionInfo.GetVersionInfo(p);
                 if (!string.IsNullOrWhiteSpace(vi.FileDescription)) return vi.FileDescription.Trim();
                 if (!string.IsNullOrWhiteSpace(vi.ProductName)) return vi.ProductName.Trim();
             }
             catch { }
 
-            return Path.GetFileNameWithoutExtension(path);
+            return Path.GetFileNameWithoutExtension(p);
         });
+    }
+
+    /// <summary>
+    /// Unwraps UWP ApplicationFrameHost wrapper windows to their real hosted CoreWindow child process
+    /// and resolves packaged UWP/MSIX apps to shell:AppsFolder\{AUMID} so they get their genuine
+    /// high-res Windows 11 PNG icon, localized app name, and clean Launchpad/Dock matching.
+    /// </summary>
+    private static (uint EffectivePid, string EffectivePath, string? ShellDisplayName) ResolveEffectiveAppIdentity(
+        nint hwnd,
+        uint hostPid,
+        string className)
+    {
+        uint effectivePid = hostPid;
+        string exePath = QueryProcessPath(hostPid);
+
+        bool isAppFrameHost = string.Equals(className, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase)
+            || exePath.EndsWith(@"\ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase);
+
+        if (isAppFrameHost && hwnd != 0)
+        {
+            uint hostedChildPid = FindHostedUwpChildPid(hwnd, hostPid);
+            if (hostedChildPid != 0 && hostedChildPid != hostPid)
+            {
+                effectivePid = hostedChildPid;
+                string childExe = QueryProcessPath(hostedChildPid);
+                if (!string.IsNullOrWhiteSpace(childExe))
+                {
+                    exePath = childExe;
+                }
+            }
+        }
+
+        // Packaged UWP / MSIX / Microsoft Store apps (Settings, Calculator, Photos, Notepad, Paint, Terminal, etc.)
+        // expose an AppUserModelId whose shell:AppsFolder\<AUMID> target yields their crisp native PNG icon!
+        string? aumid = QueryProcessAumid(effectivePid);
+        if (!string.IsNullOrWhiteSpace(aumid))
+        {
+            string shellPath = $"shell:AppsFolder\\{aumid}";
+            string shellName = ResolveDisplayNameForPath(shellPath);
+            return (effectivePid, shellPath, shellName);
+        }
+
+        return (effectivePid, exePath, null);
+    }
+
+    private static uint FindHostedUwpChildPid(nint frameHwnd, uint hostPid)
+    {
+        uint foundPid = 0;
+        EnumChildWindows(frameHwnd, (child, _) =>
+        {
+            GetWindowThreadProcessId(child, out uint childPid);
+            if (childPid != 0 && childPid != hostPid)
+            {
+                foundPid = childPid;
+                return false;
+            }
+            return true;
+        }, 0);
+        return foundPid;
+    }
+
+    private static string? QueryProcessAumid(uint pid)
+    {
+        if (pid == 0) return null;
+        nint hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProc == 0) return null;
+        try
+        {
+            uint len = 260;
+            var sb = new StringBuilder((int)len);
+            int err = GetApplicationUserModelId(hProc, ref len, sb);
+            if (err == 0 && sb.Length > 0)
+            {
+                return sb.ToString();
+            }
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
+    }
+
+    private static string? TryQueryShellDisplayName(string shellParsingName)
+    {
+        try
+        {
+            Guid iid = typeof(IShellItemDisplay).GUID;
+            if (SHCreateItemFromParsingName(shellParsingName, 0, ref iid, out IShellItemDisplay? item) != 0 || item is null)
+            {
+                return null;
+            }
+            try
+            {
+                if (item.GetDisplayName(0 /* SIGDN_NORMALDISPLAY */, out nint pszName) == 0 && pszName != 0)
+                {
+                    try
+                    {
+                        return Marshal.PtrToStringUni(pszName)?.Trim();
+                    }
+                    finally
+                    {
+                        Marshal.FreeCoTaskMem(pszName);
+                    }
+                }
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(item);
+            }
+        }
+        catch { }
+        return null;
     }
 
     private static bool IsCloaked(nint hwnd)
@@ -563,6 +710,29 @@ public sealed class WindowTracker : IWindowTracker
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumChildWindows(nint hWndParent, EnumWindowsProc lpEnumFunc, nint lParam);
+
+    [ComImport]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe")]
+    private interface IShellItemDisplay
+    {
+        int BindToHandler(nint pbc, ref Guid bhid, ref Guid riid, out nint ppv);
+        int GetParent(out nint ppsi);
+        [PreserveSig]
+        int GetDisplayName(uint sigdnName, out nint ppszName);
+        int GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+        int Compare(nint psi, uint hint, out int piOrder);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHCreateItemFromParsingName(string pszPath, nint pbc, ref Guid riid, out IShellItemDisplay? ppv);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetApplicationUserModelId(nint hProcess, ref uint applicationUserModelIdLength, StringBuilder applicationUserModelId);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

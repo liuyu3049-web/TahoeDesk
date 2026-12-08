@@ -89,7 +89,7 @@ public static partial class DockModelCoordinator
             bool isTrayResident = traySet?.Contains(norm) == true;
             string title = hasVisibleWindow
                 ? openList![0].AppDisplayName
-                : Path.GetFileNameWithoutExtension(rawPath);
+                : ResolveFallbackAppName(rawPath);
 
             items.Add(new DockItemModel(
                 Id: $"app:{norm}",
@@ -157,7 +157,7 @@ public static partial class DockModelCoordinator
 
                 items.Add(new DockItemModel(
                     Id: $"recent:{norm}",
-                    Title: Path.GetFileNameWithoutExtension(recent),
+                    Title: ResolveFallbackAppName(recent),
                     TargetPath: recent,
                     Kind: DockItemKind.Application,
                     Section: DockSection.RunningOrRecent,
@@ -252,6 +252,11 @@ public static partial class DockModelCoordinator
 
         return true;
     }
+
+    private static string ResolveFallbackAppName(string path)
+        => path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
+            ? WindowTracker.ResolveDisplayNameForPath(path)
+            : Path.GetFileNameWithoutExtension(path);
 
     private static string NormalizePath(string path) => path.Trim().TrimEnd('\\');
 }

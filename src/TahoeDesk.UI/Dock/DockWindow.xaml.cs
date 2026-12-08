@@ -560,8 +560,10 @@ public partial class DockWindow : Window
 
         if (!string.IsNullOrWhiteSpace(model.TargetPath))
         {
-            // Match Launchpad's 96px cache key so Dock & Launchpad share the exact same frozen BitmapSource (0 duplicate RAM!)
-            var iconEntry = SharedIconCache.GetOrExtractWithShape(model.TargetPath, 96);
+            // Match Launchpad's 96px cache key so Dock & Launchpad share the exact same frozen BitmapSource (0 duplicate RAM!),
+            // with automatic live-window HICON fallback for executables that embed zero Win32 icon resources.
+            nint fallbackHwnd = model.OpenWindowHandles.Count > 0 ? model.OpenWindowHandles[0] : 0;
+            var iconEntry = SharedIconCache.GetOrExtractForWindow(model.TargetPath, fallbackHwnd, 96);
             if (iconEntry is not null)
             {
                 var img = new Image
@@ -1364,7 +1366,10 @@ public partial class DockWindow : Window
                 {
                     entries.Add(new("从最近使用中移除", OnClick: () => RemoveRecentAppRequested?.Invoke(model.TargetPath)));
                 }
-                entries.Add(new("在资源管理器中显示", OnClick: () => StartProcess("explorer.exe", $"/select,\"{model.TargetPath}\"")));
+                if (!model.TargetPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+                {
+                    entries.Add(new("在资源管理器中显示", OnClick: () => StartProcess("explorer.exe", $"/select,\"{model.TargetPath}\"")));
+                }
             }
 
             if (model.OpenWindowHandles.Count > 0)
@@ -1472,6 +1477,11 @@ public partial class DockWindow : Window
     {
         try
         {
+            if (fileName.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(arguments))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", fileName) { UseShellExecute = true });
+                return;
+            }
             Process.Start(new ProcessStartInfo(fileName, arguments ?? string.Empty) { UseShellExecute = true });
         }
         catch { }
