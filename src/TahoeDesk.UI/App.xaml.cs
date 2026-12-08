@@ -1633,10 +1633,10 @@ public partial class App : Application
             ?? _shells.FirstOrDefault(s => s.Monitor.IsPrimary)
             ?? _shells[0];
 
-        // Sit 0px flush directly below the top MenuBar AND flush right above the bottom Dock capsule when visible
+        // Sit 0px flush below top MenuBar AND kissing the exact top rim of bottom Dock capsule (6 bottom margin + (DockIconSize + 18) capsule + 0.5px rim stroke)
         int topClearancePx = (int)Math.Round(shell.MenuBar.Height * mon.DpiScale);
         int bottomClearancePx = _settings.DockAutoHide != DockAutoHideMode.Always
-            ? (int)Math.Round((_settings.DockIconSize + 22) * mon.DpiScale)
+            ? (int)Math.Round((_settings.DockIconSize + 24.5) * mon.DpiScale)
             : 0;
         var snappedRect = WindowTilingService.ApplyTile(fg, mon, preset, topClearancePx, bottomClearancePx);
         if (snappedRect.HasValue)
