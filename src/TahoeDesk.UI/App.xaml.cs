@@ -169,6 +169,7 @@ public partial class App : Application
 
         var monitors = MonitorContext.GetAllMonitors();
         bool isDark = ResolveIsDarkMode(_settings);
+        WindowInteropHelperEx.SetUnifiedShellCardOpacity(_settings.WindowOpacity);
         LiquidGlassSurface.ConfigureGlobalTint(_settings.GlassTint, WallpaperLuminanceSampler.GetWallpaperAccentColor());
 
         _taskbarNative = new Win32TaskbarNative();
@@ -850,6 +851,7 @@ public partial class App : Application
         {
             _clipboardWatcher.Enabled = updated.EnableClipboardHistory;
         }
+        WindowInteropHelperEx.SetUnifiedShellCardOpacity(updated.WindowOpacity);
         LiquidGlassSurface.ConfigureGlobalTint(updated.GlassTint, WallpaperLuminanceSampler.GetWallpaperAccentColor());
         _settingsWindow?.SyncExternalSettings(updated);
         SyncHotCornerConfig();
@@ -858,6 +860,10 @@ public partial class App : Application
         _launchpadWindow?.ApplySettings(updated, isDark);
         _quickLook?.ApplySettings(updated, isDark);
         _fileShelf?.ApplySettings(updated, isDark);
+        if (_notificationCenter is { IsVisible: true })
+        {
+            _notificationCenter.RefreshTheme(isDark);
+        }
         foreach (var s in _shells)
         {
             s.MenuBar.ApplySettings(updated, isDark);
@@ -1808,7 +1814,8 @@ public partial class App : Application
                 Shutdown(0);
             },
             ExportDiagnosticsReport,
-            HandleSpotlightSystemCommand);
+            HandleSpotlightSystemCommand,
+            ImportWindowsTaskbarPinsIntoDock);
         _settingsWindow.Closed += (_, _) =>
         {
             _settingsWindow = null;
@@ -1867,23 +1874,53 @@ public partial class App : Application
         catch { }
     }
 
+    private (int Total, int Added) ImportWindowsTaskbarPinsIntoDock()
+    {
+        var imported = TaskbarPinnedAppsImporter.ImportFromWindowsTaskbar();
+        if (imported.Count == 0)
+        {
+            return (0, 0);
+        }
+
+        var merged = TaskbarPinnedAppsImporter.MergePinnedApps(_settings.PinnedAppPaths, imported, out int added);
+        if (added > 0 || !_settings.HasImportedTaskbarPins)
+        {
+            ApplyUpdatedSettings(_settings with
+            {
+                PinnedAppPaths = merged,
+                HasImportedTaskbarPins = true
+            });
+        }
+        return (imported.Count, added);
+    }
+
     private static GlassSettings SeedDefaultPins(GlassSettings baseSettings)
     {
-        string[] candidateApps =
-        [
-            @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-            @"C:\Program Files\Google\Chrome\Application\chrome.exe",
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Microsoft VS Code\Code.exe"),
-            @"C:\Windows\System32\notepad.exe"
-        ];
+        var taskbarPins = TaskbarPinnedAppsImporter.ImportFromWindowsTaskbar();
+        List<string> pinnedApps;
+        if (taskbarPins.Count > 0)
+        {
+            pinnedApps = [.. taskbarPins];
+        }
+        else
+        {
+            string[] candidateApps =
+            [
+                @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Microsoft VS Code\Code.exe"),
+                @"C:\Windows\System32\notepad.exe"
+            ];
+            pinnedApps = candidateApps.Where(File.Exists).ToList();
+        }
 
-        var pinnedApps = candidateApps.Where(File.Exists).ToList();
         string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         var pinnedFolders = Directory.Exists(downloads) ? new List<string> { downloads } : [];
 
         return baseSettings with
         {
             PinnedAppPaths = pinnedApps,
+            HasImportedTaskbarPins = true,
             PinnedFolderPaths = pinnedFolders
         };
     }

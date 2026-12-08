@@ -36,20 +36,31 @@ public static class WindowInteropHelperEx
 
     public static SolidColorBrush AcrylicHitTestBrush => HitTestTransparentBrush;
 
-    private static readonly LinearGradientBrush UnifiedLightShellBg = CreateFrozenGrad(
-        Color.FromArgb(0xEC, 0xF6, 0xF8, 0xFC),
-        Color.FromArgb(0xE0, 0xE9, 0xEE, 0xF7));
-    private static readonly LinearGradientBrush UnifiedDarkShellBg = CreateFrozenGrad(
-        Color.FromArgb(0xDC, 0x20, 0x23, 0x2E),
-        Color.FromArgb(0xD2, 0x16, 0x18, 0x22));
+    private static double _unifiedCardOpacity = 0.88;
+    private static LinearGradientBrush _unifiedLightShellBg = BuildShellGradient(0.88, isDark: false);
+    private static LinearGradientBrush _unifiedDarkShellBg = BuildShellGradient(0.88, isDark: true);
     private static readonly SolidColorBrush UnifiedLightShellBorder = CreateFrozenBrush(Color.FromArgb(0x30, 0x00, 0x00, 0x00));
     private static readonly SolidColorBrush UnifiedDarkShellBorder = CreateFrozenBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
 
-    private static LinearGradientBrush CreateFrozenGrad(Color top, Color bottom)
+    private static LinearGradientBrush BuildShellGradient(double opacity, bool isDark)
     {
+        double clamped = Math.Clamp(opacity, 0.45, 1.0);
+        byte topA = (byte)Math.Round(Math.Clamp(isDark ? clamped - 0.02 : clamped + 0.04, 0.40, 1.0) * 255.0);
+        byte botA = (byte)Math.Round(Math.Clamp(isDark ? clamped - 0.06 : clamped - 0.02, 0.36, 0.98) * 255.0);
+        Color top = isDark ? Color.FromArgb(topA, 0x20, 0x23, 0x2E) : Color.FromArgb(topA, 0xF6, 0xF8, 0xFC);
+        Color bottom = isDark ? Color.FromArgb(botA, 0x16, 0x18, 0x22) : Color.FromArgb(botA, 0xE9, 0xEE, 0xF7);
         var g = new LinearGradientBrush(top, bottom, 90);
         g.Freeze();
         return g;
+    }
+
+    public static void SetUnifiedShellCardOpacity(double opacity)
+    {
+        double clamped = Math.Clamp(opacity, 0.45, 1.0);
+        if (Math.Abs(clamped - _unifiedCardOpacity) < 0.004) return;
+        _unifiedCardOpacity = clamped;
+        _unifiedLightShellBg = BuildShellGradient(clamped, isDark: false);
+        _unifiedDarkShellBg = BuildShellGradient(clamped, isDark: true);
     }
 
     private static SolidColorBrush CreateFrozenBrush(Color c)
@@ -61,11 +72,11 @@ public static class WindowInteropHelperEx
 
     /// <summary>
     /// Applies the unified Notification-Center-style soft translucent frosted card shell
-    /// (crisp ClearType text, gentle translucency, subtle 1px border, zero DXGI/DWM artifacts).
+    /// (crisp ClearType text, configurable translucency, subtle 1px border, zero DXGI/DWM artifacts).
     /// </summary>
     public static void ApplyUnifiedShellCard(System.Windows.Controls.Border shellBorder, bool isDarkMode)
     {
-        shellBorder.Background = isDarkMode ? UnifiedDarkShellBg : UnifiedLightShellBg;
+        shellBorder.Background = isDarkMode ? _unifiedDarkShellBg : _unifiedLightShellBg;
         shellBorder.BorderBrush = isDarkMode ? UnifiedDarkShellBorder : UnifiedLightShellBorder;
     }
 

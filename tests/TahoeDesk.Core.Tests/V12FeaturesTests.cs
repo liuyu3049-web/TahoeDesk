@@ -93,5 +93,40 @@ public sealed class V12FeaturesTests
         Assert.True(def.EnableWindowTiling);
         Assert.True(def.EnableQuickLook);
         Assert.False(def.EnableStandByScreenSaver);
+        Assert.InRange(def.WindowOpacity, 0.45, 1.0);
+    }
+
+    [Fact]
+    public void TaskbarPinnedAppsImporter_ExtractsOrderedShortcutsAndAumidsAndMergesCleanly()
+    {
+        byte[] blob = System.Text.Encoding.Unicode.GetBytes(
+            "hdr\0Microsoft Edge.lnk\0pad\0Microsoft.WindowsStore_8wekyb3d8bbwe!App\0pad\0微信.lnk\0Microsoft Edge.lnk\0");
+        var tokens = TaskbarPinnedAppsImporter.ExtractOrderedFavoriteTokens(blob);
+
+        Assert.Equal(3, tokens.Count);
+        Assert.False(tokens[0].IsAumid);
+        Assert.Equal("Microsoft Edge.lnk", tokens[0].Value);
+        Assert.True(tokens[1].IsAumid);
+        Assert.Equal("Microsoft.WindowsStore_8wekyb3d8bbwe!App", tokens[1].Value);
+        Assert.False(tokens[2].IsAumid);
+        Assert.Equal("微信.lnk", tokens[2].Value);
+
+        var merged = TaskbarPinnedAppsImporter.MergePinnedApps(
+            [@"C:\Apps\Edge.exe"],
+            [@"C:\Windows\explorer.exe", @"C:\Apps\Edge.exe", @"shell:AppsFolder\Microsoft.WindowsStore_8wekyb3d8bbwe!App", @"C:\Apps\WeChat.exe"],
+            out int added);
+
+        Assert.Equal(2, added);
+        Assert.Equal(3, merged.Count);
+        Assert.DoesNotContain(merged, p => p.EndsWith("explorer.exe", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void RecycleBinService_QueryDoesNotThrowAndReturnsValidStatus()
+    {
+        var status = new RecycleBinService().Query();
+        Assert.True(status.ItemCount >= 0);
+        Assert.True(status.TotalBytes >= 0);
+        Assert.Equal(status.ItemCount == 0, status.IsEmpty);
     }
 }

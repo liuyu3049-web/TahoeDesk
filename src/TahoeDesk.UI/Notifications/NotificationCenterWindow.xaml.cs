@@ -116,18 +116,17 @@ public partial class NotificationCenterWindow : Window
         BeginAnimation(OpacityProperty, fade);
     }
 
+    public void RefreshTheme(bool isDark)
+    {
+        ApplyTheme(isDark);
+        RebuildNotificationsList();
+    }
+
     private void ApplyTheme(bool isDark)
     {
         static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
-        var bg = new LinearGradientBrush(
-            isDark ? Color.FromArgb(0xDC, 0x20, 0x23, 0x2E) : Color.FromArgb(0xEC, 0xF6, 0xF8, 0xFC),
-            isDark ? Color.FromArgb(0xD2, 0x16, 0x18, 0x22) : Color.FromArgb(0xE0, 0xE9, 0xEE, 0xF7),
-            90);
-        bg.Freeze();
-
-        DrawerShell.Background = bg;
-        DrawerShell.BorderBrush = Freeze(isDark ? Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x30, 0x00, 0x00, 0x00));
+        WindowInteropHelperEx.ApplyUnifiedShellCard(DrawerShell, isDark);
 
         Resources["NcFgBrush"] = Freeze(isDark ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["NcSubtleBrush"] = Freeze(isDark ? Color.FromArgb(0x9C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x8C, 0x12, 0x13, 0x18));

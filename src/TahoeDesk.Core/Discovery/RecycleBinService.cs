@@ -18,7 +18,8 @@ public sealed class RecycleBinService
     public bool Empty(nint ownerHwnd)
     {
         const uint SHERB_NOCONFIRMATION = 0x00000001;
-        return SHEmptyRecycleBinW(ownerHwnd, null, SHERB_NOCONFIRMATION) == 0;
+        int hr = SHEmptyRecycleBinW(ownerHwnd, null, SHERB_NOCONFIRMATION);
+        return hr == 0 || Query().IsEmpty;
     }
 
     public void Open()
@@ -62,7 +63,9 @@ public sealed class RecycleBinService
         [MarshalAs(UnmanagedType.LPWStr)] public string? lpszProgressTitle;
     }
 
-    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    // Note: x64 Windows shellapi.h uses default 8-byte packing (24 bytes total: 4 + 4 pad + 8 + 8).
+    // Explicit Pack = 4 produced 20 bytes on x64, causing SHQueryRecycleBinW to fail with E_INVALIDARG!
+    [StructLayout(LayoutKind.Sequential)]
     private struct SHQUERYRBINFO
     {
         public int cbSize;

@@ -18,6 +18,7 @@ public partial class QuickSettingsWindow : Window
     private readonly Action _onRestoreAndExit;
     private readonly Func<string?>? _onExportDiagnostics;
     private readonly Action<string>? _onQuickCommand;
+    private readonly Func<(int Total, int Added)>? _onImportTaskbarPins;
     private GlassSettings _current;
     private bool _loading = true;
 
@@ -28,7 +29,8 @@ public partial class QuickSettingsWindow : Window
         Action<GlassSettings> onUpdated,
         Action onRestoreAndExit,
         Func<string?>? onExportDiagnostics = null,
-        Action<string>? onQuickCommand = null)
+        Action<string>? onQuickCommand = null,
+        Func<(int Total, int Added)>? onImportTaskbarPins = null)
     {
         _ = sampler;
         InitializeComponent();
@@ -37,11 +39,16 @@ public partial class QuickSettingsWindow : Window
         _onRestoreAndExit = onRestoreAndExit;
         _onExportDiagnostics = onExportDiagnostics;
         _onQuickCommand = onQuickCommand;
+        _onImportTaskbarPins = onImportTaskbarPins;
 
+        WindowInteropHelperEx.SetUnifiedShellCardOpacity(settings.WindowOpacity);
         ApplyWindowTheme(isDarkMode);
 
         SelectComboByTag(ThemeCombo, settings.Theme.ToString());
         SelectComboByTag(OpacityCombo, settings.OpacityPreset.ToString());
+        double clampedWinOpacity = Math.Clamp(settings.WindowOpacity, 0.45, 1.0);
+        WindowOpacitySlider.Value = clampedWinOpacity;
+        WindowOpacityValueText.Text = $"{Math.Round(clampedWinOpacity * 100)}%";
         SelectComboByTag(GlassTintCombo, settings.GlassTint.ToString());
         SelectComboByTag(AutoHideCombo, settings.DockAutoHide.ToString());
         MenuBarBgCheck.IsChecked = settings.ShowMenuBarBackground;
@@ -158,11 +165,15 @@ public partial class QuickSettingsWindow : Window
         var hcBR = Enum.TryParse<HotCornerAction>((HotCornerBRCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var br) ? br : _current.HotCornerBottomRight;
         int hcDelay = int.TryParse((HotCornerDelayCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int hd) ? hd : _current.HotCornerDelayMs;
 
+        double winOpacity = Math.Round(Math.Clamp(WindowOpacitySlider.Value, 0.45, 1.0), 2);
+        WindowOpacityValueText.Text = $"{Math.Round(winOpacity * 100)}%";
+
         _current = _current with
         {
             Theme = theme,
             OpacityPreset = opacity,
             GlassTint = glassTint,
+            WindowOpacity = winOpacity,
             ShowMenuBarBackground = MenuBarBgCheck.IsChecked == true,
             EnableDynamicIsland = DynamicIslandCheck.IsChecked == true,
             EnableClipboardHistory = ClipboardHistoryCheck.IsChecked == true,
@@ -207,6 +218,7 @@ public partial class QuickSettingsWindow : Window
             _ => WindowInteropHelperEx.IsSystemDarkTheme()
         };
 
+        WindowInteropHelperEx.SetUnifiedShellCardOpacity(winOpacity);
         ApplyWindowTheme(resolvedDark);
         _onUpdated(_current);
     }
@@ -239,6 +251,15 @@ public partial class QuickSettingsWindow : Window
 
     private void OnPreviewStandByClick(object sender, RoutedEventArgs e)
         => _onQuickCommand?.Invoke("cmd:standby-clock");
+
+    private void OnImportTaskbarPinsClick(object sender, RoutedEventArgs e)
+    {
+        if (_onImportTaskbarPins is null) return;
+        var (total, added) = _onImportTaskbarPins();
+        TaskbarImportStatusText.Text = added > 0
+            ? $"已新增导入 {added} 个任务栏固定应用"
+            : (total > 0 ? $"任务栏 {total} 个固定应用已在程序坞中" : "未检测到 Windows 任务栏固定应用");
+    }
 
     private void OnRestoreAndExitClick(object sender, RoutedEventArgs e)
     {

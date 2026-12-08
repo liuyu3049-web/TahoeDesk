@@ -87,6 +87,14 @@
                             </DockPanel>
 
                             <DockPanel Margin="0,0,0,10">
+                                <TextBlock Text="窗口与弹窗透明度" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Slider x:Name="WindowOpacitySlider" Minimum="0.45" Maximum="1.0" SmallChange="0.02" LargeChange="0.05" Width="130" VerticalAlignment="Center" ValueChanged="OnSettingChanged" />
+                                    <TextBlock x:Name="WindowOpacityValueText" Text="88%" Width="36" TextAlignment="Right" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <DockPanel Margin="0,0,0,10">
                                 <TextBlock Text="玻璃材质风格" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
                                 <ComboBox x:Name="GlassTintCombo" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
                                     <ComboBoxItem Content="纯净透明 (Clear)" Tag="Clear" />
@@ -263,7 +271,7 @@
                                 </ComboBox>
                             </DockPanel>
 
-                            <DockPanel>
+                            <DockPanel Margin="0,0,0,10">
                                 <TextBlock Text="启动台每页行数" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
                                 <ComboBox x:Name="LaunchpadRowsCombo" Width="110" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
                                     <ComboBoxItem Content="3 行" Tag="3" />
@@ -272,6 +280,23 @@
                                     <ComboBoxItem Content="6 行" Tag="6" />
                                     <ComboBoxItem Content="7 行" Tag="7" />
                                 </ComboBox>
+                            </DockPanel>
+
+                            <DockPanel>
+                                <TextBlock x:Name="TaskbarImportStatusText"
+                                           Text="同步 Windows 原生任务栏已固定应用"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource SettingsSubtleBrush}"
+                                           VerticalAlignment="Center" />
+                                <Button Content="导入任务栏固定图标"
+                                        Style="{StaticResource RoundedGlassButtonStyle}"
+                                        DockPanel.Dock="Right"
+                                        HorizontalAlignment="Right"
+                                        Padding="10,6"
+                                        FontSize="11.5"
+                                        Background="{DynamicResource SettingsCloseBgBrush}"
+                                        Foreground="{DynamicResource SettingsFgBrush}"
+                                        Click="OnImportTaskbarPinsClick" />
                             </DockPanel>
                         </StackPanel>
                     </Border>

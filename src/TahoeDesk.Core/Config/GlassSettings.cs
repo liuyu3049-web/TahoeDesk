@@ -49,6 +49,7 @@ public sealed record GlassSettings
     public ThemeMode Theme { get; init; } = ThemeMode.System;
     public GlassOpacityPreset OpacityPreset { get; init; } = GlassOpacityPreset.Clear;
     public GlassTintStyle GlassTint { get; init; } = GlassTintStyle.Clear;
+    public double WindowOpacity { get; init; } = 0.88;
     public bool ShowMenuBarBackground { get; init; } = false;
     public bool ShowMenuBarWifiIcon { get; init; } = false;
     public bool EnableDynamicIsland { get; init; } = true;
@@ -91,6 +92,7 @@ public sealed record GlassSettings
     public int NotificationDurationSeconds { get; init; } = 5;
     public string SpotlightHotkey { get; init; } = "Alt+Space";
     public IReadOnlyList<string> PinnedAppPaths { get; init; } = [];
+    public bool HasImportedTaskbarPins { get; init; } = false;
     public IReadOnlyList<string> PinnedFolderPaths { get; init; } = [];
     public IReadOnlyList<string> PinnedTrayIconKeys { get; init; } = [];
     public IReadOnlyList<string> OverflowTrayOrderKeys { get; init; } = [];
