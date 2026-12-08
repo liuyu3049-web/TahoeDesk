@@ -97,23 +97,30 @@ public sealed class V12FeaturesTests
     }
 
     [Fact]
-    public void TaskbarPinnedAppsImporter_ExtractsOrderedShortcutsAndAumidsAndMergesCleanly()
+    public void TaskbarPinnedAppsImporter_ExtractsOrderedShortcutsAndAumidsAcrossEvenAndOddOffsets()
     {
-        byte[] blob = System.Text.Encoding.Unicode.GetBytes(
-            "hdr\0Microsoft Edge.lnk\0pad\0Microsoft.WindowsStore_8wekyb3d8bbwe!App\0pad\0微信.lnk\0Microsoft Edge.lnk\0");
-        var tokens = TaskbarPinnedAppsImporter.ExtractOrderedFavoriteTokens(blob);
+        // Build a synthetic blob mimicking real Windows 11 Taskband\Favorites with odd-aligned UTF-16LE strings + PIDL prefixes
+        byte[] evenPart = System.Text.Encoding.Unicode.GetBytes("hdr\0쒃UMicrosoft Edge.lnk\0pad\0");
+        byte[] oddPad = [0x5A]; // shift remaining UTF-16LE strings onto an ODD byte offset!
+        byte[] oddPart = System.Text.Encoding.Unicode.GetBytes("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App\0岖㫘 微信.lnk\0");
+        byte[] blob = new byte[evenPart.Length + oddPad.Length + oddPart.Length];
+        Buffer.BlockCopy(evenPart, 0, blob, 0, evenPart.Length);
+        Buffer.BlockCopy(oddPad, 0, blob, evenPart.Length, oddPad.Length);
+        Buffer.BlockCopy(oddPart, 0, blob, evenPart.Length + oddPad.Length, oddPart.Length);
+
+        var tokens = TaskbarPinnedAppsImporter.ExtractOrderedFavoriteTokens(blob, ["Microsoft Edge.lnk", "微信.lnk"]);
 
         Assert.Equal(3, tokens.Count);
         Assert.False(tokens[0].IsAumid);
         Assert.Equal("Microsoft Edge.lnk", tokens[0].Value);
         Assert.True(tokens[1].IsAumid);
-        Assert.Equal("Microsoft.WindowsStore_8wekyb3d8bbwe!App", tokens[1].Value);
+        Assert.Equal("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", tokens[1].Value);
         Assert.False(tokens[2].IsAumid);
         Assert.Equal("微信.lnk", tokens[2].Value);
 
         var merged = TaskbarPinnedAppsImporter.MergePinnedApps(
             [@"C:\Apps\Edge.exe"],
-            [@"C:\Windows\explorer.exe", @"C:\Apps\Edge.exe", @"shell:AppsFolder\Microsoft.WindowsStore_8wekyb3d8bbwe!App", @"C:\Apps\WeChat.exe"],
+            [@"C:\Windows\explorer.exe", @"C:\Apps\Edge.exe", @"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", @"C:\Apps\WeChat.exe"],
             out int added);
 
         Assert.Equal(2, added);

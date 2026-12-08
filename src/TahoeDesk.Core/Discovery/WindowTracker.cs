@@ -35,6 +35,7 @@ public sealed class WindowTracker : IWindowTracker
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> DisplayNameCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, (string ExePath, string? Aumid, long CachedAtMs)> ProcessIdentityCache = new();
 
     private readonly uint _selfProcessId = (uint)Environment.ProcessId;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<uint, byte> _flashingPids = new();
@@ -545,13 +546,59 @@ public sealed class WindowTracker : IWindowTracker
     /// and resolves packaged UWP/MSIX apps to shell:AppsFolder\{AUMID} so they get their genuine
     /// high-res Windows 11 PNG icon, localized app name, and clean Launchpad/Dock matching.
     /// </summary>
+    private static (string ExePath, string? Aumid) QueryCachedProcessIdentity(uint pid)
+    {
+        if (pid == 0) return (string.Empty, null);
+        long now = Environment.TickCount64;
+        if (ProcessIdentityCache.TryGetValue(pid, out var cached) && (now - cached.CachedAtMs) < 5000)
+        {
+            return (cached.ExePath, cached.Aumid);
+        }
+
+        if (ProcessIdentityCache.Count > 512)
+        {
+            ProcessIdentityCache.Clear();
+        }
+
+        string exePath = string.Empty;
+        string? aumid = null;
+        nint hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProc != 0)
+        {
+            try
+            {
+                var sb = new StringBuilder(1024);
+                int size = sb.Capacity;
+                if (QueryFullProcessImageNameW(hProc, 0, sb, ref size))
+                {
+                    exePath = sb.ToString();
+                }
+
+                uint aumidLen = 260;
+                var aumidSb = new StringBuilder((int)aumidLen);
+                if (GetApplicationUserModelId(hProc, ref aumidLen, aumidSb) == 0 && aumidSb.Length > 0)
+                {
+                    aumid = aumidSb.ToString();
+                }
+            }
+            catch { }
+            finally
+            {
+                CloseHandle(hProc);
+            }
+        }
+
+        ProcessIdentityCache[pid] = (exePath, aumid, now);
+        return (exePath, aumid);
+    }
+
     private static (uint EffectivePid, string EffectivePath, string? ShellDisplayName) ResolveEffectiveAppIdentity(
         nint hwnd,
         uint hostPid,
         string className)
     {
         uint effectivePid = hostPid;
-        string exePath = QueryProcessPath(hostPid);
+        var (exePath, aumid) = QueryCachedProcessIdentity(hostPid);
 
         bool isAppFrameHost = string.Equals(className, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase)
             || exePath.EndsWith(@"\ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase);
@@ -562,17 +609,17 @@ public sealed class WindowTracker : IWindowTracker
             if (hostedChildPid != 0 && hostedChildPid != hostPid)
             {
                 effectivePid = hostedChildPid;
-                string childExe = QueryProcessPath(hostedChildPid);
+                var (childExe, childAumid) = QueryCachedProcessIdentity(hostedChildPid);
                 if (!string.IsNullOrWhiteSpace(childExe))
                 {
                     exePath = childExe;
                 }
+                aumid = childAumid;
             }
         }
 
         // Packaged UWP / MSIX / Microsoft Store apps (Settings, Calculator, Photos, Notepad, Paint, Terminal, etc.)
         // expose an AppUserModelId whose shell:AppsFolder\<AUMID> target yields their crisp native PNG icon!
-        string? aumid = QueryProcessAumid(effectivePid);
         if (!string.IsNullOrWhiteSpace(aumid))
         {
             string shellPath = $"shell:AppsFolder\\{aumid}";
@@ -599,31 +646,7 @@ public sealed class WindowTracker : IWindowTracker
         return foundPid;
     }
 
-    private static string? QueryProcessAumid(uint pid)
-    {
-        if (pid == 0) return null;
-        nint hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (hProc == 0) return null;
-        try
-        {
-            uint len = 260;
-            var sb = new StringBuilder((int)len);
-            int err = GetApplicationUserModelId(hProc, ref len, sb);
-            if (err == 0 && sb.Length > 0)
-            {
-                return sb.ToString();
-            }
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            CloseHandle(hProc);
-        }
-    }
+    private static string QueryProcessPath(uint pid) => QueryCachedProcessIdentity(pid).ExePath;
 
     private static string? TryQueryShellDisplayName(string shellParsingName)
     {
@@ -676,22 +699,6 @@ public sealed class WindowTracker : IWindowTracker
         var sb = new StringBuilder(256);
         int len = GetClassNameW(hwnd, sb, sb.Capacity);
         return len > 0 ? sb.ToString() : string.Empty;
-    }
-
-    private static string QueryProcessPath(uint pid)
-    {
-        nint hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (hProc == 0) return string.Empty;
-        try
-        {
-            var sb = new StringBuilder(1024);
-            int size = sb.Capacity;
-            return QueryFullProcessImageNameW(hProc, 0, sb, ref size) ? sb.ToString() : string.Empty;
-        }
-        finally
-        {
-            CloseHandle(hProc);
-        }
     }
 
     private delegate bool EnumWindowsProc(nint hwnd, nint lParam);

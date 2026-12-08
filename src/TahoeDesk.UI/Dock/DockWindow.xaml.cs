@@ -1341,16 +1341,11 @@ public partial class DockWindow : Window
 
         if (model.Kind == DockItemKind.RecycleBin)
         {
-            bool liveEmpty = _recycleBinService.Query().IsEmpty;
+            // Never block UI thread with SHQueryRecycleBinW — use instant cached status!
             entries.Add(new("打开回收站", OnClick: () => _recycleBinService.Open()));
-            entries.Add(new("清倒回收站", IsEnabled: !liveEmpty, OnClick: () =>
+            entries.Add(new("清倒回收站", IsEnabled: !model.IsRecycleBinEmpty, OnClick: () =>
             {
-                nint owner = new WindowInteropHelper(this).Handle;
-                _ = System.Threading.Tasks.Task.Run(() =>
-                {
-                    _recycleBinService.Empty(owner);
-                    Dispatcher.InvokeAsync(() => RecycleBinChanged?.Invoke());
-                });
+                _recycleBinService.EmptyAsync(() => Dispatcher.InvokeAsync(() => RecycleBinChanged?.Invoke()));
             }));
         }
         else if (model.Kind == DockItemKind.Application)

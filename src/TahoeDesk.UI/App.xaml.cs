@@ -165,6 +165,19 @@ public partial class App : Application
             _settingsStore.Save(_settings);
         }
 
+        // One-time auto-import of native Windows Taskbar pinned apps for existing users upgrading to v1.2+
+        if (!_settings.HasImportedTaskbarPins)
+        {
+            var importedPins = TaskbarPinnedAppsImporter.ImportFromWindowsTaskbar();
+            var mergedPins = TaskbarPinnedAppsImporter.MergePinnedApps(_settings.PinnedAppPaths, importedPins, out _);
+            _settings = _settings with
+            {
+                PinnedAppPaths = mergedPins,
+                HasImportedTaskbarPins = true
+            };
+            _settingsStore.Save(_settings);
+        }
+
         EnsureNativeMinimizeAnimationEnabled();
 
         var monitors = MonitorContext.GetAllMonitors();
@@ -218,7 +231,11 @@ public partial class App : Application
             dock.SettingsUpdated += ApplyUpdatedSettings;
             dock.RemoveRecentAppRequested += RemoveRecentApp;
             dock.ActivateTrayAppRequested += HandleActivateTrayApp;
-            dock.RecycleBinChanged += RefreshDockItems;
+            dock.RecycleBinChanged += () =>
+            {
+                _recycleBinService?.InvalidateCache();
+                RefreshDockItems();
+            };
 
             menuBar.Show();
             dock.Show();
@@ -465,7 +482,11 @@ public partial class App : Application
                 dock.SettingsUpdated += ApplyUpdatedSettings;
                 dock.RemoveRecentAppRequested += RemoveRecentApp;
                 dock.ActivateTrayAppRequested += HandleActivateTrayApp;
-                dock.RecycleBinChanged += RefreshDockItems;
+                dock.RecycleBinChanged += () =>
+            {
+                _recycleBinService?.InvalidateCache();
+                RefreshDockItems();
+            };
 
                 menuBar.Show();
                 dock.Show();

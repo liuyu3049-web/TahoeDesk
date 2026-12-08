@@ -10,8 +10,9 @@ namespace TahoeDesk.Core.Discovery;
 
 /// <summary>
 /// Imports all apps pinned to the native Windows 10/11 Taskbar (both Win32 .lnk shortcuts
-/// in User Pinned\TaskBar and UWP/MSIX Store apps referenced in Explorer\Taskband\Favorites)
-/// in their original taskbar order, skipping File Explorer (which TahoeDesk already pins leftmost).
+/// in User Pinned\TaskBar + ImplicitAppShortcuts and UWP/MSIX Store apps referenced in
+/// Explorer\Taskband\Favorites at both even and odd UTF-16LE PIDL byte offsets) in exact taskbar order,
+/// skipping File Explorer (which TahoeDesk already pins leftmost).
 /// </summary>
 public static partial class TaskbarPinnedAppsImporter
 {
@@ -19,9 +20,6 @@ public static partial class TaskbarPinnedAppsImporter
 
     [GeneratedRegex(@"[A-Za-z0-9][A-Za-z0-9._-]{2,}_[a-z0-9]{13}![A-Za-z0-9._-]+")]
     private static partial Regex UwpAumidRegex();
-
-    [GeneratedRegex(@"[^\\/:*?""<>|\r\n\0]+\.lnk", RegexOptions.IgnoreCase)]
-    private static partial Regex LnkNameRegex();
 
     public static IReadOnlyList<string> ImportFromWindowsTaskbar()
     {
@@ -34,7 +32,7 @@ public static partial class TaskbarPinnedAppsImporter
         {
             try
             {
-                foreach (string lnk in Directory.EnumerateFiles(taskBarDir, "*.lnk", SearchOption.TopDirectoryOnly))
+                foreach (string lnk in Directory.EnumerateFiles(taskBarDir, "*.lnk", SearchOption.AllDirectories))
                 {
                     lnkByName.TryAdd(Path.GetFileName(lnk), lnk);
                 }
@@ -56,18 +54,17 @@ public static partial class TaskbarPinnedAppsImporter
             }
         }
 
-        // 1. Parse Explorer\Taskband\Favorites binary blob to preserve exact Windows taskbar order
-        //    AND pick up packaged UWP/MSIX Store apps pinned directly via AUMID!
+        // 1. Parse Explorer\Taskband\Favorites at BOTH even (0) and odd (1) UTF-16LE byte alignments!
+        //    Windows PIDLs are not 2-byte aligned, so half of pinned .lnk names and UWP AUMIDs start on odd offsets.
         byte[]? favBytes = ReadTaskbandFavoritesBytes();
         if (favBytes is { Length: > 8 })
         {
-            var tokens = ExtractOrderedFavoriteTokens(favBytes);
+            var tokens = ExtractOrderedFavoriteTokens(favBytes, lnkByName.Keys);
             foreach (var (isAumid, value) in tokens)
             {
                 if (isAumid)
                 {
                     string shellTarget = $"shell:AppsFolder\\{value}";
-                    // Verify AUMID exists in shell:AppsFolder before adding
                     if (!string.IsNullOrWhiteSpace(WindowTracker.ResolveDisplayNameForPath(shellTarget)))
                     {
                         TryAddTarget(shellTarget);
@@ -80,7 +77,7 @@ public static partial class TaskbarPinnedAppsImporter
             }
         }
 
-        // 2. Append any remaining .lnk files in User Pinned\TaskBar not matched in Favorites
+        // 2. Append any remaining .lnk files in User Pinned\TaskBar (including ImplicitAppShortcuts)
         foreach (var kv in lnkByName.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
         {
             TryAddTarget(ResolveTaskbarShortcut(kv.Value));
@@ -90,35 +87,54 @@ public static partial class TaskbarPinnedAppsImporter
     }
 
     /// <summary>
-    /// Extracts ordered (.lnk filename or UWP AUMID) tokens from a Windows Taskband\Favorites binary blob.
-    /// Pure helper exposed for unit testing.
+    /// Extracts ordered (.lnk filename or UWP AUMID) tokens from a Windows Taskband\Favorites binary blob,
+    /// scanning both even (0) and odd (1) UTF-16LE alignments so unaligned PIDL entries are never missed.
     /// </summary>
-    public static IReadOnlyList<(bool IsAumid, string Value)> ExtractOrderedFavoriteTokens(byte[] favoritesBlob)
+    public static IReadOnlyList<(bool IsAumid, string Value)> ExtractOrderedFavoriteTokens(
+        byte[] favoritesBlob,
+        IEnumerable<string>? knownLnkFileNames = null)
     {
         if (favoritesBlob is null || favoritesBlob.Length < 8) return [];
 
-        string text = Encoding.Unicode.GetString(favoritesBlob);
-        var matches = new List<(int Index, bool IsAumid, string Value)>();
+        int evenLen = favoritesBlob.Length - (favoritesBlob.Length % 2);
+        string evenText = Encoding.Unicode.GetString(favoritesBlob, 0, evenLen);
 
-        foreach (Match m in LnkNameRegex().Matches(text))
+        int oddLen = (favoritesBlob.Length - 1) - ((favoritesBlob.Length - 1) % 2);
+        string oddText = oddLen >= 2 ? Encoding.Unicode.GetString(favoritesBlob, 1, oddLen) : string.Empty;
+
+        var matches = new List<(int ByteOffset, bool IsAumid, string Value)>();
+
+        void ScanAlignment(string text, int byteOffsetBase)
         {
-            string val = m.Value.Trim();
-            if (val.Length >= 5 && !val.Contains('\uFFFD'))
+            if (string.IsNullOrEmpty(text)) return;
+
+            foreach (Match m in UwpAumidRegex().Matches(text))
             {
-                matches.Add((m.Index, false, val));
+                string val = m.Value.Trim();
+                if (val.Length >= 18)
+                {
+                    matches.Add((m.Index * 2 + byteOffsetBase, true, val));
+                }
+            }
+
+            if (knownLnkFileNames is not null)
+            {
+                foreach (string lnkName in knownLnkFileNames)
+                {
+                    if (string.IsNullOrWhiteSpace(lnkName)) continue;
+                    int idx = text.IndexOf(lnkName, StringComparison.OrdinalIgnoreCase);
+                    if (idx >= 0)
+                    {
+                        matches.Add((idx * 2 + byteOffsetBase, false, lnkName));
+                    }
+                }
             }
         }
 
-        foreach (Match m in UwpAumidRegex().Matches(text))
-        {
-            string val = m.Value.Trim();
-            if (val.Length >= 18)
-            {
-                matches.Add((m.Index, true, val));
-            }
-        }
+        ScanAlignment(evenText, 0);
+        ScanAlignment(oddText, 1);
 
-        matches.Sort((a, b) => a.Index.CompareTo(b.Index));
+        matches.Sort((a, b) => a.ByteOffset.CompareTo(b.ByteOffset));
 
         var result = new List<(bool IsAumid, string Value)>(matches.Count);
         var dedup = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
