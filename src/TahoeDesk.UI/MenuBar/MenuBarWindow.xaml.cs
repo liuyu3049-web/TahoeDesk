@@ -59,6 +59,8 @@ public partial class MenuBarWindow : Window
     private bool? _lastHasBattery;
     private int _lastBatteryPercent = -1;
     private bool _lastBatteryCharging;
+    private int _statusRefreshInFlight;
+    private int _imeRefreshInFlight;
 
     public event Action<nint>? WindowFlashDetected;
 
@@ -99,21 +101,14 @@ public partial class MenuBarWindow : Window
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _statusTimer.Tick += (_, _) => RefreshSystemStatus();
+        _statusTimer.Tick += (_, _) => RefreshSystemStatusAsync();
         _statusTimer.Start();
 
-        _imeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
-        _imeTimer.Tick += (_, _) =>
-        {
-            string badge = _statusProvider.CaptureImeBadgeOnly(_vm.ActiveTargetHwnd);
-            if (!string.Equals(_vm.InputMethodLabel, badge, StringComparison.Ordinal))
-            {
-                _vm.InputMethodLabel = badge;
-            }
-        };
+        _imeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        _imeTimer.Tick += (_, _) => RefreshImeBadgeAsync();
         _imeTimer.Start();
 
-        RefreshSystemStatus();
+        RefreshSystemStatusAsync();
 
         if (monitor.IsPrimary)
         {
@@ -352,9 +347,52 @@ public partial class MenuBarWindow : Window
         return 0;
     }
 
-    private void RefreshSystemStatus()
+    private void RefreshImeBadgeAsync()
     {
-        var status = _statusProvider.Capture(_vm.ActiveTargetHwnd);
+        if (System.Threading.Interlocked.CompareExchange(ref _imeRefreshInFlight, 1, 0) != 0) return;
+        nint targetHwnd = _vm.ActiveTargetHwnd;
+        _ = System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                string badge = _statusProvider.CaptureImeBadgeOnly(targetHwnd);
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (!string.Equals(_vm.InputMethodLabel, badge, StringComparison.Ordinal))
+                    {
+                        _vm.InputMethodLabel = badge;
+                    }
+                });
+            }
+            catch { }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _imeRefreshInFlight, 0);
+            }
+        });
+    }
+
+    private void RefreshSystemStatusAsync()
+    {
+        if (System.Threading.Interlocked.CompareExchange(ref _statusRefreshInFlight, 1, 0) != 0) return;
+        nint targetHwnd = _vm.ActiveTargetHwnd;
+        _ = System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                var status = _statusProvider.Capture(targetHwnd);
+                Dispatcher.InvokeAsync(() => ApplyCapturedSystemStatus(status));
+            }
+            catch { }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _statusRefreshInFlight, 0);
+            }
+        });
+    }
+
+    private void ApplyCapturedSystemStatus(TahoeDesk.Core.SystemStatus.SystemStatusSnapshot status)
+    {
         _vm.ApplySystemStatus(status);
         UpdateCachedVolumeWheelZone();
 

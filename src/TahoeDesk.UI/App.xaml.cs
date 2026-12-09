@@ -92,8 +92,10 @@ public partial class App : Application
     private readonly DockSafeZoomManager _dockSafeZoomManager = new();
     private DispatcherTimer? _dockDebounceTimer;
     private int _dockRefreshInFlight;
+    private int _visEvalInFlight;
     private int? _originalTaskbarAutoHideState;
     private long _lastAppBarHealMs;
+    private long _lastTopmostPulseMs;
     private bool _startupMemoryTrimmed;
     private bool _cleanedUp;
 
@@ -372,7 +374,7 @@ public partial class App : Application
         _periodicRefreshTimer.Tick += (_, _) => _ = RefreshDockItemsAsync();
         _periodicRefreshTimer.Start();
 
-        _foregroundReconcileTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        _foregroundReconcileTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         _foregroundReconcileTimer.Tick += (_, _) => ReconcileForegroundAndMonitorVisibility();
         _foregroundReconcileTimer.Start();
 
@@ -550,14 +552,7 @@ public partial class App : Application
         // wiped our top 28px AppBar work-area reservation (which otherwise lets maximized windows cover the Menu Bar!)
         SelfHealTopAppBarsIfNeeded();
 
-        // Always evaluate per-monitor fullscreen & maximize states independently (catches maximize/un-maximize on same HWND!)
-        if (_taskbarController is not null && _taskbarNative is not null
-            && !_taskbarController.IsTrayPeekActive && _taskbarNative.IsAnyNativeTaskbarVisible())
-        {
-            _taskbarController.HandleTaskbarShownEvent();
-        }
-
-        EvaluatePerMonitorVisibility(fg);
+        EvaluatePerMonitorVisibility(fg, forceTopmostPulse: false);
     }
 
     private void SelfHealTopAppBarsIfNeeded()
@@ -662,78 +657,109 @@ public partial class App : Application
         return (targetMon, topBarPx, dockReservePx);
     }
 
-    private void EvaluatePerMonitorVisibility(ForegroundWindowInfo fg)
+    private void EvaluatePerMonitorVisibility(ForegroundWindowInfo fg, bool forceTopmostPulse = true)
     {
         if (_windowTracker is null || _taskbarNative is null || _shells.Count == 0) return;
+        if (Interlocked.CompareExchange(ref _visEvalInFlight, 1, 0) != 0) return;
 
-        bool d3dFs = _taskbarNative.IsD3DFullscreenActive();
-        var visibleWindows = _windowTracker.GetVisibleWindowBounds();
-        bool primaryFullscreen = false;
+        var windowTracker = _windowTracker;
+        var taskbarNative = _taskbarNative;
+        var shellSnapshots = _shells.Select(s => (Shell: s, Monitor: s.Monitor)).ToList();
 
-        foreach (var s in _shells)
+        _ = Task.Run(() =>
         {
-            var mon = s.Monitor;
-            bool monFullscreen = false;
-            bool monMaximized = false;
-
-            foreach (var w in visibleWindows)
+            try
             {
-                int cx = (w.Bounds.Left + w.Bounds.Right) / 2;
-                int cy = (w.Bounds.Top + w.Bounds.Bottom) / 2;
-                if (cx < mon.Bounds.Left || cx >= mon.Bounds.Right || cy < mon.Bounds.Top || cy >= mon.Bounds.Bottom)
+                bool d3dFs = taskbarNative.IsD3DFullscreenActive();
+                var visibleWindows = windowTracker.GetVisibleWindowBounds();
+                bool anyCaptureOverlay = visibleWindows.Any(w => w.IsCaptureOverlay)
+                    || (fg.Hwnd != 0 && (WindowTracker.IsWindowTopmost(fg.Hwnd) || WindowTracker.IsKnownCaptureOverlay(fg.ClassName, fg.ProcessName, isTopmost: true)));
+
+                var results = new List<(DisplayShellPair Shell, bool Fullscreen, bool Maximized, bool IsPrimary)>(shellSnapshots.Count);
+                bool primaryFullscreen = false;
+
+                foreach (var (shell, mon) in shellSnapshots)
                 {
-                    continue;
+                    bool monFullscreen = false;
+                    bool monMaximized = false;
+
+                    foreach (var w in visibleWindows)
+                    {
+                        int cx = (w.Bounds.Left + w.Bounds.Right) / 2;
+                        int cy = (w.Bounds.Top + w.Bounds.Bottom) / 2;
+                        if (cx < mon.Bounds.Left || cx >= mon.Bounds.Right || cy < mon.Bounds.Top || cy >= mon.Bounds.Bottom)
+                        {
+                            continue;
+                        }
+
+                        bool coversMonitor = w.Bounds.Left <= mon.Bounds.Left + 2
+                            && w.Bounds.Top <= mon.Bounds.Top + 2
+                            && w.Bounds.Right >= mon.Bounds.Right - 2
+                            && w.Bounds.Bottom >= mon.Bounds.Bottom - 2;
+
+                        if (coversMonitor && !w.HasCaption && !w.IsCaptureOverlay)
+                        {
+                            monFullscreen = true;
+                        }
+
+                        if (w.IsMaximized)
+                        {
+                            monMaximized = true;
+                        }
+                    }
+
+                    if (mon.IsPrimary && d3dFs && fg.Hwnd != 0 && !fg.IsMinimized)
+                    {
+                        int fcx = (fg.Bounds.Left + fg.Bounds.Right) / 2;
+                        int fcy = (fg.Bounds.Top + fg.Bounds.Bottom) / 2;
+                        if (fcx >= mon.Bounds.Left && fcx < mon.Bounds.Right && fcy >= mon.Bounds.Top && fcy < mon.Bounds.Bottom)
+                        {
+                            monFullscreen = true;
+                        }
+                    }
+
+                    if (mon.IsPrimary) primaryFullscreen = monFullscreen;
+                    results.Add((shell, monFullscreen, monMaximized, mon.IsPrimary));
                 }
 
-                // True fullscreen = borderless window (!HasCaption) covering entire monitor bounds within 2px,
-                // excluding screenshot / screen-capture overlays so snipping tools never hide MenuBar & Dock.
-                // Normal maximized windows with WS_CAPTION only trigger Dock Smart Auto-Hide, NEVER hide MenuBar!
-                bool coversMonitor = w.Bounds.Left <= mon.Bounds.Left + 2
-                    && w.Bounds.Top <= mon.Bounds.Top + 2
-                    && w.Bounds.Right >= mon.Bounds.Right - 2
-                    && w.Bounds.Bottom >= mon.Bounds.Bottom - 2;
-
-                if (coversMonitor && !w.HasCaption && !w.IsCaptureOverlay)
+                Dispatcher.InvokeAsync(() =>
                 {
-                    monFullscreen = true;
-                }
+                    if (_cleanedUp) return;
+                    long nowMs = Environment.TickCount64;
+                    bool shouldPulseTopmost = forceTopmostPulse || (nowMs - _lastTopmostPulseMs) >= 3000;
+                    if (shouldPulseTopmost) _lastTopmostPulseMs = nowMs;
 
-                if (w.IsMaximized)
-                {
-                    monMaximized = true;
-                }
+                    foreach (var (s, monFullscreen, monMaximized, _) in results)
+                    {
+                        var vis = monFullscreen ? Visibility.Collapsed : Visibility.Visible;
+                        bool visChanged = s.MenuBar.Visibility != vis || s.Dock.Visibility != vis;
+                        if (s.MenuBar.Visibility != vis) s.MenuBar.Visibility = vis;
+                        if (s.Dock.Visibility != vis) s.Dock.Visibility = vis;
+                        s.Dock.SetBottomOverlap(monMaximized || monFullscreen);
+                        if (!monFullscreen && !anyCaptureOverlay && (shouldPulseTopmost || visChanged))
+                        {
+                            s.MenuBar.EnsureTopmost();
+                            s.Dock.EnsureTopmost();
+                        }
+                    }
+
+                    if (shouldPulseTopmost && !anyCaptureOverlay)
+                    {
+                        _dynamicIsland?.EnsureAboveMenuBar();
+                    }
+
+                    if (_winKeyHook is not null)
+                    {
+                        _winKeyHook.IsFullscreenActive = primaryFullscreen;
+                    }
+                });
             }
-
-            if (mon.IsPrimary && d3dFs && fg.Hwnd != 0 && !fg.IsMinimized)
+            catch { }
+            finally
             {
-                int fcx = (fg.Bounds.Left + fg.Bounds.Right) / 2;
-                int fcy = (fg.Bounds.Top + fg.Bounds.Bottom) / 2;
-                if (fcx >= mon.Bounds.Left && fcx < mon.Bounds.Right && fcy >= mon.Bounds.Top && fcy < mon.Bounds.Bottom)
-                {
-                    monFullscreen = true;
-                }
+                Interlocked.Exchange(ref _visEvalInFlight, 0);
             }
-
-            if (mon.IsPrimary) primaryFullscreen = monFullscreen;
-
-            var vis = monFullscreen ? Visibility.Collapsed : Visibility.Visible;
-            if (s.MenuBar.Visibility != vis) s.MenuBar.Visibility = vis;
-            if (s.Dock.Visibility != vis) s.Dock.Visibility = vis;
-            s.Dock.SetBottomOverlap(monMaximized || monFullscreen);
-            bool hasCaptureOverlay = visibleWindows.Any(w => w.IsCaptureOverlay)
-                || (fg.Hwnd != 0 && (WindowTracker.IsWindowTopmost(fg.Hwnd) || WindowTracker.IsKnownCaptureOverlay(fg.ClassName, fg.ProcessName, isTopmost: true)));
-            if (!monFullscreen && !hasCaptureOverlay)
-            {
-                s.MenuBar.EnsureTopmost();
-                s.Dock.EnsureTopmost();
-            }
-            _dynamicIsland?.EnsureAboveMenuBar();
-        }
-
-        if (_winKeyHook is not null)
-        {
-            _winKeyHook.IsFullscreenActive = primaryFullscreen;
-        }
+        });
     }
 
     private void OnForegroundChanged(ForegroundWindowInfo fg)
@@ -839,7 +865,20 @@ public partial class App : Application
                 }
 
                 var rb = _recycleBinService.Query();
-                return DockModelCoordinator.BuildDockItems(settingsSnapshot, windows, recentCopy, rb, stableCopy, trayExes);
+                var built = DockModelCoordinator.BuildDockItems(settingsSnapshot, windows, recentCopy, rb, stableCopy, trayExes);
+
+                // Pre-extract any uncached Dock icons on this background thread so Dock UI thread never blocks on Shell I/O!
+                foreach (var item in built)
+                {
+                    if (item.Kind is DockItemKind.Application or DockItemKind.Folder
+                        && !string.IsNullOrWhiteSpace(item.TargetPath)
+                        && !SharedIconCache.TryGetCached(item.TargetPath, 96, out _))
+                    {
+                        nint hwnd = item.OpenWindowHandles.Count > 0 ? item.OpenWindowHandles[0] : 0;
+                        SharedIconCache.GetOrExtractForWindow(item.TargetPath, hwnd, 96);
+                    }
+                }
+                return built;
             });
 
             await Dispatcher.InvokeAsync(() =>

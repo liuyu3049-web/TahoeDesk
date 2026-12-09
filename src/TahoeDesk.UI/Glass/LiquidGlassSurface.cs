@@ -118,7 +118,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     private int _frozenWidthPx;
     private int _frozenHeightPx;
     private int _frozenStableFrames;
-    private const long MinBackdropRefreshIntervalMs = 66; // ~15 Hz staggered cap for live DXGI
+    private const long MinBackdropRefreshIntervalMs = 100; // ~10 Hz smooth blurred backdrop cap (33% less DXGI/GPU contention)
     private const long StaticWallpaperRefreshIntervalMs = 1000; // 1 Hz check when backed by static wallpaper (15x less idle CPU!)
     private const long TransientMissGraceMs = 1500; // Keep last valid glass frame across brief DXGI misses (prevents Dock flicker!)
 

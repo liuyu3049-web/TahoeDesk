@@ -222,11 +222,14 @@ public sealed class LiquidGlassRenderer : IDisposable
 
     private static void WaitForGpuSync(ID3D11DeviceContext ctx, ID3D11Query query)
     {
-        var sw = Stopwatch.StartNew();
+        // Double-buffered ping-pong slots allow WPF to read the previous slot while GPU finishes;
+        // cap UI-thread spin to 0.5 ms so frames never stall on busy GPU workloads.
+        long startTicks = Stopwatch.GetTimestamp();
+        long maxTicks = Math.Max(1, Stopwatch.Frequency / 2000);
         while (!ctx.GetData<int>(query, out _))
         {
-            if (sw.ElapsedMilliseconds >= 2) break;
-            Thread.SpinWait(64);
+            if ((Stopwatch.GetTimestamp() - startTicks) >= maxTicks) break;
+            Thread.SpinWait(32);
         }
     }
 

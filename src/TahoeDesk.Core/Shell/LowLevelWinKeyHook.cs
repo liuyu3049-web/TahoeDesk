@@ -69,6 +69,7 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private bool _swallowNextLeftUp;
     private int _swallowedDigitVk;
     private int _swallowedTileVk;
+    private bool _isLeftButtonDown;
     private bool _altTabSessionActive;
     private bool _disposed;
 
@@ -115,13 +116,14 @@ public sealed class LowLevelWinKeyHook : IDisposable
     {
         if (nCode >= 0 && lParam != 0)
         {
-            var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-            bool isInjected = (info.flags & LLKHF_INJECTED) != 0;
+            // Direct zero-allocation native struct field reads (avoids PtrToStructure boxing on every keystroke)
+            int vk = Marshal.ReadInt32(lParam, 0);
+            uint flags = unchecked((uint)Marshal.ReadInt32(lParam, 8));
+            bool isInjected = (flags & LLKHF_INJECTED) != 0;
             int msg = (int)wParam;
 
             if (msg is WM_KEYDOWN or WM_SYSKEYDOWN)
             {
-                int vk = (int)info.vkCode;
                 if (!isInjected && MacAppSwitcherEnabled && !IsFullscreenActive)
                 {
                     bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
@@ -217,7 +219,6 @@ public sealed class LowLevelWinKeyHook : IDisposable
             }
             else if (msg is WM_KEYUP or WM_SYSKEYUP)
             {
-                int vk = (int)info.vkCode;
                 if (!isInjected && _altTabSessionActive && vk is VK_MENU or VK_LMENU or VK_RMENU)
                 {
                     _altTabSessionActive = false;
@@ -259,14 +260,18 @@ public sealed class LowLevelWinKeyHook : IDisposable
             int msg = (int)wParam;
             if (msg == WM_MOUSEMOVE)
             {
-                if (FileShelfShakeEnabled && !IsFullscreenActive)
+                // Ultra-fast path: when not dragging, skip ALL marshaling & shake math on 1000Hz mouse moves!
+                if (_isLeftButtonDown && FileShelfShakeEnabled && !IsFullscreenActive)
                 {
-                    var ms = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                    if ((ms.flags & LLMHF_INJECTED) == 0 && _shakeDetector.OnMove(ms.pt.X, Environment.TickCount64))
+                    uint flags = unchecked((uint)Marshal.ReadInt32(lParam, 12));
+                    if ((flags & LLMHF_INJECTED) == 0)
                     {
-                        int sx = ms.pt.X;
-                        int sy = ms.pt.Y;
-                        ThreadPool.QueueUserWorkItem(_ => DragShakeDetected?.Invoke(sx, sy));
+                        int ptX = Marshal.ReadInt32(lParam, 0);
+                        if (_shakeDetector.OnMove(ptX, Environment.TickCount64))
+                        {
+                            int ptY = Marshal.ReadInt32(lParam, 4);
+                            ThreadPool.QueueUserWorkItem(_ => DragShakeDetected?.Invoke(ptX, ptY));
+                        }
                     }
                 }
                 return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
@@ -274,12 +279,14 @@ public sealed class LowLevelWinKeyHook : IDisposable
 
             if (msg == WM_LBUTTONUP)
             {
+                _isLeftButtonDown = false;
                 _shakeDetector.OnDragEnd();
                 if (_swallowNextLeftUp)
                 {
                     _swallowNextLeftUp = false;
                     return (nint)1;
                 }
+                return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
             }
 
             if (msg == WM_MOUSEWHEEL && !IsFullscreenActive)
@@ -287,10 +294,13 @@ public sealed class LowLevelWinKeyHook : IDisposable
                 var checkZone = IsPointInMenuBarVolumeZone;
                 if (checkZone is not null)
                 {
-                    var ms = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                    if ((ms.flags & LLMHF_INJECTED) == 0 && checkZone(ms.pt.X, ms.pt.Y))
+                    uint flags = unchecked((uint)Marshal.ReadInt32(lParam, 12));
+                    int ptX = Marshal.ReadInt32(lParam, 0);
+                    int ptY = Marshal.ReadInt32(lParam, 4);
+                    if ((flags & LLMHF_INJECTED) == 0 && checkZone(ptX, ptY))
                     {
-                        short delta = unchecked((short)((ms.mouseData >> 16) & 0xFFFF));
+                        uint mouseData = unchecked((uint)Marshal.ReadInt32(lParam, 8));
+                        short delta = unchecked((short)((mouseData >> 16) & 0xFFFF));
                         if (delta != 0)
                         {
                             int step = delta > 0 ? 4 : -4;
@@ -299,25 +309,31 @@ public sealed class LowLevelWinKeyHook : IDisposable
                         }
                     }
                 }
+                return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
             }
 
             if (msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN)
             {
                 _stateMachine.OnMouseButtonDown();
 
-                if (msg == WM_LBUTTONDOWN && !IsFullscreenActive)
+                if (msg == WM_LBUTTONDOWN)
                 {
-                    var ms = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-                    if ((ms.flags & LLMHF_INJECTED) == 0)
+                    uint flags = unchecked((uint)Marshal.ReadInt32(lParam, 12));
+                    if ((flags & LLMHF_INJECTED) == 0)
                     {
-                        if (FileShelfShakeEnabled)
+                        _isLeftButtonDown = true;
+                        if (!IsFullscreenActive)
                         {
-                            _shakeDetector.OnDragStart(ms.pt.X, Environment.TickCount64);
-                        }
-                        if (TitleBarDoubleClickEnabled && TryInterceptTitleBarDoubleClick(ms.pt))
-                        {
-                            _swallowNextLeftUp = true;
-                            return (nint)1;
+                            var pt = new POINT { X = Marshal.ReadInt32(lParam, 0), Y = Marshal.ReadInt32(lParam, 4) };
+                            if (FileShelfShakeEnabled)
+                            {
+                                _shakeDetector.OnDragStart(pt.X, Environment.TickCount64);
+                            }
+                            if (TitleBarDoubleClickEnabled && TryInterceptTitleBarDoubleClick(pt))
+                            {
+                                _swallowNextLeftUp = true;
+                                return (nint)1;
+                            }
                         }
                     }
                 }
