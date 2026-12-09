@@ -23,6 +23,7 @@ public static class WindowTilingService
     private const int SW_RESTORE = 9;
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_FRAMECHANGED = 0x0020;
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 
     public static ScreenRect ComputeTargetRect(ScreenRect workArea, WindowTilePreset preset, int gapPx = 8)
@@ -77,14 +78,14 @@ public static class WindowTilingService
             ShowWindow(hwnd, SW_RESTORE);
         }
 
-        // Compensate for Windows 11 invisible DWM resize borders (~7px left/right/bottom)
+        // Compensate for Windows 11 invisible DWM resize borders (~7px left/right/bottom), matching DockSafeZoomManager 1:1
         int padL = 0, padT = 0, padR = 0, padB = 0;
         if (GetWindowRect(hwnd, out var winR) && DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out var extR, Marshal.SizeOf<RECT>()) == 0)
         {
-            padL = Math.Clamp(extR.Left - winR.Left, 0, 16);
-            padT = Math.Clamp(extR.Top - winR.Top, 0, 16);
-            padR = Math.Clamp(winR.Right - extR.Right, 0, 16);
-            padB = Math.Clamp(winR.Bottom - extR.Bottom, 0, 16);
+            padL = Math.Clamp(extR.Left - winR.Left, 0, 24);
+            padT = Math.Clamp(extR.Top - winR.Top, 0, 24);
+            padR = Math.Clamp(winR.Right - extR.Right, 0, 24);
+            padB = Math.Clamp(winR.Bottom - extR.Bottom, 0, 24);
         }
 
         int finalX = target.Left - padL;
@@ -92,7 +93,7 @@ public static class WindowTilingService
         int finalW = Math.Max(260, target.Width + padL + padR);
         int finalH = Math.Max(200, target.Height + padT + padB);
 
-        SetWindowPos(hwnd, 0, finalX, finalY, finalW, finalH, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, 0, finalX, finalY, finalW, finalH, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         return target;
     }
 

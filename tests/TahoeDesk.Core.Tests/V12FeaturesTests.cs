@@ -136,4 +136,20 @@ public sealed class V12FeaturesTests
         Assert.True(status.TotalBytes >= 0);
         Assert.Equal(status.ItemCount == 0, status.IsEmpty);
     }
+
+    [Fact]
+    public void DockModelCoordinator_NeverShowsExplorerInRecentApps()
+    {
+        var settings = GlassSettings.Default with { ShowRecentApps = true, PinnedAppPaths = [] };
+        var items = DockModelCoordinator.BuildDockItems(
+            settings,
+            runningWindows: [],
+            recentAppPaths: [@"C:\Windows\explorer.exe", @"C:\Apps\Code.exe"],
+            recycleBin: new RecycleBinStatus(true, 0, 0));
+
+        Assert.DoesNotContain(items, i => i.Id.StartsWith("recent:", StringComparison.OrdinalIgnoreCase)
+            && (i.TargetPath?.EndsWith("explorer.exe", StringComparison.OrdinalIgnoreCase) == true));
+        Assert.Contains(items, i => i.Id.StartsWith("recent:", StringComparison.OrdinalIgnoreCase)
+            && (i.TargetPath?.EndsWith("Code.exe", StringComparison.OrdinalIgnoreCase) == true));
+    }
 }

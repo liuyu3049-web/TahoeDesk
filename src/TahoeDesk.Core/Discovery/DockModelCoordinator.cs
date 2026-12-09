@@ -153,6 +153,7 @@ public static partial class DockModelCoordinator
                 if (addedRecents >= MaxRecentItems) break;
                 if (string.IsNullOrWhiteSpace(recent)) continue;
                 string norm = NormalizePath(recent);
+                if (norm.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase)) continue;
                 if (!shownMiddle.Add(norm)) continue;
 
                 items.Add(new DockItemModel(

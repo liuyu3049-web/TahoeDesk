@@ -77,6 +77,8 @@ public partial class App : Application
     private readonly AudioControlService _wheelAudioService = new();
     private readonly MenuCommandDispatcher _systemCommandDispatcher = new();
     private readonly NotificationCooldownTracker _notificationCooldown = new(cooldownMs: 8000);
+    private readonly HashSet<string> _unreadAlertedApps = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _unreadAlertGate = new();
     private IReadOnlyList<InstalledAppEntry> _cachedApps = [];
     private IReadOnlyList<IndexedFileEntry> _cachedFiles = [];
     private DispatcherTimer? _periodicRefreshTimer;
@@ -136,15 +138,16 @@ public partial class App : Application
 
         // Enable taskbar auto-hide BEFORE acquiring work area so Windows releases the bottom ~48px reserved strip
         // on EVERY monitor (primary + external), allowing maximized windows to truly fill the full screen!
-        // Original state is passed to TahoeDesk.Watchdog so even a crash/force-kill restores it 100%.
+        // Always restore auto-hide OFF (0) on exit/crash so the native Windows taskbar reappears cleanly.
         int origState = Win32TaskbarNative.GetTaskbarAutoHideState();
+        int restoredState = origState & ~Win32TaskbarNative.ABS_AUTOHIDE;
+        _originalTaskbarAutoHideState = restoredState;
         if ((origState & Win32TaskbarNative.ABS_AUTOHIDE) == 0)
         {
-            _originalTaskbarAutoHideState = origState;
             Win32TaskbarNative.SetTaskbarAutoHideState(origState | Win32TaskbarNative.ABS_AUTOHIDE);
         }
 
-        LaunchWatchdog(_originalTaskbarAutoHideState);
+        LaunchWatchdog(restoredState);
 
         _settingsStore = new JsonSettingsStore();
         bool firstRun = !File.Exists(_settingsStore.FilePath);
@@ -845,7 +848,8 @@ public partial class App : Application
                             _stableRunningOrder.Add(w.ExecutablePath);
                         }
 
-                        if (!_recentApps.Any(p => string.Equals(p, w.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
+                        if (!w.ExecutablePath.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase)
+                            && !_recentApps.Any(p => string.Equals(p, w.ExecutablePath, StringComparison.OrdinalIgnoreCase)))
                         {
                             _recentApps.AddFirst(w.ExecutablePath);
                             while (_recentApps.Count > 12) _recentApps.RemoveLast();
@@ -956,6 +960,21 @@ public partial class App : Application
 
         string appKey = !string.IsNullOrWhiteSpace(exePath) ? exePath : $"pid:{pid}";
         _notificationCooldown.Reset(appKey);
+        lock (_unreadAlertGate)
+        {
+            _unreadAlertedApps.Remove(appKey);
+            _unreadAlertedApps.Remove($"pid:{pid}");
+            if (!string.IsNullOrWhiteSpace(exePath))
+            {
+                string stem = Path.GetFileNameWithoutExtension(exePath);
+                if (!string.IsNullOrWhiteSpace(stem))
+                {
+                    _unreadAlertedApps.Remove($"name:{stem}");
+                    string friendly = FriendlyAppNameResolver.Resolve(stem, string.Empty, string.Empty);
+                    if (!string.IsNullOrWhiteSpace(friendly)) _unreadAlertedApps.Remove($"name:{friendly}");
+                }
+            }
+        }
         _notificationBanner?.DismissIfAppMatches(appKey);
     }
 
@@ -1132,7 +1151,7 @@ public partial class App : Application
             }
         }
 
-        ShowTopRightMessageNotification(matchedPid, exePath, toast.AppName, null, null, targetHwnd, directBody: toast.Body, bypassCooldownForDistinctBody: true);
+        ShowTopRightMessageNotification(matchedPid, exePath, toast.AppName, null, null, targetHwnd, directBody: toast.Body);
     }
 
     private void ShowTopRightMessageNotification(
@@ -1142,8 +1161,7 @@ public partial class App : Application
         string? tooltip,
         BitmapSource? fallbackIcon,
         nint targetHwnd,
-        string? directBody = null,
-        bool bypassCooldownForDistinctBody = false)
+        string? directBody = null)
     {
         if (_cleanedUp || _shells.Count == 0) return;
 
@@ -1152,7 +1170,7 @@ public partial class App : Application
             ? directBody
             : NotificationCooldownTracker.FormatMessageSubtitle(displayTitle, tooltip);
 
-        // Always record into Notification Center history drawer (even if floating banners are muted or drawer is open)
+        // Always record into Notification Center history drawer (even if floating banners are suppressed or drawer is open)
         _notificationHistory.Add(displayTitle, subtitle, exePath, targetHwnd);
 
         // If Notification Center drawer is already open, the user is already viewing incoming alerts there — skip redundant floating toast!
@@ -1161,9 +1179,21 @@ public partial class App : Application
         if (_settings.NotificationDurationSeconds == 0) return;
         if (_winKeyHook is { IsFullscreenActive: true }) return;
 
-        string appKey = !string.IsNullOrWhiteSpace(exePath) ? exePath : (pid != 0 ? $"pid:{pid}" : $"toast:{appName}");
-        string cooldownKey = bypassCooldownForDistinctBody ? $"{appKey}|{directBody}" : appKey;
-        if (!_notificationCooldown.TryAcquire(cooldownKey, Environment.TickCount64))
+        // Notify ONCE per unread app: suppress both repeated blinks of an unread message AND burst floods of
+        // multiple messages from the same app until the user switches to / views that app!
+        string appKey = !string.IsNullOrWhiteSpace(exePath) ? exePath : (pid != 0 ? $"pid:{pid}" : $"name:{displayTitle}");
+        string nameKey = $"name:{displayTitle}";
+        lock (_unreadAlertGate)
+        {
+            if (_unreadAlertedApps.Contains(appKey) || _unreadAlertedApps.Contains(nameKey))
+            {
+                return;
+            }
+            _unreadAlertedApps.Add(appKey);
+            _unreadAlertedApps.Add(nameKey);
+        }
+
+        if (!_notificationCooldown.TryAcquire(appKey, Environment.TickCount64))
         {
             return;
         }
@@ -1201,6 +1231,15 @@ public partial class App : Application
 
     private void HandleNotificationBannerClicked(string? exePath, nint hwnd)
     {
+        if (!string.IsNullOrWhiteSpace(exePath))
+        {
+            lock (_unreadAlertGate)
+            {
+                _unreadAlertedApps.Remove(exePath);
+                string stem = Path.GetFileNameWithoutExtension(exePath);
+                if (!string.IsNullOrWhiteSpace(stem)) _unreadAlertedApps.Remove($"name:{stem}");
+            }
+        }
         if (hwnd != 0 && WindowTracker.ActivateWindow(hwnd))
         {
             return;
@@ -1699,10 +1738,10 @@ public partial class App : Application
             ?? _shells.FirstOrDefault(s => s.Monitor.IsPrimary)
             ?? _shells[0];
 
-        // Sit 0px flush below top MenuBar AND kissing the exact top rim of bottom Dock capsule (6 bottom margin + (DockIconSize + 18) capsule + 0.5px rim stroke)
+        // Match ResolveZoomMetricsForWindow (double-click vertical zoom) 1:1: exact 0px flush with MenuBar & Dock capsule!
         int topClearancePx = (int)Math.Round(shell.MenuBar.Height * mon.DpiScale);
         int bottomClearancePx = _settings.DockAutoHide != DockAutoHideMode.Always
-            ? (int)Math.Round((_settings.DockIconSize + 24.5) * mon.DpiScale)
+            ? (int)Math.Round((_settings.DockIconSize + 24) * mon.DpiScale)
             : 0;
         var snappedRect = WindowTilingService.ApplyTile(fg, mon, preset, topClearancePx, bottomClearancePx);
         if (snappedRect.HasValue)
@@ -2045,16 +2084,14 @@ public partial class App : Application
             }
         }
         catch { }
+        try { _taskbarController?.Release(); } catch { }
         try
         {
-            if (_originalTaskbarAutoHideState.HasValue)
-            {
-                Win32TaskbarNative.SetTaskbarAutoHideState(_originalTaskbarAutoHideState.Value);
-                _originalTaskbarAutoHideState = null;
-            }
+            // Explicitly disable Windows native taskbar auto-hide (0) AFTER showing Shell_TrayWnd so native taskbar stays visibly docked on exit!
+            Win32TaskbarNative.SetTaskbarAutoHideState(_originalTaskbarAutoHideState ?? 0);
+            _originalTaskbarAutoHideState = null;
         }
         catch { }
-        try { _taskbarController?.Release(); } catch { }
         try { _trayProxyHost?.Dispose(); } catch { }
         try { _backdropSampler?.Dispose(); } catch { }
         try { _cleanExitEvent?.Set(); } catch { }
