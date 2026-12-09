@@ -58,6 +58,7 @@ public partial class DockWindow : Window
     private readonly LiquidGlassMenuPopup _contextMenu = new();
     private readonly FolderStackPopup _folderStackPopup = new();
     private readonly System.Windows.Threading.DispatcherTimer _previewHoverTimer;
+    private readonly System.Windows.Threading.DispatcherTimer _autoHidePollTimer;
     private DockWindowPreviewWindow? _previewWindow;
     private DockSlotVisual? _pendingPreviewSlot;
     private double _pendingPreviewCenterCanvasX;
@@ -67,6 +68,8 @@ public partial class DockWindow : Window
     private readonly List<DockSlotVisual> _slots = [];
     private readonly List<(Border Visual, TranslateTransform Translate)> _dividers = [];
     private readonly List<int> _dividerAfterIndices = [];
+    private DockIconLayout[] _layoutBuffer = new DockIconLayout[32];
+    private double[] _dividerBuffer = new double[8];
 
     private GlassSettings _settings;
     private bool _isDarkMode;
@@ -74,14 +77,28 @@ public partial class DockWindow : Window
     private double? _rawPointerX;
     private double? _contextMenuLockedPointerX;
     private bool _pointerActive;
+    private bool _isRenderHooked;
     private double _lastFrameSeconds;
-    private double _lastCursorPollMs;
     private double? _bottomEdgeEnterMs;
     private double _currentSlideY;
+    private double _targetSlideY;
     private double _currentCapsuleWidth = 360;
+    private double _lastClipLeft = double.NaN;
+    private double _lastClipWidth = double.NaN;
+    private double _lastClipHeight = double.NaN;
+    private double _lastClipRadius = double.NaN;
     private bool _yieldForTray;
     private bool _hasBottomOverlap;
-    private bool _layoutDirty = true;
+    private bool _layoutDirtyField = true;
+    private bool _layoutDirty
+    {
+        get => _layoutDirtyField;
+        set
+        {
+            _layoutDirtyField = value;
+            if (value) EnsureRenderLoopRunning();
+        }
+    }
     private Point _dragStartPoint;
     private DockItemModel? _draggingItem;
     private string? _hoveredItemId;
@@ -106,6 +123,12 @@ public partial class DockWindow : Window
             Interval = TimeSpan.FromMilliseconds(300)
         };
         _previewHoverTimer.Tick += OnPreviewHoverTimerTick;
+
+        _autoHidePollTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(65)
+        };
+        _autoHidePollTimer.Tick += (_, _) => EvaluateAutoHideCursor();
 
         CapsuleGlass.AttachSampler(sampler);
         ApplySettings(settings, isDarkMode);
@@ -134,13 +157,18 @@ public partial class DockWindow : Window
         DragOver += OnDockDragOver;
         Drop += OnDockDrop;
 
-        Loaded += (_, _) => CompositionTarget.Rendering += OnRenderFrame;
+        Loaded += (_, _) =>
+        {
+            EnsureRenderLoopRunning();
+            SyncAutoHideTimer();
+        };
         Unloaded += (_, _) =>
         {
             _previewHoverTimer.Stop();
+            _autoHidePollTimer.Stop();
             _previewWindow?.Dispose();
             _previewWindow = null;
-            CompositionTarget.Rendering -= OnRenderFrame;
+            StopRenderLoop();
             CapsuleGlass.Dispose();
         };
     }
@@ -186,11 +214,63 @@ public partial class DockWindow : Window
         {
             RebuildVisualSlots(_lastItems);
         }
+        _lastClipLeft = double.NaN;
+        SyncAutoHideTimer();
         _layoutDirty = true;
     }
 
-    public void SetYieldForTray(bool yield) => _yieldForTray = yield;
-    public void SetBottomOverlap(bool overlap) => _hasBottomOverlap = overlap;
+    public void SetYieldForTray(bool yield)
+    {
+        if (_yieldForTray == yield) return;
+        _yieldForTray = yield;
+        SyncAutoHideTimer();
+        EvaluateAutoHideCursor();
+    }
+
+    public void SetBottomOverlap(bool overlap)
+    {
+        if (_hasBottomOverlap == overlap) return;
+        _hasBottomOverlap = overlap;
+        SyncAutoHideTimer();
+        EvaluateAutoHideCursor();
+    }
+
+    private void EnsureRenderLoopRunning()
+    {
+        if (_isRenderHooked || !IsLoaded) return;
+        _isRenderHooked = true;
+        _lastFrameSeconds = _clock.Elapsed.TotalSeconds;
+        CompositionTarget.Rendering += OnRenderFrame;
+    }
+
+    private void StopRenderLoop()
+    {
+        if (!_isRenderHooked) return;
+        _isRenderHooked = false;
+        CompositionTarget.Rendering -= OnRenderFrame;
+    }
+
+    private void SyncAutoHideTimer()
+    {
+        bool autoHideMayEngage = IsLoaded && (_yieldForTray
+            || _currentSlideY > 0.15
+            || _settings.DockAutoHide == DockAutoHideMode.Always
+            || (_settings.DockAutoHide == DockAutoHideMode.Smart && _hasBottomOverlap));
+        if (autoHideMayEngage)
+        {
+            if (!_autoHidePollTimer.IsEnabled) _autoHidePollTimer.Start();
+        }
+        else
+        {
+            _autoHidePollTimer.Stop();
+            _bottomEdgeEnterMs = null;
+            if (_targetSlideY > 0.0 || _currentSlideY > 0.15)
+            {
+                _targetSlideY = 0.0;
+                EnsureRenderLoopRunning();
+            }
+        }
+    }
 
     public void EnsureTopmost()
     {
@@ -204,11 +284,15 @@ public partial class DockWindow : Window
             WindowInteropHelperEx.EnsureTopmost(hwnd);
         }
     }
-    public void DismissPopups() => Dispatcher.InvokeAsync(() =>
+    public void DismissPopups()
     {
-        _contextMenu.IsOpen = false;
-        _folderStackPopup.IsOpen = false;
-    });
+        if (!_contextMenu.IsOpen && !_folderStackPopup.IsOpen) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            _contextMenu.IsOpen = false;
+            _folderStackPopup.IsOpen = false;
+        });
+    }
 
     public void UpdateItems(IReadOnlyList<DockItemModel> items)
     {
@@ -732,7 +816,7 @@ public partial class DockWindow : Window
                 Stretch = Stretch.Uniform,
                 Margin = new Thickness(2.5)
             };
-            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.Linear);
             return img;
         }
 
@@ -803,30 +887,10 @@ public partial class DockWindow : Window
         _layoutDirty = true;
     }
 
-    private void OnRenderFrame(object? sender, EventArgs e)
+    private void EvaluateAutoHideCursor()
     {
         if (!IsVisible) return;
 
-        double nowSec = _clock.Elapsed.TotalSeconds;
-        double dt = _lastFrameSeconds > 0 ? nowSec - _lastFrameSeconds : 0.016;
-        _lastFrameSeconds = nowSec;
-
-        double prevHover = _hoverAnimator.HoverAmount;
-        _hoverAnimator.Step(_pointerActive, _rawPointerX, dt);
-
-        bool animating = _layoutDirty
-            || _pointerActive
-            || _hoverAnimator.HoverAmount > 0.003
-            || Math.Abs(_hoverAnimator.HoverAmount - prevHover) > 0.0005
-            || _bounceAnimator.HasActiveAnimations;
-
-        if (animating)
-        {
-            _layoutDirty = false;
-            LayoutFrame();
-        }
-
-        // Skip GetCursorPos polling completely when Dock is stationary and visible with no auto-hide condition active!
         bool autoHideMayEngage = _yieldForTray
             || _currentSlideY > 0.15
             || _settings.DockAutoHide == DockAutoHideMode.Always
@@ -835,18 +899,12 @@ public partial class DockWindow : Window
         if (!autoHideMayEngage)
         {
             _bottomEdgeEnterMs = null;
+            _targetSlideY = 0.0;
+            _autoHidePollTimer.Stop();
             return;
         }
 
-        double nowMs = nowSec * 1000.0;
-        // Throttle idle cursor checks to ~30Hz when Dock is tucked away; full refresh rate while sliding!
-        if (_currentSlideY > 100.0 && (nowMs - _lastCursorPollMs) < 33.0)
-        {
-            return;
-        }
-        _lastCursorPollMs = nowMs;
-
-        // Auto-hide check: reveal on bottom-edge hover, and hide IMMEDIATELY once cursor leaves the Dock capsule!
+        double nowMs = _clock.Elapsed.TotalMilliseconds;
         bool isAtBottomEdge = false;
         double dwellMs = 0;
         if (GetCursorPos(out POINT cursorPx))
@@ -880,37 +938,96 @@ public partial class DockWindow : Window
             bottomEdgeDwellMs: _pointerActive ? DockAutoHideController.DefaultTriggerDelayMs : dwellMs,
             isMenuOrDragActive: _contextMenu.IsOpen || _folderStackPopup.IsOpen || _draggingItem is not null || (_previewWindow?.IsVisible == true));
 
-        double targetSlideY = shouldHide ? 104.0 : 0.0;
+        double nextTargetY = shouldHide ? 104.0 : 0.0;
         if (!shouldHide && _currentSlideY > 5.0)
         {
             EnsureTopmost();
         }
-        if (Math.Abs(targetSlideY - _currentSlideY) > 0.15)
+        _targetSlideY = nextTargetY;
+        if (Math.Abs(_targetSlideY - _currentSlideY) > 0.15)
+        {
+            EnsureRenderLoopRunning();
+        }
+    }
+
+    private void OnRenderFrame(object? sender, EventArgs e)
+    {
+        if (!IsVisible)
+        {
+            StopRenderLoop();
+            return;
+        }
+
+        double nowSec = _clock.Elapsed.TotalSeconds;
+        double dt = _lastFrameSeconds > 0 ? nowSec - _lastFrameSeconds : 0.016;
+        _lastFrameSeconds = nowSec;
+
+        bool wasSettled = _hoverAnimator.IsSettled(_pointerActive, _rawPointerX);
+        _hoverAnimator.Step(_pointerActive, _rawPointerX, dt);
+        bool hoverNowSettled = _hoverAnimator.IsSettled(_pointerActive, _rawPointerX);
+
+        bool needsLayout = _layoutDirty
+            || !wasSettled
+            || !hoverNowSettled
+            || _bounceAnimator.HasActiveAnimations;
+
+        if (needsLayout)
+        {
+            _layoutDirtyField = false;
+            LayoutFrame();
+        }
+
+        bool isSliding = Math.Abs(_targetSlideY - _currentSlideY) > 0.15;
+        if (isSliding)
         {
             double slideAlpha = 1.0 - Math.Exp(-14.0 * Math.Clamp(dt, 0.001, 0.05));
-            _currentSlideY += (targetSlideY - _currentSlideY) * slideAlpha;
-            if (Math.Abs(targetSlideY - _currentSlideY) < 0.2) _currentSlideY = targetSlideY;
+            _currentSlideY += (_targetSlideY - _currentSlideY) * slideAlpha;
+            if (Math.Abs(_targetSlideY - _currentSlideY) < 0.2)
+            {
+                _currentSlideY = _targetSlideY;
+                isSliding = false;
+            }
             SlideTransform.Y = _currentSlideY;
+        }
+
+        // Demand-driven 0 Hz idle: unhook CompositionTarget.Rendering immediately once hover, bounce, and slide settle!
+        if (!_layoutDirtyField && hoverNowSettled && !_bounceAnimator.HasActiveAnimations && !isSliding)
+        {
+            StopRenderLoop();
+            SyncAutoHideTimer();
         }
     }
 
     private void LayoutFrame()
     {
-        if (_slots.Count == 0) return;
+        int slotCount = _slots.Count;
+        if (slotCount == 0) return;
+
+        if (_layoutBuffer.Length < slotCount)
+        {
+            _layoutBuffer = new DockIconLayout[Math.Max(slotCount, _layoutBuffer.Length * 2)];
+        }
+        if (_dividerBuffer.Length < _dividerAfterIndices.Count)
+        {
+            _dividerBuffer = new double[Math.Max(_dividerAfterIndices.Count, 8)];
+        }
 
         double baseSize = _settings.DockIconSize;
         double? pointerRelCenter = _hoverAnimator.EffectivePointerX;
         double effectiveScale = 1.0 + (_settings.DockMagnificationScale - 1.0) * _hoverAnimator.HoverAmount;
 
-        var layout = DockMagnificationCalculator.ComputeCenteredFull(
-            _slots.Count,
+        double totalWidth = DockMagnificationCalculator.ComputeCenteredInPlace(
+            slotCount,
             baseSize,
             IconGapDip,
             _dividerAfterIndices,
             DividerWidthDip,
             pointerRelCenter,
             _settings.DockMagnificationEnabled && _hoverAnimator.HoverAmount > 0.003,
-            effectiveScale);
+            effectiveScale,
+            _layoutBuffer,
+            _dividerBuffer,
+            out int dividerCount);
 
         double nowSec = _clock.Elapsed.TotalSeconds;
         double canvasW = IconsCanvas.ActualWidth > 10 ? IconsCanvas.ActualWidth : Width;
@@ -918,15 +1035,26 @@ public partial class DockWindow : Window
         double bottomBaseline = IconsCanvas.Height - 10;
 
         // Animate Squircle capsule clip + zero-layout vector rim at 120fps with ZERO D3D11 redraws & ZERO WPF layout passes!
-        _currentCapsuleWidth = Math.Min(canvasW - 4, layout.TotalWidth + CapsuleHorizontalPadDip * 2);
+        _currentCapsuleWidth = Math.Min(canvasW - 4, totalWidth + CapsuleHorizontalPadDip * 2);
         double capsuleLeft = halfCanvas - _currentCapsuleWidth * 0.5;
         double capsuleH = CapsuleHost.Height;
         double radius = Math.Clamp(baseSize * 0.40, 16, 26);
 
-        CapsuleClipGeo.Rect = new Rect(capsuleLeft, 0, _currentCapsuleWidth, capsuleH);
-        CapsuleClipGeo.RadiusX = radius;
-        CapsuleClipGeo.RadiusY = radius;
-        CapsuleRim.UpdateCapsule(capsuleLeft, _currentCapsuleWidth, capsuleH, radius, _isDarkMode);
+        if (double.IsNaN(_lastClipLeft)
+            || Math.Abs(capsuleLeft - _lastClipLeft) > 0.05
+            || Math.Abs(_currentCapsuleWidth - _lastClipWidth) > 0.05
+            || Math.Abs(capsuleH - _lastClipHeight) > 0.05
+            || Math.Abs(radius - _lastClipRadius) > 0.05)
+        {
+            _lastClipLeft = capsuleLeft;
+            _lastClipWidth = _currentCapsuleWidth;
+            _lastClipHeight = capsuleH;
+            _lastClipRadius = radius;
+            CapsuleClipGeo.Rect = new Rect(capsuleLeft, 0, _currentCapsuleWidth, capsuleH);
+            CapsuleClipGeo.RadiusX = radius;
+            CapsuleClipGeo.RadiusY = radius;
+            CapsuleRim.UpdateCapsule(capsuleLeft, _currentCapsuleWidth, capsuleH, radius, _isDarkMode);
+        }
 
         DockSlotVisual? hoveredVisual = null;
         double hoveredIconCenterX = 0;
@@ -936,10 +1064,10 @@ public partial class DockWindow : Window
             ? halfCanvas + _rawPointerX.Value
             : null;
 
-        for (int i = 0; i < _slots.Count; i++)
+        for (int i = 0; i < slotCount; i++)
         {
             var slot = _slots[i];
-            var l = layout.Icons[i];
+            var l = _layoutBuffer[i];
             double bounceY = _bounceAnimator.SampleOffsetY(slot.Model.Id, nowSec);
 
             double scale = l.RenderedSize / baseSize;
@@ -965,10 +1093,10 @@ public partial class DockWindow : Window
         }
 
         double divTop = bottomBaseline - baseSize * 0.86;
-        for (int d = 0; d < _dividers.Count && d < layout.DividerCentersX.Count; d++)
+        for (int d = 0; d < _dividers.Count && d < dividerCount; d++)
         {
             var (_, translate) = _dividers[d];
-            translate.X = halfCanvas + layout.DividerCentersX[d] - 0.5;
+            translate.X = halfCanvas + _dividerBuffer[d] - 0.5;
             translate.Y = divTop;
         }
 

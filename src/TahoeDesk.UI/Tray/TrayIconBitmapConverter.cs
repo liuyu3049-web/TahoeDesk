@@ -38,8 +38,10 @@ public static class TrayIconBitmapConverter
         }
         else
         {
-            // Explicit hIcon == 0 during NIM_MODIFY is often a blank blink frame
+            // Explicit hIcon == 0 during NIM_MODIFY is a blank blink frame (WeChat/QQ/etc.):
+            // return immediately instead of stalling the UI thread up to 100ms in synchronous WM_GETICON IPC!
             isBlankTransparentFrame = true;
+            return null;
         }
 
         if (fallbackOwnerHwnd != 0)

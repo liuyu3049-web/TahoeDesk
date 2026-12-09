@@ -91,6 +91,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     private static GlassTintStyle _globalTintStyle = GlassTintStyle.Clear;
     private static Color _globalAccentColor = Color.FromRgb(0x4A, 0x80, 0xD8);
     private static int _globalTintVersion;
+    private static event Action? GlobalTintChanged;
 
     public static void ConfigureGlobalTint(GlassTintStyle style, Color wallpaperAccent)
     {
@@ -98,11 +99,13 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         _globalTintStyle = style;
         _globalAccentColor = wallpaperAccent;
         System.Threading.Interlocked.Increment(ref _globalTintVersion);
+        GlobalTintChanged?.Invoke();
     }
 
     private readonly D3DImage _d3dImage = new();
     private readonly System.Diagnostics.Stopwatch _throttleClock = System.Diagnostics.Stopwatch.StartNew();
     private readonly long _staggerOffsetMs;
+    private System.Windows.Threading.DispatcherTimer? _liveDxgiTimer;
     private DxgiBackdropSampler? _attachedSampler;
     private LiquidGlassRenderer? _renderer;
     private nint _boundSurfacePtr;
@@ -118,19 +121,24 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     private int _frozenWidthPx;
     private int _frozenHeightPx;
     private int _frozenStableFrames;
-    private const long MinBackdropRefreshIntervalMs = 100; // ~10 Hz smooth blurred backdrop cap (33% less DXGI/GPU contention)
-    private const long StaticWallpaperRefreshIntervalMs = 1000; // 1 Hz check when backed by static wallpaper (15x less idle CPU!)
+    private const long MinBackdropRefreshIntervalMs = 100; // ~10 Hz smooth blurred backdrop cap when live DXGI is active
     private const long TransientMissGraceMs = 1500; // Keep last valid glass frame across brief DXGI misses (prevents Dock flicker!)
 
     public LiquidGlassSurface()
     {
         _staggerOffsetMs = (System.Threading.Interlocked.Increment(ref _surfaceStaggerCounter) % 4) * 17L;
         IsHitTestVisible = false;
-        Loaded += (_, _) => SyncRenderingHook();
+        Loaded += (_, _) =>
+        {
+            GlobalTintChanged += OnExternalBackdropInvalidated;
+            SyncRenderingHook();
+        };
         SizeChanged += (_, _) => SyncRenderingHook();
         Unloaded += (_, _) =>
         {
+            GlobalTintChanged -= OnExternalBackdropInvalidated;
             UnhookRendering();
+            StopLiveDxgiTimer();
             if (IsOverlayCard)
             {
                 DetachBackBuffer();
@@ -140,13 +148,27 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         IsVisibleChanged += (_, _) =>
         {
             SyncRenderingHook();
-            if (!IsVisible && IsOverlayCard)
+            if (!IsVisible)
             {
-                // Release VRAM immediately when popup/card closes (0 bytes GPU memory when idle!)
-                DetachBackBuffer();
-                _renderer?.ReleaseRenderTargets();
+                StopLiveDxgiTimer();
+                if (IsOverlayCard)
+                {
+                    // Release VRAM immediately when popup/card closes (0 bytes GPU memory when idle!)
+                    DetachBackBuffer();
+                    _renderer?.ReleaseRenderTargets();
+                }
             }
         };
+    }
+
+    private void OnExternalBackdropInvalidated()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _frozenStableFrames = 0;
+            _lastRenderMs = -200;
+            SyncRenderingHook();
+        });
     }
 
     public double CornerRadius
@@ -197,7 +219,12 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         set => SetValue(BackdropSampleModeProperty, value);
     }
 
-    public void NotifyMoved() => SyncRenderingHook();
+    public void NotifyMoved()
+    {
+        _frozenStableFrames = 0;
+        _lastRenderMs = -200;
+        SyncRenderingHook();
+    }
 
     public void AttachSampler(DxgiBackdropSampler sampler)
     {
@@ -207,9 +234,15 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
             return;
         }
 
+        if (_attachedSampler is not null)
+        {
+            _attachedSampler.WallpaperOrModeChanged -= OnExternalBackdropInvalidated;
+        }
+
         DetachBackBuffer();
         _renderer?.Dispose();
         _attachedSampler = sampler;
+        _attachedSampler.WallpaperOrModeChanged += OnExternalBackdropInvalidated;
         _renderer = new LiquidGlassRenderer(sampler);
         SyncRenderingHook();
     }
@@ -220,6 +253,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         if (shouldHook && !_isHooked)
         {
             _isHooked = true;
+            _frozenStableFrames = 0;
             _lastRenderMs = -200;
             CompositionTarget.Rendering += OnRendering;
         }
@@ -235,6 +269,43 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         {
             _isHooked = false;
             CompositionTarget.Rendering -= OnRendering;
+        }
+    }
+
+    private void EnsureLiveDxgiTimerRunning()
+    {
+        if (!IsLoaded || !IsVisible || _renderer is null) return;
+        if (_liveDxgiTimer is null)
+        {
+            _liveDxgiTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(110)
+            };
+            _liveDxgiTimer.Tick += (_, _) =>
+            {
+                if (!IsVisible || _renderer is null)
+                {
+                    StopLiveDxgiTimer();
+                    return;
+                }
+                RenderOneFrame();
+                if (_renderer.IsUsingStaticWallpaper)
+                {
+                    StopLiveDxgiTimer();
+                }
+            };
+        }
+        if (!_liveDxgiTimer.IsEnabled)
+        {
+            _liveDxgiTimer.Start();
+        }
+    }
+
+    private void StopLiveDxgiTimer()
+    {
+        if (_liveDxgiTimer is { IsEnabled: true })
+        {
+            _liveDxgiTimer.Stop();
         }
     }
 
@@ -261,12 +332,16 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
 
     private void OnRendering(object? sender, EventArgs e)
     {
+        RenderOneFrame();
+    }
+
+    private void RenderOneFrame()
+    {
         if (!IsVisible || _renderer is null || ActualWidth < 4 || ActualHeight < 4) return;
         if (!_d3dImage.IsFrontBufferAvailable) return;
 
         long nowMs = _throttleClock.ElapsedMilliseconds + _staggerOffsetMs;
-        long refreshInterval = _renderer.IsUsingStaticWallpaper ? StaticWallpaperRefreshIntervalMs : MinBackdropRefreshIntervalMs;
-        if (_hasValidFrame && (nowMs - _lastRenderMs) < refreshInterval)
+        if (_hasValidFrame && !_renderer.IsUsingStaticWallpaper && (nowMs - _lastRenderMs) < MinBackdropRefreshIntervalMs)
         {
             return;
         }
@@ -282,11 +357,11 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         int leftPx = (int)Math.Round(topLeftPx.X);
         int topPx = (int)Math.Round(topLeftPx.Y);
 
-        // Overlay cards lock onto the clean pre-popup DXGI frame captured when they opened so they
-        // remain 100% visible in screenshots & remote desktop with ZERO self-capture feedback loop
-        // AND unhook CompositionTarget.Rendering for 0 Hz idle CPU once their final screen (X, Y) settles!
+        // Both Overlay Cards AND static-wallpaper surfaces (e.g. Dock on standard Windows wallpaper)
+        // unhook CompositionTarget.Rendering for 0 Hz idle CPU once their screen geometry settles!
         int currentTintVer = System.Threading.Volatile.Read(ref _globalTintVersion);
-        if (IsOverlayCard && _hasValidFrame
+        bool canParkAtZeroHz = IsOverlayCard || _renderer.IsUsingStaticWallpaper;
+        if (canParkAtZeroHz && _hasValidFrame
             && _frozenLeftPx == leftPx && _frozenTopPx == topPx
             && _frozenWidthPx == widthPx && _frozenHeightPx == heightPx
             && _frozenPreset == OpacityPreset && _frozenDarkMode == IsDarkMode
@@ -295,6 +370,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
             if (++_frozenStableFrames >= 2)
             {
                 UnhookRendering();
+                StopLiveDxgiTimer();
             }
             return;
         }
@@ -338,7 +414,8 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         {
             _lastRenderMs = nowMs;
             _firstMissMs = 0;
-            if (IsOverlayCard)
+            bool wasValid = _hasValidFrame;
+            if (IsOverlayCard || _renderer.IsUsingStaticWallpaper)
             {
                 _frozenLeftPx = leftPx;
                 _frozenTopPx = topPx;
@@ -349,6 +426,13 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
                 _frozenTintVersion = currentTintVer;
                 _frozenStableFrames = 0;
             }
+            else
+            {
+                // Live DXGI mode (Wallpaper Engine): drop 60-240Hz CompositionTarget.Rendering and tick at ~9Hz!
+                UnhookRendering();
+                EnsureLiveDxgiTimerRunning();
+            }
+
             nint ptr = _renderer.SharedD3D9SurfacePtr;
             if (frameUpdated || _boundSurfacePtr != ptr || !_hasValidFrame)
             {
@@ -371,7 +455,11 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
                     _d3dImage.Unlock();
                 }
 
-                InvalidateVisual();
+                // AddDirtyRect already invalidates the D3DImage in milcore; only call InvalidateVisual on first valid frame!
+                if (!wasValid)
+                {
+                    InvalidateVisual();
+                }
             }
         }
         else if (_hasValidFrame)
@@ -414,7 +502,13 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
 
     public void Dispose()
     {
+        GlobalTintChanged -= OnExternalBackdropInvalidated;
+        if (_attachedSampler is not null)
+        {
+            _attachedSampler.WallpaperOrModeChanged -= OnExternalBackdropInvalidated;
+        }
         UnhookRendering();
+        StopLiveDxgiTimer();
         DetachBackBuffer();
         _renderer?.Dispose();
         _renderer = null;

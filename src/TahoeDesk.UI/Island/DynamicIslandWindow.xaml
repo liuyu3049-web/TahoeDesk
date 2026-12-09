@@ -49,10 +49,18 @@
                             VerticalAlignment="Center"
                             Height="12"
                             Margin="8,0,0,0">
-                    <Border x:Name="Bar0" Width="2.2" Height="4" CornerRadius="1.1" Background="#FF64D2FF" VerticalAlignment="Bottom" Margin="0,0,1.6,0" />
-                    <Border x:Name="Bar1" Width="2.2" Height="8" CornerRadius="1.1" Background="#FF5E5CE6" VerticalAlignment="Bottom" Margin="0,0,1.6,0" />
-                    <Border x:Name="Bar2" Width="2.2" Height="6" CornerRadius="1.1" Background="#FF30D158" VerticalAlignment="Bottom" Margin="0,0,1.6,0" />
-                    <Border x:Name="Bar3" Width="2.2" Height="9" CornerRadius="1.1" Background="#FF64D2FF" VerticalAlignment="Bottom" />
+                    <Border x:Name="Bar0" Width="2.2" Height="12" CornerRadius="1.1" Background="#FF64D2FF" VerticalAlignment="Bottom" Margin="0,0,1.6,0" RenderTransformOrigin="0.5,1">
+                        <Border.RenderTransform><ScaleTransform x:Name="Bar0Scale" ScaleY="0.33" /></Border.RenderTransform>
+                    </Border>
+                    <Border x:Name="Bar1" Width="2.2" Height="12" CornerRadius="1.1" Background="#FF5E5CE6" VerticalAlignment="Bottom" Margin="0,0,1.6,0" RenderTransformOrigin="0.5,1">
+                        <Border.RenderTransform><ScaleTransform x:Name="Bar1Scale" ScaleY="0.66" /></Border.RenderTransform>
+                    </Border>
+                    <Border x:Name="Bar2" Width="2.2" Height="12" CornerRadius="1.1" Background="#FF30D158" VerticalAlignment="Bottom" Margin="0,0,1.6,0" RenderTransformOrigin="0.5,1">
+                        <Border.RenderTransform><ScaleTransform x:Name="Bar2Scale" ScaleY="0.5" /></Border.RenderTransform>
+                    </Border>
+                    <Border x:Name="Bar3" Width="2.2" Height="12" CornerRadius="1.1" Background="#FF64D2FF" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,1">
+                        <Border.RenderTransform><ScaleTransform x:Name="Bar3Scale" ScaleY="0.75" /></Border.RenderTransform>
+                    </Border>
                 </StackPanel>
 
                 <TextBlock x:Name="CompactText"

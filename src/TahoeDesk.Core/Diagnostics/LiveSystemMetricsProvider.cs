@@ -30,6 +30,8 @@ public sealed class LiveSystemMetricsProvider
     private long _prevTxBytes;
     private long _prevNetTickMs;
     private bool _hasNetSample;
+    private long _lastDiskSampleMs;
+    private (int UsedPct, double FreeGb) _cachedDiskSample;
 
     public LiveSystemMetrics Sample()
     {
@@ -120,8 +122,13 @@ public sealed class LiveSystemMetricsProvider
         return (rxRate, txRate);
     }
 
-    private static (int UsedPct, double FreeGb) SampleSystemDrive()
+    private (int UsedPct, double FreeGb) SampleSystemDrive()
     {
+        long now = Environment.TickCount64;
+        if (_lastDiskSampleMs != 0 && (now - _lastDiskSampleMs) < 30_000)
+        {
+            return _cachedDiskSample;
+        }
         try
         {
             string root = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
@@ -129,11 +136,13 @@ public sealed class LiveSystemMetricsProvider
             if (!di.IsReady || di.TotalSize <= 0) return (0, 0);
             double freeGb = di.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
             int usedPct = Math.Clamp((int)Math.Round((1.0 - (double)di.AvailableFreeSpace / di.TotalSize) * 100.0), 0, 100);
-            return (usedPct, freeGb);
+            _cachedDiskSample = (usedPct, freeGb);
+            _lastDiskSampleMs = now;
+            return _cachedDiskSample;
         }
         catch
         {
-            return (0, 0);
+            return _cachedDiskSample;
         }
     }
 

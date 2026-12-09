@@ -56,15 +56,20 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
             WallpaperTexture = null;
         }
 
-        public void Dispose()
+        public void ReleaseDuplicationOnly()
         {
             try { Duplication?.Dispose(); } catch { }
             Duplication = null;
-            DisposeWallpaper();
             Srv?.Dispose();
             Texture?.Dispose();
             Srv = null;
             Texture = null;
+        }
+
+        public void Dispose()
+        {
+            ReleaseDuplicationOnly();
+            DisposeWallpaper();
         }
     }
 
@@ -81,9 +86,11 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
     private bool _pipelineInitAttempted;
     private long _wallpaperVersion = 1;
     private bool _wallpaperDirty = true;
-    private long _lastWallpaperEngineCheckMs = -10_000;
-    private bool _isWallpaperEngineRunning;
+    private volatile bool _isWallpaperEngineRunning;
+    private System.Threading.Timer? _wallpaperEnginePollTimer;
     private bool _disposed;
+
+    public event Action? WallpaperOrModeChanged;
 
     internal SharedGlassPipeline? GetOrCreateSharedGlassPipeline(uint constantBufferByteWidth)
     {
@@ -135,7 +142,11 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
     public DxgiBackdropSampler()
     {
         TryInitializeDeviceAndDuplications();
+        // Background zero-UI-stall probe for Wallpaper Engine (never runs Process.GetProcessesByName on WPF UI thread!)
+        _wallpaperEnginePollTimer = new System.Threading.Timer(_ => RefreshWallpaperEngineStateBackground(), null, 50, 8000);
     }
+
+    public bool IsWallpaperEngineRunning => _isWallpaperEngineRunning;
 
     public SamplerHealth Health => _stateMachine.Health;
     public int DesktopWidth => _outputs.Count > 0 ? _outputs[0].DesktopBounds.Width : 0;
@@ -178,6 +189,7 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
             _wallpaperDirty = true;
             _wallpaperVersion++;
         }
+        WallpaperOrModeChanged?.Invoke();
     }
 
     /// <summary>
@@ -232,32 +244,59 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
         }
     }
 
-    private bool IsWallpaperEngineActive()
+    private bool IsWallpaperEngineActive() => _isWallpaperEngineRunning;
+
+    private void RefreshWallpaperEngineStateBackground()
     {
-        long now = Environment.TickCount64;
-        if (now - _lastWallpaperEngineCheckMs < 4000)
+        if (_disposed) return;
+        bool running = DetectWallpaperEngineProcess();
+        bool changed = running != _isWallpaperEngineRunning;
+        _isWallpaperEngineRunning = running;
+
+        if (changed)
         {
-            return _isWallpaperEngineRunning;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                if (!running)
+                {
+                    // Release IDXGIOutputDuplication immediately so DWM regains full MPO/DirectFlip!
+                    foreach (var o in _outputs) o.ReleaseDuplicationOnly();
+                    _wallpaperDirty = true;
+                }
+                _wallpaperVersion++;
+            }
+            WallpaperOrModeChanged?.Invoke();
         }
-        _lastWallpaperEngineCheckMs = now;
+    }
+
+    private static bool DetectWallpaperEngineProcess()
+    {
+        // Fast native Toolhelp32 process-name scan (zero Process[] / thread-table allocations)
+        nint snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == 0 || snap == new nint(-1)) return false;
         try
         {
-            var p64 = Process.GetProcessesByName("wallpaper64");
-            bool running = p64.Length > 0;
-            foreach (var p in p64) p.Dispose();
-            if (!running)
+            var entry = new PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>() };
+            if (!Process32FirstW(snap, ref entry)) return false;
+            do
             {
-                var p32 = Process.GetProcessesByName("wallpaper32");
-                running = p32.Length > 0;
-                foreach (var p in p32) p.Dispose();
-            }
-            _isWallpaperEngineRunning = running;
+                if (string.Equals(entry.szExeFile, "wallpaper64.exe", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(entry.szExeFile, "wallpaper32.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            } while (Process32NextW(snap, ref entry));
+            return false;
         }
         catch
         {
-            _isWallpaperEngineRunning = false;
+            return false;
         }
-        return _isWallpaperEngineRunning;
+        finally
+        {
+            CloseHandle(snap);
+        }
     }
 
     private void TryBuildWallpaperTextureForSlot(OutputCaptureSlot slot)
@@ -423,7 +462,7 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
             IDXGIResource? desktopResource = null;
             try
             {
-                uint timeoutMs = slot.Srv is null ? 16u : 0u;
+                uint timeoutMs = slot.Srv is null ? 4u : 0u;
                 var hr = slot.Duplication!.AcquireNextFrame(timeoutMs, out OutduplFrameInfo frameInfo, out desktopResource);
                 if (hr == Vortice.DXGI.ResultCode.WaitTimeout)
                 {
@@ -640,6 +679,8 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
 
     public void Dispose()
     {
+        try { _wallpaperEnginePollTimer?.Dispose(); } catch { }
+        _wallpaperEnginePollTimer = null;
         lock (_gate)
         {
             if (_disposed) return;
@@ -657,6 +698,39 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
             _device = null;
         }
     }
+
+    private const uint TH32CS_SNAPPROCESS = 0x00000002;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct PROCESSENTRY32W
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public nuint th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Process32FirstW(nint hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Process32NextW(nint hSnapshot, ref PROCESSENTRY32W lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(nint hObject);
 
     [DllImport("user32.dll")]
     private static extern nint GetDesktopWindow();

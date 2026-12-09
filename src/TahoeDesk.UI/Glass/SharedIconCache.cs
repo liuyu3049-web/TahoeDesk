@@ -18,10 +18,12 @@ public static class SharedIconCache
 {
     private const int MaxCachedIcons = 96;
     private static readonly ConcurrentDictionary<string, CachedIconEntry?> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, bool> HasEmbeddedIconCache = new(StringComparer.OrdinalIgnoreCase);
 
     public static bool TryGetCached(string path, int sizePx, out BitmapSource? bitmap)
     {
-        if (Cache.TryGetValue(MakeKey(path, sizePx), out var entry))
+        if (Cache.TryGetValue(MakeKey(path, sizePx), out var entry)
+            || Cache.TryGetValue($"win|{sizePx}|{path}", out entry))
         {
             bitmap = entry?.Bitmap;
             return true;
@@ -33,6 +35,7 @@ public static class SharedIconCache
     public static void Invalidate(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
+        HasEmbeddedIconCache.TryRemove(path, out _);
         foreach (string key in Cache.Keys)
         {
             if (key.EndsWith($"|{path}", StringComparison.OrdinalIgnoreCase))
@@ -57,19 +60,30 @@ public static class SharedIconCache
             return fallbackHwnd != 0 ? CreateEntryFromRaw(IconExtractor.ExtractWindowIconRaw(fallbackHwnd, sizePx)) : null;
         }
 
-        if (fallbackHwnd != 0 && !IconExtractor.HasEmbeddedExeIcon(path))
+        // Check caches FIRST before ever touching disk via ExtractIconExW!
+        string winKey = $"win|{sizePx}|{path}";
+        if (Cache.TryGetValue(winKey, out var cachedWin) && cachedWin is not null)
         {
-            string winKey = $"win|{sizePx}|{path}";
-            if (Cache.TryGetValue(winKey, out var cachedWin) && cachedWin is not null)
-            {
-                return cachedWin;
-            }
+            return cachedWin;
+        }
 
-            var liveEntry = CreateEntryFromRaw(IconExtractor.ExtractWindowIconRaw(fallbackHwnd, sizePx));
-            if (liveEntry is not null)
+        string stdKey = MakeKey(path, sizePx);
+        if (Cache.TryGetValue(stdKey, out var cachedStd) && cachedStd is not null)
+        {
+            return cachedStd;
+        }
+
+        if (fallbackHwnd != 0)
+        {
+            bool hasEmbedded = HasEmbeddedIconCache.GetOrAdd(path, static p => IconExtractor.HasEmbeddedExeIcon(p));
+            if (!hasEmbedded)
             {
-                Cache[winKey] = liveEntry;
-                return liveEntry;
+                var liveEntry = CreateEntryFromRaw(IconExtractor.ExtractWindowIconRaw(fallbackHwnd, sizePx));
+                if (liveEntry is not null)
+                {
+                    Cache[winKey] = liveEntry;
+                    return liveEntry;
+                }
             }
         }
 
@@ -81,7 +95,7 @@ public static class SharedIconCache
             var liveFallback = CreateEntryFromRaw(IconExtractor.ExtractWindowIconRaw(fallbackHwnd, sizePx));
             if (liveFallback is not null)
             {
-                Cache[MakeKey(path, sizePx)] = liveFallback;
+                Cache[stdKey] = liveFallback;
                 return liveFallback;
             }
         }

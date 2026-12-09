@@ -45,13 +45,11 @@ public sealed class ForegroundMenuCoordinator : IDisposable
             return;
         }
 
-        CancellationTokenSource switchCts;
+        using var switchCts = new CancellationTokenSource();
         long mySeq;
         lock (_ctsLock)
         {
-            _activeProbeCts?.Cancel();
-            _activeProbeCts?.Dispose();
-            switchCts = new CancellationTokenSource();
+            try { _activeProbeCts?.Cancel(); } catch (ObjectDisposedException) { }
             _activeProbeCts = switchCts;
             mySeq = ++_sequence;
         }
@@ -63,12 +61,19 @@ public sealed class ForegroundMenuCoordinator : IDisposable
 
         IReadOnlyList<MenuNode>? extracted = null;
         MenuSource source = MenuSource.GenericFallback;
+        bool hasBuiltInProfile = _profileProvider.HasSpecificProfile(safeProc);
 
         if (!_negativeProbeCache.ContainsKey(safeProc))
         {
             foreach (var extractor in _extractors)
             {
                 if (switchCts.IsCancellationRequested) return;
+
+                // Never run UIA probes on apps that already have a curated profile (prevents waking Chromium/Electron Accessibility engine!)
+                if (hasBuiltInProfile && extractor.Source == MenuSource.StaticUia)
+                {
+                    continue;
+                }
 
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(switchCts.Token);
                 timeoutCts.CancelAfter(_probeTimeout);
@@ -119,6 +124,14 @@ public sealed class ForegroundMenuCoordinator : IDisposable
             }
         }
 
+        lock (_ctsLock)
+        {
+            if (ReferenceEquals(_activeProbeCts, switchCts))
+            {
+                _activeProbeCts = null;
+            }
+        }
+
         if (switchCts.IsCancellationRequested || Volatile.Read(ref _sequence) != mySeq)
         {
             return;
@@ -140,8 +153,7 @@ public sealed class ForegroundMenuCoordinator : IDisposable
     {
         lock (_ctsLock)
         {
-            _activeProbeCts?.Cancel();
-            _activeProbeCts?.Dispose();
+            try { _activeProbeCts?.Cancel(); } catch (ObjectDisposedException) { }
             _activeProbeCts = null;
         }
     }

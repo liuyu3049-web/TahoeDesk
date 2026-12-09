@@ -61,8 +61,12 @@ public partial class MenuBarWindow : Window
     private bool _lastBatteryCharging;
     private int _statusRefreshInFlight;
     private int _imeRefreshInFlight;
+    private readonly List<(TrayIconKey Key, Border Tile, Image? IconImage, System.Windows.Shapes.Ellipse? FallbackDot)> _inlineTrayVisuals = [];
+    private IReadOnlyList<TrayDisplayItem> _pendingOverflowItems = [];
+    private bool _overflowDirty = true;
 
     public event Action<nint>? WindowFlashDetected;
+    public event Action? VolumeWheelZoneChanged;
 
     public MenuBarWindow(
         MonitorContext monitor,
@@ -98,13 +102,17 @@ public partial class MenuBarWindow : Window
         PositionToMonitor(monitor);
 
         SourceInitialized += OnSourceInitialized;
+        SizeChanged += (_, _) => UpdateCachedVolumeWheelZone();
+        LocationChanged += (_, _) => UpdateCachedVolumeWheelZone();
+        Loaded += (_, _) => UpdateCachedVolumeWheelZone();
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _statusTimer.Tick += (_, _) => RefreshSystemStatusAsync();
         _statusTimer.Start();
 
-        _imeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        // Reduced background IME fallback poll (immediate updates driven by foreground switch & Shift/CapsLock/Space keyups!)
+        _imeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2500) };
         _imeTimer.Tick += (_, _) => RefreshImeBadgeAsync();
         _imeTimer.Start();
 
@@ -189,8 +197,23 @@ public partial class MenuBarWindow : Window
         RebuildTrayVisuals();
     }
 
+    public void TriggerImmediateImeRefresh()
+    {
+        Dispatcher.BeginInvoke(() => RefreshImeBadgeAsync());
+    }
+
+    public ScreenRect GetCachedVolumeWheelZone()
+    {
+        lock (_volumeZoneGate) { return _cachedVolumeZonePx; }
+    }
+
     public void DismissPopups()
     {
+        if (!_menuPopup.IsOpen && !_calendarPopup.IsOpen && !_trayOverflowPopup.IsOpen
+            && !_controlCenterPopup.IsOpen && !_batteryPopup.IsOpen)
+        {
+            return;
+        }
         Dispatcher.InvokeAsync(() =>
         {
             _menuPopup.IsOpen = false;
@@ -327,12 +350,20 @@ public partial class MenuBarWindow : Window
             return 0;
         }
 
-        if (_shellHookMsg != 0 && (uint)msg == _shellHookMsg && lParam != 0)
+        if (_shellHookMsg != 0 && (uint)msg == _shellHookMsg)
         {
             int code = unchecked((int)wParam);
-            if (code == 0x8006 /* HSHELL_FLASH */)
+            if (code == 0x8006 /* HSHELL_FLASH */ && lParam != 0)
             {
                 WindowFlashDetected?.Invoke(lParam);
+            }
+            else if (code is 1 /* HSHELL_WINDOWCREATED */ or 2 /* HSHELL_WINDOWDESTROYED */ or 6 /* HSHELL_REDRAW */)
+            {
+                (_windowTracker as WindowTracker)?.NotifyShellWindowEvent(foregroundChanged: false);
+            }
+            else if (code is 4 /* HSHELL_WINDOWACTIVATED */ or 0x8004 /* HSHELL_RUDEAPPACTIVATED */)
+            {
+                (_windowTracker as WindowTracker)?.NotifyShellWindowEvent(foregroundChanged: true);
             }
         }
 
@@ -394,7 +425,6 @@ public partial class MenuBarWindow : Window
     private void ApplyCapturedSystemStatus(TahoeDesk.Core.SystemStatus.SystemStatusSnapshot status)
     {
         _vm.ApplySystemStatus(status);
-        UpdateCachedVolumeWheelZone();
 
         if (_lastHasBattery == status.HasBattery
             && _lastBatteryPercent == status.BatteryPercent
@@ -403,11 +433,13 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        bool batteryVisChanged = _lastHasBattery != status.HasBattery;
         _lastHasBattery = status.HasBattery;
         _lastBatteryPercent = status.BatteryPercent;
         _lastBatteryCharging = status.IsCharging;
 
         BatteryButton.Visibility = status.HasBattery ? Visibility.Visible : Visibility.Collapsed;
+        if (batteryVisChanged) UpdateCachedVolumeWheelZone();
         if (status.HasBattery)
         {
             BatteryPercentText.Text = $"{status.BatteryPercent}";
@@ -588,8 +620,6 @@ public partial class MenuBarWindow : Window
 
     private void RebuildTrayVisuals()
     {
-        InlineTrayPanel.Children.Clear();
-
         var records = _lastTrayItems.Select(i => i.Record).ToList();
         var bitmapByKey = _lastTrayItems.ToDictionary(i => i.Record.Key, i => i);
         var (barRecs, overflowRecs) = TrayIconRegistry.PartitionForMenuBar(
@@ -598,62 +628,121 @@ public partial class MenuBarWindow : Window
             defaultInlineCount: 4,
             overflowOrderKeys: _settings.OverflowTrayOrderKeys);
 
-        var inlineTiles = new List<(TrayDisplayItem Item, Border Tile)>(barRecs.Count);
-        foreach (var rec in barRecs)
+        // Fast in-place update when the ordered set of inline tray icon keys is unchanged
+        // (eliminates WPF visual-tree teardown & recreation on every 2Hz WeChat/QQ tray blink!)
+        bool canUpdateInPlace = barRecs.Count == _inlineTrayVisuals.Count;
+        if (canUpdateInPlace)
         {
-            var item = bitmapByKey[rec.Key];
-            var tile = BuildInlineTrayTile(item);
-            InlineTrayPanel.Children.Add(tile);
-            inlineTiles.Add((item, tile));
-        }
-
-        var overflowItems = overflowRecs.Select(r => bitmapByKey[r.Key]).ToList();
-        _trayOverflowPopup.Populate(overflowItems);
-        _trayOverflowPopup.UpdateNativePeekLabel(_taskbarController.IsTrayPeekActive);
-
-        TrayOverflowButton.ToolTip = overflowItems.Count > 0
-            ? $"已收纳 {overflowItems.Count} 个托盘图标（点击展开）"
-            : "系统托盘与原生任务栏选项";
-
-        if (_monitor.IsPrimary && inlineTiles.Count > 0)
-        {
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            for (int i = 0; i < barRecs.Count; i++)
             {
-                foreach (var (item, tile) in inlineTiles)
+                var item = bitmapByKey[barRecs[i].Key];
+                bool hasImg = item.IconBitmap is not null;
+                var cur = _inlineTrayVisuals[i];
+                if (!cur.Key.Equals(barRecs[i].Key) || (hasImg != (cur.IconImage is not null)))
                 {
-                    if (!tile.IsLoaded || tile.ActualWidth < 2) continue;
-                    try
-                    {
-                        var tl = tile.PointToScreen(new Point(0, 0));
-                        var br = tile.PointToScreen(new Point(tile.ActualWidth, tile.ActualHeight));
-                        _trayProxyHost.UpdateIconScreenRect(item.Record.Key, new ScreenRect(
-                            (int)Math.Round(tl.X),
-                            (int)Math.Round(tl.Y),
-                            (int)Math.Round(br.X),
-                            (int)Math.Round(br.Y)));
-                    }
-                    catch { }
-                }
-            });
-        }
-    }
-
-    private Border BuildInlineTrayTile(TrayDisplayItem item)
-    {
-        UIElement iconEl;
-        if (item.IconBitmap is not null)
-        {
-            System.Windows.Media.Imaging.BitmapSource? hiRes = null;
-            if (item.IconBitmap.PixelWidth <= 24)
-            {
-                string? exePath = TrayProxyHost.TryResolveOwnerExePath(item.Record.Key.OwnerHwnd);
-                if (!string.IsNullOrWhiteSpace(exePath))
-                {
-                    hiRes = SharedIconCache.GetOrExtract(exePath, 64);
+                    canUpdateInPlace = false;
+                    break;
                 }
             }
-            var monoBmp = MenuBarMonochromeIconConverter.Convert(item.IconBitmap, _useDarkTopBarInk, hiRes);
-            var img = new Image
+        }
+
+        if (canUpdateInPlace)
+        {
+            for (int i = 0; i < barRecs.Count; i++)
+            {
+                var item = bitmapByKey[barRecs[i].Key];
+                var (_, tile, iconImg, fallbackDot) = _inlineTrayVisuals[i];
+                tile.Tag = item;
+                string tip = string.IsNullOrWhiteSpace(item.Record.Tooltip) ? "托盘应用" : item.Record.Tooltip;
+                if (!Equals(tile.ToolTip, tip)) tile.ToolTip = tip;
+
+                if (iconImg is not null && item.IconBitmap is not null)
+                {
+                    var monoBmp = ConvertInlineTrayBitmap(item);
+                    if (!ReferenceEquals(iconImg.Source, monoBmp)) iconImg.Source = monoBmp;
+                    iconImg.Opacity = item.IsBlinkOffPhase ? 0.25 : 0.98;
+                }
+                else if (fallbackDot is not null)
+                {
+                    fallbackDot.Opacity = item.IsBlinkOffPhase ? 0.25 : 0.75;
+                }
+            }
+        }
+        else
+        {
+            InlineTrayPanel.Children.Clear();
+            _inlineTrayVisuals.Clear();
+            var inlineTiles = new List<(TrayDisplayItem Item, Border Tile)>(barRecs.Count);
+            foreach (var rec in barRecs)
+            {
+                var item = bitmapByKey[rec.Key];
+                var (tile, img, dot) = BuildInlineTrayTile(item);
+                InlineTrayPanel.Children.Add(tile);
+                _inlineTrayVisuals.Add((rec.Key, tile, img, dot));
+                inlineTiles.Add((item, tile));
+            }
+
+            if (_monitor.IsPrimary && inlineTiles.Count > 0)
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+                {
+                    foreach (var (item, tile) in inlineTiles)
+                    {
+                        if (!tile.IsLoaded || tile.ActualWidth < 2) continue;
+                        try
+                        {
+                            var tl = tile.PointToScreen(new Point(0, 0));
+                            var br = tile.PointToScreen(new Point(tile.ActualWidth, tile.ActualHeight));
+                            _trayProxyHost.UpdateIconScreenRect(item.Record.Key, new ScreenRect(
+                                (int)Math.Round(tl.X),
+                                (int)Math.Round(tl.Y),
+                                (int)Math.Round(br.X),
+                                (int)Math.Round(br.Y)));
+                        }
+                        catch { }
+                    }
+                });
+            }
+        }
+
+        // Lazy overflow popup population: only rebuild overflow visual tree while the popup is actually open!
+        _pendingOverflowItems = overflowRecs.Select(r => bitmapByKey[r.Key]).ToList();
+        _overflowDirty = true;
+        if (_trayOverflowPopup.IsOpen)
+        {
+            _trayOverflowPopup.Populate(_pendingOverflowItems);
+            _trayOverflowPopup.UpdateNativePeekLabel(_taskbarController.IsTrayPeekActive);
+            _overflowDirty = false;
+        }
+
+        TrayOverflowButton.ToolTip = _pendingOverflowItems.Count > 0
+            ? $"已收纳 {_pendingOverflowItems.Count} 个托盘图标（点击展开）"
+            : "系统托盘与原生任务栏选项";
+    }
+
+    private System.Windows.Media.Imaging.BitmapSource ConvertInlineTrayBitmap(TrayDisplayItem item)
+    {
+        System.Windows.Media.Imaging.BitmapSource? hiRes = null;
+        if (item.IconBitmap!.PixelWidth <= 24)
+        {
+            string? exePath = TrayProxyHost.TryResolveOwnerExePath(item.Record.Key.OwnerHwnd);
+            if (!string.IsNullOrWhiteSpace(exePath))
+            {
+                hiRes = SharedIconCache.GetOrExtract(exePath, 96);
+            }
+        }
+        return MenuBarMonochromeIconConverter.Convert(item.IconBitmap, _useDarkTopBarInk, hiRes);
+    }
+
+    private (Border Tile, Image? IconImg, Ellipse? FallbackDot) BuildInlineTrayTile(TrayDisplayItem item)
+    {
+        UIElement iconEl;
+        Image? iconImg = null;
+        Ellipse? fallbackDot = null;
+        if (item.IconBitmap is not null)
+        {
+            var monoBmp = ConvertInlineTrayBitmap(item);
+            iconImg = new Image
             {
                 Source = monoBmp,
                 Width = 14,
@@ -663,18 +752,19 @@ public partial class MenuBarWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-            iconEl = img;
+            RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
+            iconEl = iconImg;
         }
         else
         {
-            iconEl = new Ellipse
+            fallbackDot = new Ellipse
             {
                 Width = 8,
                 Height = 8,
                 Opacity = item.IsBlinkOffPhase ? 0.25 : 0.75,
                 Fill = Resources["MenuBarForegroundBrush"] as Brush ?? Brushes.White
             };
+            iconEl = fallbackDot;
         }
 
         var tile = new Border
@@ -685,6 +775,7 @@ public partial class MenuBarWindow : Window
             CornerRadius = new CornerRadius(5),
             Background = Brushes.Transparent,
             Cursor = Cursors.Hand,
+            Tag = item,
             ToolTip = string.IsNullOrWhiteSpace(item.Record.Tooltip) ? "托盘应用" : item.Record.Tooltip,
             Child = iconEl
         };
@@ -695,22 +786,24 @@ public partial class MenuBarWindow : Window
         tile.MouseLeftButtonDown += (_, e) =>
         {
             e.Handled = true;
+            var curItem = tile.Tag as TrayDisplayItem ?? item;
             if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
             {
-                HandleTrayIconPinToggled(item);
+                HandleTrayIconPinToggled(curItem);
                 return;
             }
 
             var (rect, pt) = CaptureTileMetrics(tile);
             var action = e.ClickCount >= 2 ? TrayMouseAction.LeftDoubleClick : TrayMouseAction.LeftClick;
-            HandleTrayIconInvoked(item, action, rect, pt);
+            HandleTrayIconInvoked(curItem, action, rect, pt);
         };
 
         tile.MouseRightButtonUp += (_, e) =>
         {
             e.Handled = true;
+            var curItem = tile.Tag as TrayDisplayItem ?? item;
             var (rect, pt) = CaptureTileMetrics(tile);
-            HandleTrayIconInvoked(item, TrayMouseAction.RightClick, rect, pt);
+            HandleTrayIconInvoked(curItem, TrayMouseAction.RightClick, rect, pt);
         };
 
         tile.MouseUp += (_, e) =>
@@ -718,12 +811,13 @@ public partial class MenuBarWindow : Window
             if (e.ChangedButton == MouseButton.Middle)
             {
                 e.Handled = true;
+                var curItem = tile.Tag as TrayDisplayItem ?? item;
                 var (rect, pt) = CaptureTileMetrics(tile);
-                HandleTrayIconInvoked(item, TrayMouseAction.MiddleClick, rect, pt);
+                HandleTrayIconInvoked(curItem, TrayMouseAction.MiddleClick, rect, pt);
             }
         };
 
-        return tile;
+        return (tile, iconImg, fallbackDot);
     }
 
     private static (ScreenRect Rect, Point AnchorPoint) CaptureTileMetrics(FrameworkElement tile)
@@ -817,6 +911,11 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        if (_overflowDirty)
+        {
+            _trayOverflowPopup.Populate(_pendingOverflowItems);
+            _overflowDirty = false;
+        }
         _trayOverflowPopup.UpdateNativePeekLabel(_taskbarController.IsTrayPeekActive);
         _trayOverflowPopup.PlacementTarget = TrayOverflowButton;
         _trayOverflowPopup.HorizontalOffset = -92;
@@ -988,10 +1087,13 @@ public partial class MenuBarWindow : Window
                 (int)Math.Floor(Math.Min(tl.Y, br.Y)) - 4,
                 (int)Math.Ceiling(Math.Max(tl.X, br.X)) + 6,
                 (int)Math.Ceiling(Math.Max(tl.Y, br.Y)) + 4);
+            bool changed;
             lock (_volumeZoneGate)
             {
+                changed = _cachedVolumeZonePx != rect;
                 _cachedVolumeZonePx = rect;
             }
+            if (changed) VolumeWheelZoneChanged?.Invoke();
         }
         catch { }
     }

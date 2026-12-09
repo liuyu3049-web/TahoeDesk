@@ -38,6 +38,8 @@ public partial class DynamicIslandWindow : Window
     private bool _enabled = true;
     private bool _smtcActivated;
     private double _animPhase;
+    private volatile float _latestAudioPeak;
+    private int _peakReadInFlight;
 
     public DynamicIslandWindow(MonitorContext monitor, DxgiBackdropSampler sampler, GlassSettings settings)
     {
@@ -288,13 +290,25 @@ public partial class DynamicIslandWindow : Window
     {
         if (!IsVisible || _isExpanded || !_currentMedia.IsPlaying) return;
         _animPhase += 0.42;
-        float peak = _peakMeter.GetPeakLevel();
-        double amp = Math.Clamp(0.28 + peak * 1.15, 0.22, 1.0);
 
-        Bar0.Height = 3 + 9 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.1));
-        Bar1.Height = 3 + 9 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.5 + 1.1));
-        Bar2.Height = 3 + 9 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.3 + 2.4));
-        Bar3.Height = 3 + 9 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.7 + 0.6));
+        // Sample CoreAudio COM peak meter off the WPF UI thread (never stall UI thread on Audiosrv RPC!)
+        if (System.Threading.Interlocked.CompareExchange(ref _peakReadInFlight, 1, 0) == 0)
+        {
+            _ = Task.Run(() =>
+            {
+                try { _latestAudioPeak = _peakMeter.GetPeakLevel(); }
+                catch { }
+                finally { System.Threading.Interlocked.Exchange(ref _peakReadInFlight, 0); }
+            });
+        }
+
+        double amp = Math.Clamp(0.28 + _latestAudioPeak * 1.15, 0.22, 1.0);
+
+        // Pure GPU ScaleTransform.ScaleY -> ZERO WPF Measure/Arrange layout passes at 13.3 Hz!
+        Bar0Scale.ScaleY = (3.0 + 9.0 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.1))) / 12.0;
+        Bar1Scale.ScaleY = (3.0 + 9.0 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.5 + 1.1))) / 12.0;
+        Bar2Scale.ScaleY = (3.0 + 9.0 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.3 + 2.4))) / 12.0;
+        Bar3Scale.ScaleY = (3.0 + 9.0 * amp * (0.55 + 0.45 * Math.Sin(_animPhase * 1.7 + 0.6))) / 12.0;
     }
 
     private void SetExpanded(bool expanded)

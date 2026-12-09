@@ -201,7 +201,6 @@ public partial class App : Application
 
         // Lazy-initialize LaunchpadWindow & SpotlightWindow on first open so idle startup stays lean!
         _clipboardWatcher = new ClipboardWatcher(_clipboardStore) { Enabled = _settings.EnableClipboardHistory };
-        _clipboardWatcher.ImageCaptured += ScheduleMemoryTrim;
         _clipboardWatcher.Start();
 
         var extractors = new IMenuExtractor[]
@@ -228,6 +227,7 @@ public partial class App : Application
             };
             menuBar.SpotlightRequested += () => ToggleSpotlight(monitor);
             menuBar.NotificationCenterRequested += () => ToggleNotificationCenter(monitor);
+            menuBar.VolumeWheelZoneChanged += PushVolumeZonesToHook;
             menuBar.OtherPopupOpening += () => _notificationCenter?.DismissAnimated();
             menuBar.WindowFlashDetected += HandleWindowFlashDetected;
 
@@ -311,6 +311,7 @@ public partial class App : Application
         _winKeyHook.AltTabCancelled += () => Dispatcher.InvokeAsync(() => _appSwitcher?.CancelSwitcher());
         _winKeyHook.AltTabQuickAction += key => Dispatcher.InvokeAsync(() => _appSwitcher?.HandleQuickKey(key));
         _winKeyHook.IsPointInMenuBarVolumeZone = (x, y) => _shells.Any(s => s.MenuBar.IsScreenPointInVolumeWheelZone(x, y));
+        _winKeyHook.ImeSwitchKeyObserved += ScheduleDebouncedImeRefresh;
         _winKeyHook.MenuBarVolumeWheelStepped += step => _ = Task.Run(() =>
         {
             var st = _wheelAudioService.StepVolumePercent(step);
@@ -373,11 +374,11 @@ public partial class App : Application
         OnForegroundChanged(_windowTracker.GetForegroundWindowInfo());
         _ = RefreshSearchAndLaunchpadIndexAsync();
 
-        _periodicRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _periodicRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
         _periodicRefreshTimer.Tick += (_, _) => _ = RefreshDockItemsAsync();
         _periodicRefreshTimer.Start();
 
-        _foregroundReconcileTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        _foregroundReconcileTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _foregroundReconcileTimer.Tick += (_, _) => ReconcileForegroundAndMonitorVisibility();
         _foregroundReconcileTimer.Start();
 
@@ -422,6 +423,7 @@ public partial class App : Application
         if (e.Category is UserPreferenceCategory.Desktop or UserPreferenceCategory.General)
         {
             _backdropSampler?.InvalidateWallpaper();
+            WallpaperLuminanceSampler.InvalidateCache();
         }
     }
 
@@ -729,7 +731,7 @@ public partial class App : Application
                 {
                     if (_cleanedUp) return;
                     long nowMs = Environment.TickCount64;
-                    bool shouldPulseTopmost = forceTopmostPulse || (nowMs - _lastTopmostPulseMs) >= 3000;
+                    bool shouldPulseTopmost = forceTopmostPulse;
                     if (shouldPulseTopmost) _lastTopmostPulseMs = nowMs;
 
                     foreach (var (s, monFullscreen, monMaximized, _) in results)
@@ -800,6 +802,7 @@ public partial class App : Application
         }
 
         EvaluatePerMonitorVisibility(fg);
+        foreach (var s in _shells) s.MenuBar.TriggerImmediateImeRefresh();
 
         if (_menuCoordinator is not null && fg.Hwnd != 0 && !IsIgnoredMenuBarHelperProcess(fg.ProcessName))
         {
@@ -897,10 +900,55 @@ public partial class App : Application
         }
     }
 
+    private System.Threading.Timer? _settingsSaveDebounceTimer;
+    private volatile GlassSettings? _pendingSettingsToSave;
+
+    private System.Threading.Timer? _imeKeyDebounceTimer;
+
+    private void ScheduleDebouncedImeRefresh()
+    {
+        if (_cleanedUp) return;
+        _imeKeyDebounceTimer ??= new System.Threading.Timer(_ =>
+        {
+            if (_cleanedUp) return;
+            foreach (var s in _shells) s.MenuBar.TriggerImmediateImeRefresh();
+        }, null, Timeout.Infinite, Timeout.Infinite);
+        _imeKeyDebounceTimer.Change(120, Timeout.Infinite);
+    }
+
+    private void PushVolumeZonesToHook()
+    {
+        if (_winKeyHook is null || _shells.Count == 0) return;
+        var zones = new List<ScreenRect>(_shells.Count);
+        foreach (var s in _shells)
+        {
+            var r = s.MenuBar.GetCachedVolumeWheelZone();
+            if (r.Width > 0 && r.Height > 0) zones.Add(r);
+        }
+        _winKeyHook.UpdateMenuBarVolumeZones(zones.ToArray());
+    }
+
+    private void ScheduleSettingsSave(GlassSettings settings)
+    {
+        _pendingSettingsToSave = settings;
+        _settingsSaveDebounceTimer ??= new System.Threading.Timer(_ => FlushPendingSettingsSave(), null, Timeout.Infinite, Timeout.Infinite);
+        _settingsSaveDebounceTimer.Change(250, Timeout.Infinite);
+    }
+
+    private void FlushPendingSettingsSave()
+    {
+        var toSave = Interlocked.Exchange(ref _pendingSettingsToSave, null);
+        if (toSave is not null)
+        {
+            try { _settingsStore?.Save(toSave); } catch { }
+        }
+    }
+
     private void ApplyUpdatedSettings(GlassSettings updated)
     {
+        var prev = _settings;
         _settings = updated;
-        _settingsStore?.Save(updated);
+        ScheduleSettingsSave(updated);
         bool isDark = ResolveIsDarkMode(updated);
         if (_winKeyHook is not null)
         {
@@ -933,7 +981,13 @@ public partial class App : Application
             s.MenuBar.ApplySettings(updated, isDark);
             s.Dock.ApplySettings(updated, isDark);
         }
-        RefreshDockItems();
+        if (!ReferenceEquals(prev.PinnedAppPaths, updated.PinnedAppPaths)
+            || !ReferenceEquals(prev.PinnedFolderPaths, updated.PinnedFolderPaths)
+            || prev.ShowMinimizedWindowsInDock != updated.ShowMinimizedWindowsInDock
+            || prev.ShowRecentApps != updated.ShowRecentApps)
+        {
+            ScheduleDockRefresh();
+        }
     }
 
     private void ToggleAppPinnedToDock(string targetPath)
@@ -1375,13 +1429,10 @@ public partial class App : Application
             if (!_startupMemoryTrimmed)
             {
                 _startupMemoryTrimmed = true;
-                // Two-stage post-startup working-set trim: first after index scan, second once Dock GPU & Dynamic Island settle
+                // Gentle single post-startup non-blocking Gen2 sweep after index scan settles (no K32EmptyWorkingSet page-fault storms!)
                 _ = Task.Run(async () =>
                 {
-                    await Task.Delay(1800).ConfigureAwait(false);
-                    if (_cleanedUp) return;
-                    TrimWorkingSetNow();
-                    await Task.Delay(5500).ConfigureAwait(false);
+                    await Task.Delay(5000).ConfigureAwait(false);
                     if (_cleanedUp) return;
                     TrimWorkingSetNow();
                 });
@@ -1613,11 +1664,11 @@ public partial class App : Application
     private void ScheduleMemoryTrim()
     {
         long now = Environment.TickCount64;
-        if (now - _lastMemoryTrimMs < 2000) return;
+        if (now - _lastMemoryTrimMs < 60_000) return;
         _lastMemoryTrimMs = now;
         _ = Task.Run(async () =>
         {
-            await Task.Delay(1200).ConfigureAwait(false);
+            await Task.Delay(3000).ConfigureAwait(false);
             if (_cleanedUp) return;
             TrimWorkingSetNow();
         });
@@ -1627,11 +1678,9 @@ public partial class App : Application
     {
         try
         {
-            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            K32EmptyWorkingSet(GetCurrentProcess());
+            // Non-blocking background Gen2 collection: reclaims transient startup/index garbage
+            // WITHOUT freezing UI/input threads or triggering K32EmptyWorkingSet page-fault storms!
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
         }
         catch { }
     }
@@ -2041,6 +2090,8 @@ public partial class App : Application
         try { SystemEvents.SessionSwitch -= OnSessionSwitch; } catch { }
         try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
         try { SystemEvents.UserPreferenceChanged -= OnAppUserPreferenceChanged; } catch { }
+        try { _imeKeyDebounceTimer?.Dispose(); } catch { }
+        try { _settingsSaveDebounceTimer?.Dispose(); FlushPendingSettingsSave(); } catch { }
         try { _displayRebuildDebounceTimer?.Stop(); } catch { }
         try { _periodicRefreshTimer?.Stop(); } catch { }
         try { _foregroundReconcileTimer?.Stop(); } catch { }

@@ -56,6 +56,9 @@ public sealed class JsonProfileMenuProvider
         return provider;
     }
 
+    public bool HasSpecificProfile(string processName)
+        => !string.IsNullOrWhiteSpace(processName) && _profiles.ContainsKey(processName);
+
     public (IReadOnlyList<MenuNode> Menus, MenuSource Source) Resolve(string processName)
     {
         if (!string.IsNullOrWhiteSpace(processName) && _profiles.TryGetValue(processName, out var specific))

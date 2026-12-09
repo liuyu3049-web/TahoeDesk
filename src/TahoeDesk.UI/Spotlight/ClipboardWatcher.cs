@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -99,15 +100,24 @@ public sealed class ClipboardWatcher : IDisposable
                         toEncode = scaled;
                     }
 
-                    using var ms = new MemoryStream();
-                    var encoder = new PngBitmapEncoder();
-                    encoder.Frames.Add(BitmapFrame.Create(toEncode));
-                    encoder.Save(ms);
-                    if (ms.Length > 0 && ms.Length <= 180 * 1024)
+                    // Encode PNG off the WPF UI thread so screenshots never cause UI hitching
+                    var frozenSource = toEncode;
+                    _ = Task.Run(() =>
                     {
-                        _store.AddImage(ms.ToArray(), origW, origH);
-                    }
-                    ImageCaptured?.Invoke();
+                        try
+                        {
+                            using var ms = new MemoryStream();
+                            var encoder = new PngBitmapEncoder();
+                            encoder.Frames.Add(BitmapFrame.Create(frozenSource));
+                            encoder.Save(ms);
+                            if (ms.Length > 0 && ms.Length <= 180 * 1024)
+                            {
+                                _store.AddImage(ms.ToArray(), origW, origH);
+                            }
+                            ImageCaptured?.Invoke();
+                        }
+                        catch { }
+                    });
                 }
             }
         }

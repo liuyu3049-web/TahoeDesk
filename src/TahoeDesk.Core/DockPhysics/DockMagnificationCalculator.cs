@@ -176,6 +176,115 @@ public static class DockMagnificationCalculator
         return new DockCenteredLayout(icons, rawDividers, cursor);
     }
 
+    /// <summary>
+    /// Zero-allocation centered layout calculation using caller-supplied scratch spans (hot 120-240fps hover loop).
+    /// </summary>
+    public static double ComputeCenteredInPlace(
+        int itemCount,
+        double baseSize,
+        double gap,
+        IReadOnlyList<int> dividerAfterIndices,
+        double dividerWidth,
+        double? pointerRelCenter,
+        bool magnificationEnabled,
+        double maxScale,
+        Span<DockIconLayout> iconsOut,
+        Span<double> dividerCentersOut,
+        out int dividerCountOut,
+        double sigmaFactor = 1.35)
+    {
+        dividerCountOut = 0;
+        if (itemCount <= 0) return 0.0;
+
+        Span<double> restCenters = itemCount <= 64 ? stackalloc double[itemCount] : new double[itemCount];
+        Span<double> sizes = itemCount <= 64 ? stackalloc double[itemCount] : new double[itemCount];
+
+        double restCursor = 0.0;
+        int divCount = dividerAfterIndices.Count;
+        for (int i = 0; i < itemCount; i++)
+        {
+            restCenters[i] = restCursor + baseSize * 0.5;
+            restCursor += baseSize;
+            if (i < itemCount - 1)
+            {
+                restCursor += gap;
+                if (ContainsIndex(dividerAfterIndices, divCount, i))
+                {
+                    restCursor += dividerWidth;
+                }
+            }
+        }
+
+        double restHalf = restCursor * 0.5;
+        for (int i = 0; i < itemCount; i++)
+        {
+            restCenters[i] -= restHalf;
+        }
+
+        double sigma = Math.Max(baseSize * sigmaFactor, 1.0);
+        double invTwoSigmaSq = 1.0 / (2.0 * sigma * sigma);
+        bool doMag = magnificationEnabled && pointerRelCenter.HasValue && maxScale > 1.0001;
+        double ptrX = pointerRelCenter.GetValueOrDefault();
+        for (int i = 0; i < itemCount; i++)
+        {
+            if (!doMag)
+            {
+                sizes[i] = baseSize;
+            }
+            else
+            {
+                double dx = restCenters[i] - ptrX;
+                double gaussian = Math.Exp(-(dx * dx) * invTwoSigmaSq);
+                sizes[i] = baseSize * (1.0 + (maxScale - 1.0) * gaussian);
+            }
+        }
+
+        double cursor = 0.0;
+        for (int i = 0; i < itemCount; i++)
+        {
+            double sz = sizes[i];
+            iconsOut[i] = new DockIconLayout(cursor + sz * 0.5, sz, (sz - baseSize) * 0.5);
+            cursor += sz;
+            if (i < itemCount - 1)
+            {
+                if (ContainsIndex(dividerAfterIndices, divCount, i))
+                {
+                    if (dividerCountOut < dividerCentersOut.Length)
+                    {
+                        dividerCentersOut[dividerCountOut++] = cursor + (gap + dividerWidth) * 0.5;
+                    }
+                    cursor += gap + dividerWidth;
+                }
+                else
+                {
+                    cursor += gap;
+                }
+            }
+        }
+
+        double halfTotal = cursor * 0.5;
+        for (int i = 0; i < itemCount; i++)
+        {
+            var cur = iconsOut[i];
+            iconsOut[i] = new DockIconLayout(cur.CenterX - halfTotal, cur.RenderedSize, cur.LiftY);
+        }
+        for (int d = 0; d < dividerCountOut; d++)
+        {
+            dividerCentersOut[d] -= halfTotal;
+        }
+
+        return cursor;
+    }
+
+    private static bool ContainsIndex(IReadOnlyList<int> list, int count, int value)
+    {
+        for (int j = 0; j < count; j++)
+        {
+            if (list[j] == value) return true;
+        }
+        return false;
+    }
+
     public static double ComputeTotalWidth(IReadOnlyList<DockIconLayout> layouts, double gap)
     {
         if (layouts.Count == 0) return 0;

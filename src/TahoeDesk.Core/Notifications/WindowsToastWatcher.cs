@@ -100,9 +100,8 @@ public sealed class WindowsToastWatcher : IDisposable
             RecordWalStamp();
 
             _debounceTimer = new Timer(_ => PollNewToasts(), null, Timeout.Infinite, Timeout.Infinite);
-            // Low-overhead 1.5s stat-only backup check in case a WAL checkpoint misses an FSW event
-            _fallbackTimer = new Timer(_ => CheckWalStampAndPoll(), null, 1500, 1500);
-
+            // Low-overhead 10s stat-only backup check in case a WAL checkpoint misses an FSW event
+            bool fswStarted = false;
             try
             {
                 var fsw = new FileSystemWatcher(_notificationsDir, "wpndatabase.db*")
@@ -115,11 +114,14 @@ public sealed class WindowsToastWatcher : IDisposable
                 fsw.Created += OnDbFileChanged;
                 fsw.Renamed += OnDbFileChanged;
                 _watcher = fsw;
+                fswStarted = true;
             }
             catch
             {
                 // Fallback timer still runs if FileSystemWatcher cannot initialize
             }
+            int backupPeriodMs = fswStarted ? 10_000 : 2500;
+            _fallbackTimer = new Timer(_ => CheckWalStampAndPoll(), null, backupPeriodMs, backupPeriodMs);
         }
     }
 
@@ -153,9 +155,18 @@ public sealed class WindowsToastWatcher : IDisposable
                 ticks = fi.LastWriteTimeUtc.Ticks;
             }
 
-            if (len == _lastWalLength && ticks == _lastWalWriteTicks) return;
-            _lastWalLength = len;
-            _lastWalWriteTicks = ticks;
+            bool changed;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                changed = len != _lastWalLength || ticks != _lastWalWriteTicks;
+                if (changed)
+                {
+                    _lastWalLength = len;
+                    _lastWalWriteTicks = ticks;
+                }
+            }
+            if (!changed) return;
             PollNewToasts();
         }
         catch { }
@@ -225,7 +236,7 @@ public sealed class WindowsToastWatcher : IDisposable
             try
             {
                 if (sqlite3_open_v2(_dbPath, out db, SQLITE_OPEN_READONLY, 0) != SQLITE_OK || db == 0) return;
-                sqlite3_busy_timeout(db, 250);
+                sqlite3_busy_timeout(db, 60);
 
                 const string sql =
                     "SELECT n.Id, n.ArrivalTime, COALESCE(h.PrimaryId, ''), n.Payload " +

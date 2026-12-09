@@ -178,13 +178,13 @@ public sealed class SystemStatusProvider
             int langId = (int)((long)hkl & 0xFFFF);
 
             bool? nativeChinese = null;
-            if ((langId & 0x03FF) == 0x04 && target != 0)
+            if ((langId & 0x03FF) == 0x04 && target != 0 && !IsHungAppWindow(target))
             {
                 nint imeWnd = ImmGetDefaultIMEWnd(target);
                 if (imeWnd != 0)
                 {
-                    bool okOpen = SendMessageTimeoutW(imeWnd, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0, SMTO_ABORTIFHUNG, 40, out nint openStatus) != 0;
-                    bool okConv = SendMessageTimeoutW(imeWnd, WM_IME_CONTROL, IMC_GETCONVERSIONMODE, 0, SMTO_ABORTIFHUNG, 40, out nint convMode) != 0;
+                    bool okOpen = SendMessageTimeoutW(imeWnd, WM_IME_CONTROL, IMC_GETOPENSTATUS, 0, SMTO_ABORTIFHUNG, 25, out nint openStatus) != 0;
+                    bool okConv = SendMessageTimeoutW(imeWnd, WM_IME_CONTROL, IMC_GETCONVERSIONMODE, 0, SMTO_ABORTIFHUNG, 25, out nint convMode) != 0;
                     if (okOpen && okConv)
                     {
                         nativeChinese = openStatus != 0 && (convMode & IME_CMODE_NATIVE) != 0;
@@ -214,6 +214,10 @@ public sealed class SystemStatusProvider
     [DllImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsHungAppWindow(nint hWnd);
 
     [DllImport("user32.dll")]
     private static extern short GetKeyState(int nVirtKey);

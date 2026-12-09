@@ -66,6 +66,13 @@ public partial class DesktopWidgetsWindow : Window
     private bool _pomoRunning;
     private DateTimeOffset _lastWeatherFetchUtc = DateTimeOffset.MinValue;
     private byte[]? _lastWgArtBytes;
+    private string? _lastWgMediaTitle;
+    private string? _lastWgMediaArtist;
+    private int _lastCalDay = -1;
+    private int _lastClockMinute = -1;
+    private int _lastCpuPct = -1;
+    private int _lastRamPct = -1;
+    private int _lastDiskPct = -1;
 
     public DesktopWidgetsWindow(MonitorContext monitor, DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
@@ -251,21 +258,30 @@ public partial class DesktopWidgetsWindow : Window
     private void UpdateClock()
     {
         var now = DateTime.Now;
-        string weekday = now.DayOfWeek switch
+        if (now.Day != _lastCalDay)
         {
-            DayOfWeek.Monday => "周一",
-            DayOfWeek.Tuesday => "周二",
-            DayOfWeek.Wednesday => "周三",
-            DayOfWeek.Thursday => "周四",
-            DayOfWeek.Friday => "周五",
-            DayOfWeek.Saturday => "周六",
-            _ => "周日"
-        };
-        CalWeekdayMonthText.Text = $"{weekday} · {now.Month}月";
-        CalDayNumberText.Text = now.Day.ToString();
-        CalYearText.Text = $"{now.Year} 年";
+            _lastCalDay = now.Day;
+            string weekday = now.DayOfWeek switch
+            {
+                DayOfWeek.Monday => "周一",
+                DayOfWeek.Tuesday => "周二",
+                DayOfWeek.Wednesday => "周三",
+                DayOfWeek.Thursday => "周四",
+                DayOfWeek.Friday => "周五",
+                DayOfWeek.Saturday => "周六",
+                _ => "周日"
+            };
+            CalWeekdayMonthText.Text = $"{weekday} · {now.Month}月";
+            CalDayNumberText.Text = now.Day.ToString();
+            CalYearText.Text = $"{now.Year} 年";
+        }
 
-        ClockDigitalMiniText.Text = now.ToString("HH:mm");
+        int minuteKey = now.Hour * 60 + now.Minute;
+        if (minuteKey != _lastClockMinute)
+        {
+            _lastClockMinute = minuteKey;
+            ClockDigitalMiniText.Text = now.ToString("HH:mm");
+        }
         SecondAngle.Angle = now.Second * 6.0;
         MinuteAngle.Angle = (now.Minute + now.Second / 60.0) * 6.0;
         HourAngle.Angle = ((now.Hour % 12) + now.Minute / 60.0) * 30.0;
@@ -277,14 +293,26 @@ public partial class DesktopWidgetsWindow : Window
         var m = await Task.Run(() => _metricsProvider.Sample());
         if (!IsVisible) return;
 
-        CpuValueText.Text = $"{m.CpuPercent}%";
-        CpuArcPath.Data = BuildRingArc(m.CpuPercent);
+        if (m.CpuPercent != _lastCpuPct)
+        {
+            _lastCpuPct = m.CpuPercent;
+            CpuValueText.Text = $"{m.CpuPercent}%";
+            CpuArcPath.Data = BuildRingArc(m.CpuPercent);
+        }
 
-        RamValueText.Text = $"{m.MemoryPercent}%";
-        RamArcPath.Data = BuildRingArc(m.MemoryPercent);
+        if (m.MemoryPercent != _lastRamPct)
+        {
+            _lastRamPct = m.MemoryPercent;
+            RamValueText.Text = $"{m.MemoryPercent}%";
+            RamArcPath.Data = BuildRingArc(m.MemoryPercent);
+        }
 
-        DiskValueText.Text = $"{m.SystemDriveUsedPercent}%";
-        DiskArcPath.Data = BuildRingArc(m.SystemDriveUsedPercent);
+        if (m.SystemDriveUsedPercent != _lastDiskPct)
+        {
+            _lastDiskPct = m.SystemDriveUsedPercent;
+            DiskValueText.Text = $"{m.SystemDriveUsedPercent}%";
+            DiskArcPath.Data = BuildRingArc(m.SystemDriveUsedPercent);
+        }
 
         NetValueText.Text = $"↓ {LiveSystemMetricsProvider.FormatSpeed(m.DownloadBytesPerSec)}  ↑ {LiveSystemMetricsProvider.FormatSpeed(m.UploadBytesPerSec)}";
         RamDetailText.Text = $"{m.MemoryUsedGb:0.0}/{m.MemoryTotalGb:0.0}G";
@@ -343,21 +371,28 @@ public partial class DesktopWidgetsWindow : Window
     private async Task RefreshMediaWidgetAsync()
     {
         if (!IsVisible || !_settings.WidgetNowPlayingEnabled) return;
-        var info = await _mediaService.GetCurrentMediaAsync().ConfigureAwait(false);
+        // Pass cached title/artist/thumbnail so WinRT SMTC does NOT re-stream album art every 2.5s!
+        var info = await _mediaService.GetCurrentMediaAsync(_lastWgMediaTitle, _lastWgMediaArtist, _lastWgArtBytes).ConfigureAwait(false);
         await Dispatcher.InvokeAsync(() =>
         {
             if (info.HasMedia)
             {
-                WgMediaTitle.Text = info.Title;
-                WgMediaArtist.Text = string.IsNullOrWhiteSpace(info.Artist) ? "正在播放" : info.Artist;
-                WgMediaPlayBtn.Content = info.IsPlaying ? "⏸" : "▶";
+                _lastWgMediaTitle = info.Title;
+                _lastWgMediaArtist = info.Artist;
+                if (!string.Equals(WgMediaTitle.Text, info.Title, StringComparison.Ordinal)) WgMediaTitle.Text = info.Title;
+                string artist = string.IsNullOrWhiteSpace(info.Artist) ? "正在播放" : info.Artist;
+                if (!string.Equals(WgMediaArtist.Text, artist, StringComparison.Ordinal)) WgMediaArtist.Text = artist;
+                string playGlyph = info.IsPlaying ? "⏸" : "▶";
+                if (!Equals(WgMediaPlayBtn.Content, playGlyph)) WgMediaPlayBtn.Content = playGlyph;
                 UpdateMediaArt(info.ThumbnailBytes);
             }
             else
             {
-                WgMediaTitle.Text = "暂无媒体播放";
-                WgMediaArtist.Text = "打开播放器自动同步";
-                WgMediaPlayBtn.Content = "▶";
+                _lastWgMediaTitle = null;
+                _lastWgMediaArtist = null;
+                if (!string.Equals(WgMediaTitle.Text, "暂无媒体播放", StringComparison.Ordinal)) WgMediaTitle.Text = "暂无媒体播放";
+                if (!string.Equals(WgMediaArtist.Text, "打开播放器自动同步", StringComparison.Ordinal)) WgMediaArtist.Text = "打开播放器自动同步";
+                if (!Equals(WgMediaPlayBtn.Content, "▶")) WgMediaPlayBtn.Content = "▶";
                 UpdateMediaArt(null);
             }
         });

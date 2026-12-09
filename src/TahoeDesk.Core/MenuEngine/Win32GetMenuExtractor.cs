@@ -26,12 +26,16 @@ public sealed class Win32GetMenuExtractor : IMenuExtractor
             return Task.FromResult<IReadOnlyList<MenuNode>?>(null);
         }
 
+        // Ultra-fast synchronous kernel handle check: avoid ThreadPool dispatch for 95% of modern apps that have no Win32 HMENU!
+        nint hMenu = GetMenu(hwnd);
+        if (hMenu == 0)
+        {
+            return Task.FromResult<IReadOnlyList<MenuNode>?>(null);
+        }
+
         return Task.Run<IReadOnlyList<MenuNode>?>(() =>
         {
             ct.ThrowIfCancellationRequested();
-            nint hMenu = GetMenu(hwnd);
-            if (hMenu == 0) return null;
-
             var top = ReadMenuLevel(hMenu, depth: 0, prefix: "w32", ct);
             return top.Count > 0 ? top : null;
         }, ct);

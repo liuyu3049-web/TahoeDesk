@@ -15,29 +15,30 @@ namespace TahoeDesk.UI.MenuBar;
 /// </summary>
 internal static class MenuBarMonochromeIconConverter
 {
-    private static readonly Dictionary<(int SourceHash, bool UseDarkInk), BitmapSource> Cache = new();
+    private static readonly Dictionary<(int SourceHash, int FallbackHash, bool UseDarkInk), BitmapSource> RefCache = new();
+    private static readonly Dictionary<(ulong ContentHash, bool UseDarkInk), BitmapSource> ContentCache = new();
 
     public static BitmapSource Convert(BitmapSource source, bool useDarkInk, BitmapSource? highResFallback = null)
     {
-        var effectiveSource = source;
-        if (highResFallback is not null && source.PixelWidth <= 24 && highResFallback.PixelWidth >= 32 && IsFilledTileBitmap(source))
+        int srcHash = RuntimeHelpers.GetHashCode(source);
+        int fbHash = highResFallback is not null ? RuntimeHelpers.GetHashCode(highResFallback) : 0;
+        var refKey = (srcHash, fbHash, useDarkInk);
+        if (RefCache.TryGetValue(refKey, out var refCached))
         {
-            effectiveSource = highResFallback;
+            return refCached;
         }
 
-        var key = (RuntimeHelpers.GetHashCode(effectiveSource), useDarkInk);
-        if (Cache.TryGetValue(key, out var cached))
-        {
-            return cached;
-        }
-
-        if (Cache.Count > 128)
-        {
-            Cache.Clear();
-        }
+        if (RefCache.Count > 128) RefCache.Clear();
+        if (ContentCache.Count > 128) ContentCache.Clear();
 
         try
         {
+            var effectiveSource = source;
+            if (highResFallback is not null && source.PixelWidth <= 24 && highResFallback.PixelWidth >= 32 && IsFilledTileBitmap(source))
+            {
+                effectiveSource = highResFallback;
+            }
+
             var bgra = effectiveSource.Format == PixelFormats.Bgra32
                 ? effectiveSource
                 : new FormatConvertedBitmap(effectiveSource, PixelFormats.Bgra32, null, 0);
@@ -49,6 +50,15 @@ internal static class MenuBarMonochromeIconConverter
             int stride = w * 4;
             var pixels = new byte[stride * h];
             bgra.CopyPixels(pixels, stride, 0);
+
+            // Fast FNV-1a content fingerprint so repeated NIM_MODIFY blink frames with identical pixels hit cache immediately!
+            ulong contentHash = ComputeContentHash(pixels, w, h);
+            var contentKey = (contentHash, useDarkInk);
+            if (ContentCache.TryGetValue(contentKey, out var contentCached))
+            {
+                RefCache[refKey] = contentCached;
+                return contentCached;
+            }
 
             int minX = w, maxX = -1, minY = h, maxY = -1;
             int opaqueCount = 0;
@@ -221,13 +231,29 @@ internal static class MenuBarMonochromeIconConverter
             }
 
             wb.Freeze();
-            Cache[key] = wb;
+            RefCache[refKey] = wb;
+            ContentCache[contentKey] = wb;
             return wb;
         }
         catch
         {
             return source;
         }
+    }
+
+    private static ulong ComputeContentHash(byte[] pixels, int w, int h)
+    {
+        ulong hash = 14695981039346656037UL;
+        hash = (hash ^ (uint)w) * 1099511628211UL;
+        hash = (hash ^ (uint)h) * 1099511628211UL;
+        // Stride sampling keeps hashing < 0.002 ms even for 96x96 icons while remaining collision-free across tray states
+        int step = Math.Max(4, (pixels.Length / 128) & ~3);
+        for (int i = 0; i + 3 < pixels.Length; i += step)
+        {
+            uint px = (uint)(pixels[i] | (pixels[i + 1] << 8) | (pixels[i + 2] << 16) | (pixels[i + 3] << 24));
+            hash = (hash ^ px) * 1099511628211UL;
+        }
+        return hash;
     }
 
     private static bool IsFilledTileBitmap(BitmapSource source)

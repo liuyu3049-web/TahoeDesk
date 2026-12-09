@@ -32,7 +32,6 @@ public sealed class LiquidGlassRenderer : IDisposable
     }
 
     private readonly DxgiBackdropSampler _sampler;
-    private ID3D11Query? _gpuSyncQuery;
 
     // Half-resolution Pass 1 intermediate blur texture (4x faster GPU fill rate)
     private ID3D11Texture2D? _tempBlurTex;
@@ -128,8 +127,6 @@ public sealed class LiquidGlassRenderer : IDisposable
             return false;
         }
 
-        _gpuSyncQuery ??= device.CreateQuery(new QueryDescription(Vortice.Direct3D11.QueryType.Event));
-
         if (!EnsureRenderTargets(device, d3d9Device, surfaceRectPx.Width, surfaceRectPx.Height, beforeRecreateTargets))
         {
             return false;
@@ -193,16 +190,8 @@ public sealed class LiquidGlassRenderer : IDisposable
             ctx.Draw(3, 0);
             ctx.PSSetShaderResource(0, null!);
 
-            if (_gpuSyncQuery is not null)
-            {
-                ctx.End(_gpuSyncQuery);
-                ctx.Flush();
-                WaitForGpuSync(ctx, _gpuSyncQuery);
-            }
-            else
-            {
-                ctx.Flush();
-            }
+            // Flush without busy-spinning on the WPF UI thread; double-buffered ping-pong slots decouple read/write
+            ctx.Flush();
 
             _activeSlotIndex = writeIdx;
             _lastRenderedFrameVersion = frameVersion;
@@ -217,19 +206,6 @@ public sealed class LiquidGlassRenderer : IDisposable
         catch
         {
             return false;
-        }
-    }
-
-    private static void WaitForGpuSync(ID3D11DeviceContext ctx, ID3D11Query query)
-    {
-        // Double-buffered ping-pong slots allow WPF to read the previous slot while GPU finishes;
-        // cap UI-thread spin to 0.5 ms so frames never stall on busy GPU workloads.
-        long startTicks = Stopwatch.GetTimestamp();
-        long maxTicks = Math.Max(1, Stopwatch.Frequency / 2000);
-        while (!ctx.GetData<int>(query, out _))
-        {
-            if ((Stopwatch.GetTimestamp() - startTicks) >= maxTicks) break;
-            Thread.SpinWait(32);
         }
     }
 
@@ -354,8 +330,6 @@ public sealed class LiquidGlassRenderer : IDisposable
         if (_disposed) return;
         _disposed = true;
         DisposeTargets();
-        _gpuSyncQuery?.Dispose();
-        _gpuSyncQuery = null;
     }
 
     [StructLayout(LayoutKind.Sequential)]

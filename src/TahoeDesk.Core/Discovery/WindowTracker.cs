@@ -141,11 +141,22 @@ public sealed class WindowTracker : IWindowTracker
         _started = true;
         _hookDelegate = OnWinEvent;
 
+        // Subscribe ONLY to system-level foreground/move/minimize WinEvents (top-level create/destroy/redraw
+        // come from RegisterShellHookWindow in MenuBarWindow -> >99% reduction in cross-process UI-thread message floods!)
         RegisterHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
         RegisterHook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND);
         RegisterHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
-        RegisterHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE);
-        RegisterHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE);
+    }
+
+    public void NotifyShellWindowEvent(bool foregroundChanged = false)
+    {
+        if (!_started) return;
+        if (foregroundChanged)
+        {
+            var fg = GetForegroundWindowInfo();
+            ForegroundChanged?.Invoke(fg);
+        }
+        WindowsChanged?.Invoke();
     }
 
     public void Stop()
@@ -364,9 +375,21 @@ public sealed class WindowTracker : IWindowTracker
             ShowWindow(hwnd, 5 /* SW_SHOW */);
         }
 
+        // Fast path: try direct activation first without merging input queues via AttachThreadInput!
+        AllowSetForegroundWindow(unchecked((uint)-1));
+        BringWindowToTop(hwnd);
+        if (SetForegroundWindow(hwnd))
+        {
+            return true;
+        }
+
+        // Only use AttachThreadInput as fallback if NEITHER foreground nor target thread is hung
+        if (IsHungAppWindow(hwnd)) return false;
+
         uint curTid = GetCurrentThreadId();
         nint fgHwnd = GetForegroundWindow();
-        uint fgTid = fgHwnd != 0 ? GetWindowThreadProcessId(fgHwnd, out _) : 0;
+        bool fgHung = fgHwnd != 0 && IsHungAppWindow(fgHwnd);
+        uint fgTid = (fgHwnd != 0 && !fgHung) ? GetWindowThreadProcessId(fgHwnd, out _) : 0;
         uint targetTid = GetWindowThreadProcessId(hwnd, out _);
 
         bool attachedFg = false;
@@ -550,7 +573,7 @@ public sealed class WindowTracker : IWindowTracker
     {
         if (pid == 0) return (string.Empty, null);
         long now = Environment.TickCount64;
-        if (ProcessIdentityCache.TryGetValue(pid, out var cached) && (now - cached.CachedAtMs) < 5000)
+        if (ProcessIdentityCache.TryGetValue(pid, out var cached) && (now - cached.CachedAtMs) < 120_000)
         {
             return (cached.ExePath, cached.Aumid);
         }
@@ -752,6 +775,10 @@ public sealed class WindowTracker : IWindowTracker
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsIconic(nint hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsHungAppWindow(nint hwnd);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -11,15 +11,41 @@ namespace TahoeDesk.UI.Glass;
 public static class WallpaperLuminanceSampler
 {
     private const uint SPI_GETDESKWALLPAPER = 0x0073;
+    private static readonly object Gate = new();
     private static string? _cachedPath;
     private static DateTime _cachedWriteUtc;
     private static bool _cachedDarkInk;
     private static Color _cachedAccentColor = Color.FromRgb(0x4A, 0x80, 0xD8);
+    private static long _lastStatCheckMs;
+    private static int _refreshInFlight;
 
     public static Color GetWallpaperAccentColor()
     {
-        ShouldUseDarkInkForTopBar();
+        TriggerBackgroundRefreshIfStale();
         return _cachedAccentColor;
+    }
+
+    public static void InvalidateCache()
+    {
+        lock (Gate)
+        {
+            _lastStatCheckMs = 0;
+            _cachedPath = null;
+        }
+        TriggerBackgroundRefreshIfStale();
+    }
+
+    private static void TriggerBackgroundRefreshIfStale()
+    {
+        long now = Environment.TickCount64;
+        if (_cachedPath is not null && (now - _lastStatCheckMs) < 15_000) return;
+        if (System.Threading.Interlocked.CompareExchange(ref _refreshInFlight, 1, 0) != 0) return;
+        _lastStatCheckMs = now;
+        _ = System.Threading.Tasks.Task.Run(() =>
+        {
+            try { ShouldUseDarkInkForTopBar(); }
+            finally { System.Threading.Interlocked.Exchange(ref _refreshInFlight, 0); }
+        });
     }
 
     public static bool ShouldUseDarkInkForTopBar()
@@ -29,19 +55,23 @@ public static class WallpaperLuminanceSampler
             var sb = new StringBuilder(512);
             if (!SystemParametersInfoW(SPI_GETDESKWALLPAPER, (uint)sb.Capacity, sb, 0))
             {
-                return false;
+                return _cachedDarkInk;
             }
 
             string path = sb.ToString().Trim('\0', ' ');
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
             {
-                return false;
+                return _cachedDarkInk;
             }
 
             DateTime writeUtc = File.GetLastWriteTimeUtc(path);
-            if (string.Equals(_cachedPath, path, StringComparison.OrdinalIgnoreCase) && _cachedWriteUtc == writeUtc)
+            lock (Gate)
             {
-                return _cachedDarkInk;
+                _lastStatCheckMs = Environment.TickCount64;
+                if (string.Equals(_cachedPath, path, StringComparison.OrdinalIgnoreCase) && _cachedWriteUtc == writeUtc)
+                {
+                    return _cachedDarkInk;
+                }
             }
 
             // Read with FileShare.ReadWrite | FileShare.Delete so Wallpaper Engine never gets locked or crashed!
@@ -103,27 +133,29 @@ public static class WallpaperLuminanceSampler
                 }
             }
 
-            if (accW > 0)
-            {
-                _cachedAccentColor = Color.FromRgb(
-                    (byte)Math.Clamp(Math.Round(accR / accW), 0, 255),
-                    (byte)Math.Clamp(Math.Round(accG / accW), 0, 255),
-                    (byte)Math.Clamp(Math.Round(accB / accW), 0, 255));
-            }
-
             bool darkInk = count > 0 && LuminanceClassifier.ShouldUseDarkInk(
                 (byte)(sumR / count),
                 (byte)(sumG / count),
                 (byte)(sumB / count));
 
-            _cachedPath = path;
-            _cachedWriteUtc = writeUtc;
-            _cachedDarkInk = darkInk;
+            lock (Gate)
+            {
+                if (accW > 0)
+                {
+                    _cachedAccentColor = Color.FromRgb(
+                        (byte)Math.Clamp(Math.Round(accR / accW), 0, 255),
+                        (byte)Math.Clamp(Math.Round(accG / accW), 0, 255),
+                        (byte)Math.Clamp(Math.Round(accB / accW), 0, 255));
+                }
+                _cachedPath = path;
+                _cachedWriteUtc = writeUtc;
+                _cachedDarkInk = darkInk;
+            }
             return darkInk;
         }
         catch
         {
-            return false;
+            return _cachedDarkInk;
         }
     }
 

@@ -20,11 +20,25 @@ public sealed class StaticUiaMenuExtractor : IMenuExtractor
     private const int UIA_InvokePatternId = 10000;
     private const int TreeScope_Children = 2;
 
+    // Modern Chromium / Electron / Qt / WinUI apps have no Win32/UIA static menu bar;
+    // touching them with ElementFromHandle permanently activates Chromium's Accessibility engine (+10-30% CPU)!
+    private static readonly HashSet<string> SkipUiaProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome", "msedge", "brave", "vivaldi", "opera", "firefox", "arc",
+        "code", "cursor", "windsurf", "antigravity", "idea64", "devenv",
+        "weixin", "wechat", "qq", "dingtalk", "feishu", "lark", "wxwork", "cscec",
+        "discord", "slack", "telegram", "teams", "ms-teams",
+        "spotify", "cloudmusic", "qqmusic", "wps", "et", "wpp",
+        "explorer", "windowsterminal", "powershell", "pwsh", "cmd", "applicationframehost",
+        "obsidian", "notion", "figma", "todesk", "sunloginclient", "rustdesk"
+    };
+
     public MenuSource Source => MenuSource.StaticUia;
 
     public Task<IReadOnlyList<MenuNode>?> TryExtractAsync(nint hwnd, string processName, CancellationToken ct)
     {
-        if (hwnd == 0 || ct.IsCancellationRequested)
+        if (hwnd == 0 || ct.IsCancellationRequested
+            || (!string.IsNullOrWhiteSpace(processName) && SkipUiaProcesses.Contains(processName)))
         {
             return Task.FromResult<IReadOnlyList<MenuNode>?>(null);
         }

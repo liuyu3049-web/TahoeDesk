@@ -33,14 +33,17 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int SM_CXDOUBLECLK = 36;
     private const int SM_CYDOUBLECLK = 37;
-    private const uint SMTO_BLOCK = 0x0001;
     private const uint SMTO_ABORTIFHUNG = 0x0002;
+    private const uint WM_QUIT = 0x0012;
     private const uint LLKHF_INJECTED = 0x00000010;
     private const uint LLMHF_INJECTED = 0x00000001;
     private const uint INPUT_KEYBOARD = 1;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const ushort VK_UNASSIGNED_SUPPRESS = 0xFF;
     private const int VK_SHIFT = 0x10;
+    private const int VK_LSHIFT = 0xA0;
+    private const int VK_RSHIFT = 0xA1;
+    private const int VK_CAPITAL = 0x14;
     private const int VK_CONTROL = 0x11;
     private const int VK_MENU = 0x12;
     private const int VK_LMENU = 0xA4;
@@ -55,12 +58,44 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private const int VK_Q = 0x51;
     private const int VK_H = 0x48;
 
+    private static readonly object DismissGate = new();
+    private static event Action<int, int>? GlobalMouseDownForDismiss;
+    private static event Action? GlobalEscapeForDismiss;
+    private static volatile int _dismissListenerCount;
+
+    public static void RegisterDismissListener(Action<int, int> onMouseDown, Action onEscape)
+    {
+        lock (DismissGate)
+        {
+            GlobalMouseDownForDismiss += onMouseDown;
+            GlobalEscapeForDismiss += onEscape;
+            _dismissListenerCount++;
+        }
+    }
+
+    public static void UnregisterDismissListener(Action<int, int> onMouseDown, Action onEscape)
+    {
+        lock (DismissGate)
+        {
+            GlobalMouseDownForDismiss -= onMouseDown;
+            GlobalEscapeForDismiss -= onEscape;
+            if (_dismissListenerCount > 0) _dismissListenerCount--;
+        }
+    }
+
     private readonly WinKeyStateMachine _stateMachine = new();
     private readonly ShakeDetector _shakeDetector = new();
     private readonly LowLevelProc _keyboardProc;
     private readonly LowLevelProc _mouseProc;
     private readonly uint _selfProcessId = (uint)Environment.ProcessId;
 
+    private Thread? _hookThread;
+    private uint _hookThreadId;
+    private volatile ScreenRect[] _menuBarVolumeZones = [];
+    private uint _cachedDoubleClickMs = 500;
+    private int _cachedDoubleClickDx = 10;
+    private int _cachedDoubleClickDy = 10;
+    private long _cachedMetricsRefreshMs;
     private nint _keyboardHook;
     private nint _mouseHook;
     private long _lastLeftDownTick;
@@ -71,7 +106,7 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private int _swallowedTileVk;
     private bool _isLeftButtonDown;
     private bool _altTabSessionActive;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public LowLevelWinKeyHook()
     {
@@ -91,8 +126,10 @@ public sealed class LowLevelWinKeyHook : IDisposable
     public event Action<WindowTilePreset>? WindowTileRequested;
     public event Action<nint, bool>? QuickLookRequested;
     public event Action<int, int>? DragShakeDetected;
+    public event Action? ImeSwitchKeyObserved;
 
     public Func<int, int, bool>? IsPointInMenuBarVolumeZone { get; set; }
+    public void UpdateMenuBarVolumeZones(ScreenRect[] zones) => _menuBarVolumeZones = zones ?? [];
     public Func<bool>? IsQuickLookVisibleCheck { get; set; }
     public bool Enabled { get; set; } = true;
     public bool WinDigitShortcutsEnabled { get; set; } = true;
@@ -105,11 +142,62 @@ public sealed class LowLevelWinKeyHook : IDisposable
 
     public void Start()
     {
-        if (_disposed || _keyboardHook != 0) return;
+        if (_disposed || _hookThread is not null) return;
 
-        nint hMod = GetModuleHandleW(null);
-        _keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, _keyboardProc, hMod, 0);
-        _mouseHook = SetWindowsHookExW(WH_MOUSE_LL, _mouseProc, hMod, 0);
+        using var readyEvent = new ManualResetEventSlim(false);
+        _hookThread = new Thread(() => RunHookMessageLoop(readyEvent))
+        {
+            Name = "TahoeDesk.LowLevelInputHook",
+            IsBackground = true,
+            Priority = ThreadPriority.AboveNormal
+        };
+        _hookThread.Start();
+        readyEvent.Wait(1500);
+    }
+
+    private void RunHookMessageLoop(ManualResetEventSlim readyEvent)
+    {
+        try
+        {
+            _hookThreadId = GetCurrentThreadId();
+            RefreshDoubleClickMetrics(Environment.TickCount64);
+            // Force message queue creation before SetWindowsHookExW
+            PeekMessageW(out _, 0, 0, 0, 0);
+
+            nint hMod = GetModuleHandleW(null);
+            _keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, _keyboardProc, hMod, 0);
+            _mouseHook = SetWindowsHookExW(WH_MOUSE_LL, _mouseProc, hMod, 0);
+        }
+        finally
+        {
+            readyEvent.Set();
+        }
+
+        while (!_disposed && GetMessageW(out MSG msg, 0, 0, 0) > 0)
+        {
+            TranslateMessage(ref msg);
+            DispatchMessageW(ref msg);
+        }
+
+        if (_keyboardHook != 0)
+        {
+            UnhookWindowsHookEx(_keyboardHook);
+            _keyboardHook = 0;
+        }
+        if (_mouseHook != 0)
+        {
+            UnhookWindowsHookEx(_mouseHook);
+            _mouseHook = 0;
+        }
+    }
+
+    private void RefreshDoubleClickMetrics(long now)
+    {
+        if (now - _cachedMetricsRefreshMs < 30_000 && _cachedMetricsRefreshMs != 0) return;
+        _cachedMetricsRefreshMs = now;
+        _cachedDoubleClickMs = Math.Clamp(GetDoubleClickTime(), 200u, 800u);
+        _cachedDoubleClickDx = Math.Max(10, GetSystemMetrics(SM_CXDOUBLECLK));
+        _cachedDoubleClickDy = Math.Max(10, GetSystemMetrics(SM_CYDOUBLECLK));
     }
 
     private nint KeyboardHookCallback(int nCode, nint wParam, nint lParam)
@@ -124,6 +212,16 @@ public sealed class LowLevelWinKeyHook : IDisposable
 
             if (msg is WM_KEYDOWN or WM_SYSKEYDOWN)
             {
+                if (vk == VK_ESCAPE && _dismissListenerCount > 0)
+                {
+                    Action? escHandler;
+                    lock (DismissGate) { escHandler = GlobalEscapeForDismiss; }
+                    if (escHandler is not null)
+                    {
+                        ThreadPool.QueueUserWorkItem(_ => escHandler());
+                    }
+                }
+
                 if (!isInjected && MacAppSwitcherEnabled && !IsFullscreenActive)
                 {
                     bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
@@ -247,6 +345,15 @@ public sealed class LowLevelWinKeyHook : IDisposable
                     InjectDummySuppressionKey();
                     ThreadPool.QueueUserWorkItem(_ => SingleWinPressed?.Invoke());
                 }
+
+                if (!isInjected && vk is VK_SHIFT or VK_LSHIFT or VK_RSHIFT or VK_CAPITAL or VK_SPACE)
+                {
+                    var imeHandler = ImeSwitchKeyObserved;
+                    if (imeHandler is not null)
+                    {
+                        ThreadPool.QueueUserWorkItem(_ => imeHandler());
+                    }
+                }
             }
         }
 
@@ -291,21 +398,40 @@ public sealed class LowLevelWinKeyHook : IDisposable
 
             if (msg == WM_MOUSEWHEEL && !IsFullscreenActive)
             {
-                var checkZone = IsPointInMenuBarVolumeZone;
-                if (checkZone is not null)
+                var zones = _menuBarVolumeZones;
+                var checkZone = zones.Length == 0 ? IsPointInMenuBarVolumeZone : null;
+                if (zones.Length > 0 || checkZone is not null)
                 {
                     uint flags = unchecked((uint)Marshal.ReadInt32(lParam, 12));
-                    int ptX = Marshal.ReadInt32(lParam, 0);
-                    int ptY = Marshal.ReadInt32(lParam, 4);
-                    if ((flags & LLMHF_INJECTED) == 0 && checkZone(ptX, ptY))
+                    if ((flags & LLMHF_INJECTED) == 0)
                     {
-                        uint mouseData = unchecked((uint)Marshal.ReadInt32(lParam, 8));
-                        short delta = unchecked((short)((mouseData >> 16) & 0xFFFF));
-                        if (delta != 0)
+                        int ptX = Marshal.ReadInt32(lParam, 0);
+                        int ptY = Marshal.ReadInt32(lParam, 4);
+                        bool inZone = false;
+                        for (int i = 0; i < zones.Length; i++)
                         {
-                            int step = delta > 0 ? 4 : -4;
-                            ThreadPool.QueueUserWorkItem(_ => MenuBarVolumeWheelStepped?.Invoke(step));
-                            return (nint)1;
+                            var z = zones[i];
+                            if (ptX >= z.Left && ptX <= z.Right && ptY >= z.Top && ptY <= z.Bottom)
+                            {
+                                inZone = true;
+                                break;
+                            }
+                        }
+                        if (!inZone && checkZone is not null)
+                        {
+                            inZone = checkZone(ptX, ptY);
+                        }
+
+                        if (inZone)
+                        {
+                            uint mouseData = unchecked((uint)Marshal.ReadInt32(lParam, 8));
+                            short delta = unchecked((short)((mouseData >> 16) & 0xFFFF));
+                            if (delta != 0)
+                            {
+                                int step = delta > 0 ? 4 : -4;
+                                ThreadPool.QueueUserWorkItem(_ => MenuBarVolumeWheelStepped?.Invoke(step));
+                                return (nint)1;
+                            }
                         }
                     }
                 }
@@ -315,6 +441,18 @@ public sealed class LowLevelWinKeyHook : IDisposable
             if (msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN)
             {
                 _stateMachine.OnMouseButtonDown();
+
+                if (_dismissListenerCount > 0 && msg is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN)
+                {
+                    int dx = Marshal.ReadInt32(lParam, 0);
+                    int dy = Marshal.ReadInt32(lParam, 4);
+                    Action<int, int>? dismissHandler;
+                    lock (DismissGate) { dismissHandler = GlobalMouseDownForDismiss; }
+                    if (dismissHandler is not null)
+                    {
+                        ThreadPool.QueueUserWorkItem(_ => dismissHandler(dx, dy));
+                    }
+                }
 
                 if (msg == WM_LBUTTONDOWN)
                 {
@@ -346,13 +484,11 @@ public sealed class LowLevelWinKeyHook : IDisposable
     private bool TryInterceptTitleBarDoubleClick(POINT pt)
     {
         long now = Environment.TickCount64;
-        uint dblMs = Math.Clamp(GetDoubleClickTime(), 200u, 800u);
-        int maxDx = Math.Max(10, GetSystemMetrics(SM_CXDOUBLECLK));
-        int maxDy = Math.Max(10, GetSystemMetrics(SM_CYDOUBLECLK));
+        RefreshDoubleClickMetrics(now);
         bool isDoubleClick = _lastLeftDownTick != 0
-            && (now - _lastLeftDownTick) <= dblMs
-            && Math.Abs(pt.X - _lastLeftDownX) <= maxDx
-            && Math.Abs(pt.Y - _lastLeftDownY) <= maxDy;
+            && (now - _lastLeftDownTick) <= _cachedDoubleClickMs
+            && Math.Abs(pt.X - _lastLeftDownX) <= _cachedDoubleClickDx
+            && Math.Abs(pt.Y - _lastLeftDownY) <= _cachedDoubleClickDy;
 
         _lastLeftDownTick = now;
         _lastLeftDownX = pt.X;
@@ -363,13 +499,16 @@ public sealed class LowLevelWinKeyHook : IDisposable
         nint hitWnd = WindowFromPoint(pt);
         if (hitWnd == 0) return false;
         nint root = GetAncestor(hitWnd, GA_ROOT);
-        if (root == 0 || !IsWindowVisible(root) || IsZoomed(root)) return false;
+        if (root == 0 || !IsWindowVisible(root) || IsZoomed(root) || IsHungAppWindow(root)) return false;
 
         GetWindowThreadProcessId(root, out uint pid);
         if (pid == 0 || pid == _selfProcessId) return false;
 
         int exStyle = GetWindowLongW(root, GWL_EXSTYLE);
         if ((exStyle & WS_EX_TOOLWINDOW) != 0) return false;
+
+        int style = GetWindowLongW(root, GWL_STYLE);
+        if ((style & (WS_THICKFRAME | WS_MAXIMIZEBOX)) == 0) return false;
 
         if (!GetWindowRect(root, out RECT rc)) return false;
         int winW = rc.Right - rc.Left;
@@ -384,12 +523,12 @@ public sealed class LowLevelWinKeyHook : IDisposable
 
         nint lp = (nint)((pt.Y << 16) | (pt.X & 0xFFFF));
         bool isCaptionHit = false;
-        if (SendMessageTimeoutW(root, WM_NCHITTEST, 0, lp, SMTO_BLOCK | SMTO_ABORTIFHUNG, 30, out nint hitResult) != 0)
+        if (SendMessageTimeoutW(root, WM_NCHITTEST, 0, lp, SMTO_ABORTIFHUNG, 15, out nint hitResult) != 0)
         {
             isCaptionHit = (int)hitResult == HTCAPTION;
         }
-        if (!isCaptionHit && hitWnd != root
-            && SendMessageTimeoutW(hitWnd, WM_NCHITTEST, 0, lp, SMTO_BLOCK | SMTO_ABORTIFHUNG, 25, out nint childHit) != 0)
+        if (!isCaptionHit && hitWnd != root && IsWindowVisible(hitWnd)
+            && SendMessageTimeoutW(hitWnd, WM_NCHITTEST, 0, lp, SMTO_ABORTIFHUNG, 12, out nint childHit) != 0)
         {
             isCaptionHit = (int)childHit == HTCAPTION;
         }
@@ -400,8 +539,6 @@ public sealed class LowLevelWinKeyHook : IDisposable
 
         if (isCaptionHit)
         {
-            int style = GetWindowLongW(root, GWL_STYLE);
-            if ((style & (WS_THICKFRAME | WS_MAXIMIZEBOX)) == 0) return false;
             ThreadPool.QueueUserWorkItem(_ => TitleBarDoubleClicked?.Invoke(targetHwnd));
             return true;
         }
@@ -432,6 +569,19 @@ public sealed class LowLevelWinKeyHook : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+
+        uint tid = _hookThreadId;
+        if (tid != 0)
+        {
+            PostThreadMessageW(tid, WM_QUIT, 0, 0);
+        }
+
+        var thread = _hookThread;
+        _hookThread = null;
+        if (thread is not null && thread.IsAlive && Thread.CurrentThread != thread)
+        {
+            thread.Join(500);
+        }
 
         if (_keyboardHook != 0)
         {
@@ -558,6 +708,43 @@ public sealed class LowLevelWinKeyHook : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint SendMessageTimeoutW(
         nint hWnd, uint msg, nint wParam, nint lParam, uint fuFlags, uint uTimeout, out nint lpdwResult);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public nint hwnd;
+        public uint message;
+        public nuint wParam;
+        public nint lParam;
+        public uint time;
+        public POINT pt;
+        public uint lPrivate;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetMessageW(out MSG lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PeekMessageW(out MSG lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TranslateMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint DispatchMessageW(ref MSG lpMsg);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostThreadMessageW(uint idThread, uint Msg, nuint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsHungAppWindow(nint hwnd);
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);

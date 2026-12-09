@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using TahoeDesk.Core.Shell;
@@ -47,7 +50,16 @@ public sealed class TrayProxyHost : IDisposable
     private static readonly nint HWND_TOPMOST = new(-1);
     private static readonly nint HWND_BROADCAST = new(0xFFFF);
 
+    private static readonly ConcurrentDictionary<string, string> FriendlyExeNameCache = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly TrayIconRegistry _registry = new();
+    private readonly Channel<(nint Target, nint DwData, nint SenderWParam, byte[] Payload)> _forwardChannel =
+        Channel.CreateBounded<(nint, nint, nint, byte[])>(new BoundedChannelOptions(128)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.DropOldest
+        });
     private readonly Dictionary<TrayIconKey, (long Revision, BitmapSource? Bitmap)> _bitmapCache = new();
     private readonly Dictionary<TrayIconKey, BitmapSource> _lastValidBitmaps = new();
     private readonly Dictionary<TrayIconKey, long> _iconFirstSeenTicks = new();
@@ -79,6 +91,36 @@ public sealed class TrayProxyHost : IDisposable
 
         _maintenanceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
         _maintenanceTimer.Tick += (_, _) => RunMaintenanceTick();
+        _ = Task.Run(ProcessForwardChannelAsync);
+    }
+
+    private async Task ProcessForwardChannelAsync()
+    {
+        try
+        {
+            await foreach (var (target, dwData, senderWParam, copiedPayload) in _forwardChannel.Reader.ReadAllAsync().ConfigureAwait(false))
+            {
+                if (_disposed) break;
+                if (target == 0 || !IsWindow(target)) continue;
+                var handle = GCHandle.Alloc(copiedPayload, GCHandleType.Pinned);
+                try
+                {
+                    var copyCds = new COPYDATASTRUCT
+                    {
+                        dwData = dwData,
+                        cbData = copiedPayload.Length,
+                        lpData = handle.AddrOfPinnedObject()
+                    };
+                    SendMessageTimeoutCopyData(target, WM_COPYDATA, senderWParam, ref copyCds, SMTO_ABORTIFHUNG, 50, out _);
+                }
+                catch { }
+                finally
+                {
+                    handle.Free();
+                }
+            }
+        }
+        catch { }
     }
 
     public event Action<IReadOnlyList<TrayDisplayItem>>? IconsChanged;
@@ -204,19 +246,35 @@ public sealed class TrayProxyHost : IDisposable
         return true;
     }
 
+    private static readonly ConcurrentDictionary<uint, (string? Path, long CachedAtMs)> PidExePathCache = new();
+
     internal static string? TryResolveOwnerExePath(nint ownerHwnd)
     {
         if (ownerHwnd == 0 || !IsWindow(ownerHwnd)) return null;
         GetWindowThreadProcessId(ownerHwnd, out uint pid);
         if (pid == 0) return null;
 
+        long now = Environment.TickCount64;
+        if (PidExePathCache.TryGetValue(pid, out var cached) && (now - cached.CachedAtMs) < 120_000)
+        {
+            return cached.Path;
+        }
+
+        if (PidExePathCache.Count > 256) PidExePathCache.Clear();
+
         nint hProc = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
-        if (hProc == 0) return null;
+        if (hProc == 0)
+        {
+            PidExePathCache[pid] = (null, now);
+            return null;
+        }
         try
         {
             var sb = new System.Text.StringBuilder(520);
             int cap = sb.Capacity;
-            return QueryFullProcessImageNameW(hProc, 0, sb, ref cap) ? sb.ToString() : null;
+            string? path = QueryFullProcessImageNameW(hProc, 0, sb, ref cap) ? sb.ToString() : null;
+            PidExePathCache[pid] = (path, now);
+            return path;
         }
         finally
         {
@@ -515,16 +573,18 @@ public sealed class TrayProxyHost : IDisposable
     {
         if (!string.IsNullOrWhiteSpace(exePath))
         {
-            try
+            string cached = FriendlyExeNameCache.GetOrAdd(exePath, static path =>
             {
-                var vi = System.Diagnostics.FileVersionInfo.GetVersionInfo(exePath);
-                if (!string.IsNullOrWhiteSpace(vi.FileDescription)) return vi.FileDescription.Trim();
-                if (!string.IsNullOrWhiteSpace(vi.ProductName)) return vi.ProductName.Trim();
-            }
-            catch { }
-
-            string stem = System.IO.Path.GetFileNameWithoutExtension(exePath);
-            if (!string.IsNullOrWhiteSpace(stem)) return stem;
+                try
+                {
+                    var vi = System.Diagnostics.FileVersionInfo.GetVersionInfo(path);
+                    if (!string.IsNullOrWhiteSpace(vi.FileDescription)) return vi.FileDescription.Trim();
+                    if (!string.IsNullOrWhiteSpace(vi.ProductName)) return vi.ProductName.Trim();
+                }
+                catch { }
+                return System.IO.Path.GetFileNameWithoutExtension(path) ?? string.Empty;
+            });
+            if (!string.IsNullOrWhiteSpace(cached)) return cached;
         }
 
         if (!string.IsNullOrWhiteSpace(tooltip))
@@ -541,27 +601,8 @@ public sealed class TrayProxyHost : IDisposable
         if (_disposed || _proxyDestroyed) return;
         nint target = _explorerTrayHwnd;
         if (target == 0 || target == _proxyTrayHwnd) return;
-
-        ThreadPool.QueueUserWorkItem(_state =>
-        {
-            if (_disposed || !IsWindow(target)) return;
-            var handle = GCHandle.Alloc(copiedPayload, GCHandleType.Pinned);
-            try
-            {
-                var copyCds = new COPYDATASTRUCT
-                {
-                    dwData = dwData,
-                    cbData = copiedPayload.Length,
-                    lpData = handle.AddrOfPinnedObject()
-                };
-                SendMessageTimeoutCopyData(target, WM_COPYDATA, senderWParam, ref copyCds, SMTO_ABORTIFHUNG, 50, out _);
-            }
-            catch { }
-            finally
-            {
-                handle.Free();
-            }
-        });
+        // Strict FIFO channel preserves NIM_ADD -> NIM_MODIFY -> NIM_DELETE ordering off the UI thread!
+        _forwardChannel.Writer.TryWrite((target, dwData, senderWParam, copiedPayload));
     }
 
     private nint ForwardToExplorer(uint msg, nint wParam, nint lParam)
@@ -679,30 +720,51 @@ public sealed class TrayProxyHost : IDisposable
         long now = Environment.TickCount64;
         bool wallpaperAlreadyRegistered = isSelf && HasWallpaperEngineIconRegistered();
         bool skipWallpaper = isSelf && (wallpaperAlreadyRegistered || (now - _lastWallpaperEngineNotifyTicks) < 60_000);
-        bool notifiedWallpaper = false;
-        var notifiedWallpaperPids = new HashSet<uint>();
 
-        EnumWindows((hwnd, _) =>
+        void ExecuteBroadcast()
         {
-            GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == 0 || pid == selfPid) return true;
+            bool notifiedWallpaper = false;
+            var notifiedWallpaperPids = new HashSet<uint>();
+            var pidIsWallpaperCache = new Dictionary<uint, bool>();
 
-            if (IsWallpaperEnginePid(pid))
+            EnumWindows((hwnd, _) =>
             {
-                if (skipWallpaper || !notifiedWallpaperPids.Add(pid))
+                GetWindowThreadProcessId(hwnd, out uint pid);
+                if (pid == 0 || pid == selfPid) return true;
+
+                if (!pidIsWallpaperCache.TryGetValue(pid, out bool isWp))
                 {
-                    return true;
+                    isWp = IsWallpaperEnginePid(pid);
+                    pidIsWallpaperCache[pid] = isWp;
                 }
-                notifiedWallpaper = true;
+
+                if (isWp)
+                {
+                    if (skipWallpaper || !notifiedWallpaperPids.Add(pid))
+                    {
+                        return true;
+                    }
+                    notifiedWallpaper = true;
+                }
+
+                PostMessageW(hwnd, _taskbarCreatedMsg, 0, 0);
+                return true;
+            }, 0);
+
+            if (notifiedWallpaper)
+            {
+                _lastWallpaperEngineNotifyTicks = now;
             }
+        }
 
-            PostMessageW(hwnd, _taskbarCreatedMsg, 0, 0);
-            return true;
-        }, 0);
-
-        if (notifiedWallpaper)
+        if (isSelf)
         {
-            _lastWallpaperEngineNotifyTicks = now;
+            _ = Task.Run(ExecuteBroadcast);
+        }
+        else
+        {
+            // During shutdown (isSelf == false), broadcast synchronously so Explorer gets icons before exit
+            ExecuteBroadcast();
         }
     }
 
@@ -783,6 +845,7 @@ public sealed class TrayProxyHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _forwardChannel.Writer.TryComplete();
 
         DestroyProxyWindowOnly();
 
