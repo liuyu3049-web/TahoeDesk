@@ -438,7 +438,8 @@
                                     </Grid>
                                 </Border>
                             </DockPanel>
-                            <TextBlock x:Name="WeatherCityStatusText" Margin="20,0,0,10" FontSize="11" Foreground="{DynamicResource SettingsSubtleBrush}" Visibility="Collapsed" />
+                            <TextBlock x:Name="WeatherCityStatusText" Margin="20,0,0,6" FontSize="11" Foreground="{DynamicResource SettingsSubtleBrush}" Visibility="Collapsed" />
+                            <WrapPanel x:Name="WeatherCityCandidatesPanel" Margin="20,0,0,10" Visibility="Collapsed" />
 
                             <CheckBox x:Name="MacAppSwitcherCheck"
                                       Content="macOS 应用切换器（Alt+Tab，Q 关闭 / H 隐藏）"

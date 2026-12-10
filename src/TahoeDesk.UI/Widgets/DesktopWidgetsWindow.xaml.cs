@@ -636,6 +636,8 @@ public partial class DesktopWidgetsWindow : Window
         WeatherLocationPanel.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
         WeatherLocationChevron.Text = opening ? "▴" : "▾";
         WeatherPickerHintText.Visibility = Visibility.Collapsed;
+        WeatherCandidatesPanel.Children.Clear();
+        WeatherCandidatesPanel.Visibility = Visibility.Collapsed;
         if (opening)
         {
             WeatherCityInputBox.Text = _settings.WidgetWeatherCity ?? string.Empty;
@@ -683,6 +685,9 @@ public partial class DesktopWidgetsWindow : Window
     private async Task ApplyWeatherCityQueryAsync(string? rawQuery)
     {
         string query = (rawQuery ?? string.Empty).Trim();
+        WeatherCandidatesPanel.Children.Clear();
+        WeatherCandidatesPanel.Visibility = Visibility.Collapsed;
+
         if (string.IsNullOrEmpty(query))
         {
             WeatherPickerHintText.Visibility = Visibility.Collapsed;
@@ -709,32 +714,43 @@ public partial class DesktopWidgetsWindow : Window
         WeatherCityApplyBtn.IsEnabled = false;
         try
         {
-            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var resolved = await WeatherLocationService.ResolveCityAsync(WeatherHttp, query, cts.Token);
-            if (resolved is null)
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(6));
+            var candidates = await WeatherLocationService.SearchCitiesAsync(WeatherHttp, query, cts.Token);
+            if (candidates.Count == 0)
             {
-                WeatherPickerHintText.Text = $"未找到“{query}”，请尝试城市全称或拼音";
+                WeatherPickerHintText.Text = $"未找到“{query}”，建议加上省/市名称（如：安徽太和县）";
                 WeatherPickerHintText.Visibility = Visibility.Visible;
                 return;
             }
 
-            WeatherPickerHintText.Visibility = Visibility.Collapsed;
-            WeatherLocationPanel.Visibility = Visibility.Collapsed;
-            WeatherLocationChevron.Text = "▾";
-            WeatherCityText.Text = resolved.DisplayName;
-            WeatherDescText.Text = "获取天气中…";
-
-            _settings = _settings with
+            if (candidates.Count == 1)
             {
-                WidgetWeatherCity = resolved.DisplayName,
-                WidgetWeatherLatitude = resolved.Latitude,
-                WidgetWeatherLongitude = resolved.Longitude
-            };
-            _lastAppliedWeatherCity = resolved.DisplayName;
-            _lastAppliedWeatherLat = resolved.Latitude;
-            _lastAppliedWeatherLon = resolved.Longitude;
-            SettingsUpdated?.Invoke(_settings);
-            await RefreshWeatherAsync(force: true);
+                await CommitWeatherCandidateAsync(candidates[0]);
+                return;
+            }
+
+            // Multiple matches (e.g. different provinces/counties with the same name) -> let the user pick accurately!
+            WeatherPickerHintText.Text = "找到多个地点，请点击选择准确位置：";
+            WeatherPickerHintText.Visibility = Visibility.Visible;
+            var roundedStyle = FindResource("RoundedGlassButtonStyle") as Style;
+            foreach (var cand in candidates)
+            {
+                var captured = cand;
+                var btn = new Button
+                {
+                    Content = cand.FullLabel,
+                    Style = roundedStyle,
+                    Padding = new Thickness(9, 4.5, 9, 4.5),
+                    FontSize = 11,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Margin = new Thickness(0, 0, 0, 4)
+                };
+                btn.SetResourceReference(Button.BackgroundProperty, "WgInnerPillBrush");
+                btn.SetResourceReference(Button.ForegroundProperty, "WgFgBrush");
+                btn.Click += (_, _) => _ = CommitWeatherCandidateAsync(captured);
+                WeatherCandidatesPanel.Children.Add(btn);
+            }
+            WeatherCandidatesPanel.Visibility = Visibility.Visible;
         }
         catch
         {
@@ -745,6 +761,29 @@ public partial class DesktopWidgetsWindow : Window
         {
             WeatherCityApplyBtn.IsEnabled = true;
         }
+    }
+
+    private async Task CommitWeatherCandidateAsync(WeatherLocationCandidate resolved)
+    {
+        WeatherCandidatesPanel.Children.Clear();
+        WeatherCandidatesPanel.Visibility = Visibility.Collapsed;
+        WeatherPickerHintText.Visibility = Visibility.Collapsed;
+        WeatherLocationPanel.Visibility = Visibility.Collapsed;
+        WeatherLocationChevron.Text = "▾";
+        WeatherCityText.Text = resolved.DisplayName;
+        WeatherDescText.Text = "获取天气中…";
+
+        _settings = _settings with
+        {
+            WidgetWeatherCity = resolved.DisplayName,
+            WidgetWeatherLatitude = resolved.Latitude,
+            WidgetWeatherLongitude = resolved.Longitude
+        };
+        _lastAppliedWeatherCity = resolved.DisplayName;
+        _lastAppliedWeatherLat = resolved.Latitude;
+        _lastAppliedWeatherLon = resolved.Longitude;
+        SettingsUpdated?.Invoke(_settings);
+        await RefreshWeatherAsync(force: true);
     }
 
     private async Task RefreshWeatherAsync(bool force = false)

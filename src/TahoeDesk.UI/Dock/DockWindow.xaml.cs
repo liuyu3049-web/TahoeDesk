@@ -1471,9 +1471,9 @@ public partial class DockWindow : Window
         {
             // Never block UI thread with SHQueryRecycleBinW — use instant cached status!
             entries.Add(new("打开回收站", OnClick: () => _recycleBinService.Open()));
-            entries.Add(new("清倒回收站", IsEnabled: !model.IsRecycleBinEmpty, OnClick: () =>
+            entries.Add(new("清倒回收站…", IsEnabled: !model.IsRecycleBinEmpty, OnClick: () =>
             {
-                _recycleBinService.EmptyAsync(() => Dispatcher.InvokeAsync(() => RecycleBinChanged?.Invoke()));
+                _ = ConfirmAndEmptyRecycleBinAsync();
             }));
         }
         else if (model.Kind == DockItemKind.Application)
@@ -1565,6 +1565,40 @@ public partial class DockWindow : Window
             if (Directory.Exists(path)) PinFolder(path);
             else if (path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) PinApp(path);
         }
+    }
+
+    private async System.Threading.Tasks.Task ConfirmAndEmptyRecycleBinAsync()
+    {
+        var status = await System.Threading.Tasks.Task.Run(() => _recycleBinService.Query(forceRefresh: true));
+        if (status.IsEmpty)
+        {
+            RecycleBinChanged?.Invoke();
+            return;
+        }
+
+        string detail = status.ItemCount > 0
+            ? $"回收站中共有 {status.ItemCount} 个项目（共 {FormatByteSize(status.TotalBytes)}），永久删除后无法恢复。"
+            : "确定要永久删除回收站中的所有项目吗？此操作无法撤销。";
+
+        var dlg = new ConfirmActionDialog(
+            title: "确定要永久清空回收站吗？",
+            message: detail,
+            confirmLabel: "清倒回收站",
+            isDarkMode: _isDarkMode,
+            monitor: _monitor);
+
+        if (dlg.ShowDialog() == true)
+        {
+            _recycleBinService.EmptyAsync(() => Dispatcher.InvokeAsync(() => RecycleBinChanged?.Invoke()));
+        }
+    }
+
+    private static string FormatByteSize(long bytes)
+    {
+        if (bytes < 1024) return $"{Math.Max(0, bytes)} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.0} KB";
+        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024.0):0.1} MB";
+        return $"{bytes / (1024.0 * 1024.0 * 1024.0):0.2} GB";
     }
 
     private void PinApp(string path)

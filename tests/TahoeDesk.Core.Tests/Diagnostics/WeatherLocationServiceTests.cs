@@ -54,6 +54,44 @@ public sealed class WeatherLocationServiceTests
     }
 
     [Fact]
+    public void ParseNominatimJson_ResolvesChineseCountyAccuratelyAndDeduplicates()
+    {
+        const string nominatimJson = """
+        [
+          {
+            "name": "太和县",
+            "display_name": "太和县, 阜阳市, 安徽省, 236600, 中国",
+            "lat": "33.3345163",
+            "lon": "115.6446639",
+            "address": { "county": "太和县", "city": "阜阳市", "state": "安徽省", "country": "中国" }
+          },
+          {
+            "name": "太和县",
+            "display_name": "太和县, 阜阳市, 安徽省, 236600, 中国",
+            "lat": "33.1673007",
+            "lon": "115.6180556",
+            "address": { "county": "太和县", "city": "阜阳市", "state": "安徽省", "country": "中国" }
+          },
+          {
+            "name": "泰和县",
+            "display_name": "泰和县, 吉安市, 江西省, 中国",
+            "lat": "26.7912",
+            "lon": "114.9015",
+            "address": { "county": "泰和县", "city": "吉安市", "state": "江西省", "country": "中国" }
+          }
+        ]
+        """;
+
+        var list = WeatherLocationService.ParseNominatimJson(nominatimJson);
+        Assert.Equal(2, list.Count);
+        Assert.Equal("太和县", list[0].DisplayName);
+        Assert.Equal("安徽省 阜阳市", list[0].Region);
+        Assert.Equal("太和县 · 安徽省 阜阳市", list[0].FullLabel);
+        Assert.Equal("泰和县", list[1].DisplayName);
+        Assert.Equal("江西省 吉安市", list[1].Region);
+    }
+
+    [Fact]
     public void GlassSettings_PreservesCustomWeatherLocationFields()
     {
         var s = GlassSettings.Default with

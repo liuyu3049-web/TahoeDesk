@@ -299,6 +299,9 @@ public partial class QuickSettingsWindow : Window
     private async System.Threading.Tasks.Task ApplySettingsWeatherCityAsync(string? rawQuery)
     {
         string query = (rawQuery ?? string.Empty).Trim();
+        WeatherCityCandidatesPanel.Children.Clear();
+        WeatherCityCandidatesPanel.Visibility = Visibility.Collapsed;
+
         if (string.IsNullOrEmpty(query))
         {
             _current = _current with
@@ -318,25 +321,39 @@ public partial class QuickSettingsWindow : Window
         WeatherCityStatusText.Visibility = Visibility.Visible;
         try
         {
-            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var resolved = await WeatherLocationService.ResolveCityAsync(SettingsWeatherHttp, query, cts.Token);
-            if (resolved is null)
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(6));
+            var candidates = await WeatherLocationService.SearchCitiesAsync(SettingsWeatherHttp, query, cts.Token);
+            if (candidates.Count == 0)
             {
-                WeatherCityStatusText.Text = $"未找到“{query}”，请尝试城市全称或拼音";
+                WeatherCityStatusText.Text = $"未找到“{query}”，建议加上省/市名称（如：安徽太和县）";
                 return;
             }
 
-            _current = _current with
+            if (candidates.Count == 1)
             {
-                WidgetWeatherCity = resolved.DisplayName,
-                WidgetWeatherLatitude = resolved.Latitude,
-                WidgetWeatherLongitude = resolved.Longitude
-            };
-            WeatherCityBox.Text = resolved.DisplayName;
-            WeatherCityStatusText.Text = string.IsNullOrWhiteSpace(resolved.Region)
-                ? $"已切换至：{resolved.DisplayName}"
-                : $"已切换至：{resolved.DisplayName}（{resolved.Region}）";
-            _onUpdated(_current);
+                CommitSettingsWeatherCandidate(candidates[0]);
+                return;
+            }
+
+            WeatherCityStatusText.Text = "找到多个地点，请点击选择准确位置：";
+            var roundedStyle = FindResource("RoundedGlassButtonStyle") as Style;
+            foreach (var cand in candidates)
+            {
+                var captured = cand;
+                var btn = new Button
+                {
+                    Content = cand.FullLabel,
+                    Style = roundedStyle,
+                    Padding = new Thickness(9, 4, 9, 4),
+                    FontSize = 11,
+                    Margin = new Thickness(0, 0, 6, 5)
+                };
+                btn.SetResourceReference(Button.BackgroundProperty, "SettingsCloseBgBrush");
+                btn.SetResourceReference(Button.ForegroundProperty, "SettingsFgBrush");
+                btn.Click += (_, _) => CommitSettingsWeatherCandidate(captured);
+                WeatherCityCandidatesPanel.Children.Add(btn);
+            }
+            WeatherCityCandidatesPanel.Visibility = Visibility.Visible;
         }
         catch
         {
@@ -346,6 +363,22 @@ public partial class QuickSettingsWindow : Window
         {
             ApplyWeatherCityBtn.IsEnabled = true;
         }
+    }
+
+    private void CommitSettingsWeatherCandidate(WeatherLocationCandidate resolved)
+    {
+        WeatherCityCandidatesPanel.Children.Clear();
+        WeatherCityCandidatesPanel.Visibility = Visibility.Collapsed;
+        _current = _current with
+        {
+            WidgetWeatherCity = resolved.DisplayName,
+            WidgetWeatherLatitude = resolved.Latitude,
+            WidgetWeatherLongitude = resolved.Longitude
+        };
+        WeatherCityBox.Text = resolved.DisplayName;
+        WeatherCityStatusText.Text = $"已切换至：{resolved.FullLabel}";
+        WeatherCityStatusText.Visibility = Visibility.Visible;
+        _onUpdated(_current);
     }
 
     private void OnRestoreAndExitClick(object sender, RoutedEventArgs e)

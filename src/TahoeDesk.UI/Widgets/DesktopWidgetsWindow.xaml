@@ -447,6 +447,8 @@
                                FontSize="10.5"
                                Foreground="{DynamicResource WgSubtleBrush}"
                                Margin="2,3,0,0" />
+
+                    <StackPanel x:Name="WeatherCandidatesPanel" Visibility="Collapsed" Margin="0,5,0,0" />
                 </StackPanel>
 
                 <!-- Live Telemetry Pill Strip (Humidity / Wind / Precip / UV) -->
