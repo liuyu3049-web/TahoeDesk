@@ -76,6 +76,8 @@ public partial class QuickSettingsWindow : Window
         WidgetTodoCheck.IsChecked = settings.WidgetTodoEnabled;
         WidgetPomodoroCheck.IsChecked = settings.WidgetPomodoroEnabled;
         WidgetWeatherCheck.IsChecked = settings.WidgetWeatherEnabled;
+        WeatherCityBox.Text = settings.WidgetWeatherCity ?? string.Empty;
+        WeatherCityBoxPlaceholder.Visibility = string.IsNullOrEmpty(WeatherCityBox.Text) ? Visibility.Visible : Visibility.Collapsed;
         MacAppSwitcherCheck.IsChecked = settings.EnableMacAppSwitcher;
         SelectComboByTag(HotCornerTLCombo, settings.HotCornerTopLeft.ToString());
         SelectComboByTag(HotCornerTRCombo, settings.HotCornerTopRight.ToString());
@@ -102,6 +104,14 @@ public partial class QuickSettingsWindow : Window
     public void SyncExternalSettings(GlassSettings latest)
     {
         _current = latest;
+        string city = latest.WidgetWeatherCity ?? string.Empty;
+        if (!string.Equals(WeatherCityBox.Text, city, StringComparison.Ordinal))
+        {
+            _loading = true;
+            WeatherCityBox.Text = city;
+            WeatherCityBoxPlaceholder.Visibility = string.IsNullOrEmpty(city) ? Visibility.Visible : Visibility.Collapsed;
+            _loading = false;
+        }
     }
 
     private void ApplyWindowTheme(bool isDarkMode)
@@ -259,6 +269,83 @@ public partial class QuickSettingsWindow : Window
         TaskbarImportStatusText.Text = added > 0
             ? $"已新增导入 {added} 个任务栏固定应用"
             : (total > 0 ? $"任务栏 {total} 个固定应用已在程序坞中" : "未检测到 Windows 任务栏固定应用");
+    }
+
+    private static readonly System.Net.Http.HttpClient SettingsWeatherHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
+
+    private void OnWeatherCityBoxChanged(object sender, TextChangedEventArgs e)
+    {
+        WeatherCityBoxPlaceholder.Visibility = string.IsNullOrEmpty(WeatherCityBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnWeatherCityBoxKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Return)
+        {
+            e.Handled = true;
+            _ = ApplySettingsWeatherCityAsync(WeatherCityBox.Text);
+        }
+    }
+
+    private void OnApplyWeatherCityClick(object sender, RoutedEventArgs e)
+        => _ = ApplySettingsWeatherCityAsync(WeatherCityBox.Text);
+
+    private void OnAutoWeatherCityClick(object sender, RoutedEventArgs e)
+    {
+        WeatherCityBox.Text = string.Empty;
+        _ = ApplySettingsWeatherCityAsync(string.Empty);
+    }
+
+    private async System.Threading.Tasks.Task ApplySettingsWeatherCityAsync(string? rawQuery)
+    {
+        string query = (rawQuery ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(query))
+        {
+            _current = _current with
+            {
+                WidgetWeatherCity = string.Empty,
+                WidgetWeatherLatitude = null,
+                WidgetWeatherLongitude = null
+            };
+            WeatherCityStatusText.Text = "已恢复自动定位";
+            WeatherCityStatusText.Visibility = Visibility.Visible;
+            _onUpdated(_current);
+            return;
+        }
+
+        ApplyWeatherCityBtn.IsEnabled = false;
+        WeatherCityStatusText.Text = $"正在查询“{query}”…";
+        WeatherCityStatusText.Visibility = Visibility.Visible;
+        try
+        {
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var resolved = await WeatherLocationService.ResolveCityAsync(SettingsWeatherHttp, query, cts.Token);
+            if (resolved is null)
+            {
+                WeatherCityStatusText.Text = $"未找到“{query}”，请尝试城市全称或拼音";
+                return;
+            }
+
+            _current = _current with
+            {
+                WidgetWeatherCity = resolved.DisplayName,
+                WidgetWeatherLatitude = resolved.Latitude,
+                WidgetWeatherLongitude = resolved.Longitude
+            };
+            WeatherCityBox.Text = resolved.DisplayName;
+            WeatherCityStatusText.Text = string.IsNullOrWhiteSpace(resolved.Region)
+                ? $"已切换至：{resolved.DisplayName}"
+                : $"已切换至：{resolved.DisplayName}（{resolved.Region}）";
+            _onUpdated(_current);
+        }
+        catch
+        {
+            WeatherCityStatusText.Text = "网络查询失败，请检查网络连接后重试";
+        }
+        finally
+        {
+            ApplyWeatherCityBtn.IsEnabled = true;
+        }
     }
 
     private void OnRestoreAndExitClick(object sender, RoutedEventArgs e)

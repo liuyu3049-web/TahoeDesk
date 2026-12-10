@@ -408,7 +408,7 @@
                                       Checked="OnSettingChanged"
                                       Unchecked="OnSettingChanged" />
 
-                            <WrapPanel Margin="20,0,0,10">
+                            <WrapPanel Margin="20,0,0,6">
                                 <CheckBox x:Name="WidgetClockCheck" Content="时钟" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
                                 <CheckBox x:Name="WidgetSystemCheck" Content="性能监控" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
                                 <CheckBox x:Name="WidgetNotesCheck" Content="快捷便签" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
@@ -417,6 +417,28 @@
                                 <CheckBox x:Name="WidgetPomodoroCheck" Content="番茄钟" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
                                 <CheckBox x:Name="WidgetWeatherCheck" Content="天气" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
                             </WrapPanel>
+
+                            <DockPanel Margin="20,0,0,6" LastChildFill="True">
+                                <TextBlock DockPanel.Dock="Left" Text="天气位置" FontSize="12" Foreground="{DynamicResource SettingsSubtleBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0">
+                                    <Button x:Name="ApplyWeatherCityBtn" Content="应用" Style="{StaticResource RoundedGlassButtonStyle}" Padding="10,4" FontSize="11.5" Background="#E00A84FF" Foreground="White" Margin="0,0,6,0" Click="OnApplyWeatherCityClick" />
+                                    <Button Content="自动定位" Style="{StaticResource RoundedGlassButtonStyle}" Padding="9,4" FontSize="11.5" Background="{DynamicResource SettingsCloseBgBrush}" Foreground="{DynamicResource SettingsFgBrush}" Click="OnAutoWeatherCityClick" />
+                                </StackPanel>
+                                <Border CornerRadius="8" Background="{DynamicResource SettingsCloseBgBrush}" Padding="8,4">
+                                    <Grid>
+                                        <TextBlock x:Name="WeatherCityBoxPlaceholder" Text="留空自动定位（如：上海、成都、Tokyo）" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Opacity="0.7" VerticalAlignment="Center" IsHitTestVisible="False" />
+                                        <TextBox x:Name="WeatherCityBox"
+                                                 Background="Transparent"
+                                                 BorderThickness="0"
+                                                 FontSize="12"
+                                                 Foreground="{DynamicResource SettingsFgBrush}"
+                                                 CaretBrush="{DynamicResource SettingsFgBrush}"
+                                                 TextChanged="OnWeatherCityBoxChanged"
+                                                 KeyDown="OnWeatherCityBoxKeyDown" />
+                                    </Grid>
+                                </Border>
+                            </DockPanel>
+                            <TextBlock x:Name="WeatherCityStatusText" Margin="20,0,0,10" FontSize="11" Foreground="{DynamicResource SettingsSubtleBrush}" Visibility="Collapsed" />
 
                             <CheckBox x:Name="MacAppSwitcherCheck"
                                       Content="macOS 应用切换器（Alt+Tab，Q 关闭 / H 隐藏）"

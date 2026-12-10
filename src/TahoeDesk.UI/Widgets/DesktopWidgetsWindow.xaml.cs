@@ -73,6 +73,9 @@ public partial class DesktopWidgetsWindow : Window
     private int _lastCpuPct = -1;
     private int _lastRamPct = -1;
     private int _lastDiskPct = -1;
+    private string _lastAppliedWeatherCity = string.Empty;
+    private double? _lastAppliedWeatherLat;
+    private double? _lastAppliedWeatherLon;
 
     public DesktopWidgetsWindow(MonitorContext monitor, DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
@@ -153,8 +156,15 @@ public partial class DesktopWidgetsWindow : Window
 
     public void ApplySettings(MonitorContext monitor, GlassSettings settings, bool isDarkMode)
     {
+        bool weatherLocationChanged = !string.Equals(_lastAppliedWeatherCity, settings.WidgetWeatherCity ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+            || _lastAppliedWeatherLat != settings.WidgetWeatherLatitude
+            || _lastAppliedWeatherLon != settings.WidgetWeatherLongitude;
+
         _monitor = monitor;
         _settings = settings;
+        _lastAppliedWeatherCity = settings.WidgetWeatherCity ?? string.Empty;
+        _lastAppliedWeatherLat = settings.WidgetWeatherLatitude;
+        _lastAppliedWeatherLon = settings.WidgetWeatherLongitude;
 
         ClockCard.Visibility = settings.WidgetClockEnabled ? Visibility.Visible : Visibility.Collapsed;
         SystemCard.Visibility = settings.WidgetSystemMonitorEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -196,7 +206,7 @@ public partial class DesktopWidgetsWindow : Window
 
             if (settings.WidgetWeatherEnabled)
             {
-                _ = RefreshWeatherAsync();
+                _ = RefreshWeatherAsync(force: weatherLocationChanged);
             }
         }
 
@@ -613,32 +623,181 @@ public partial class DesktopWidgetsWindow : Window
         PomoTimeText.Text = $"{m:00}:{s:00}";
     }
 
-    private async Task RefreshWeatherAsync()
+    private void OnWeatherLocationToggleClick(object sender, RoutedEventArgs e)
+    {
+        bool opening = WeatherLocationPanel.Visibility != Visibility.Visible;
+        WeatherLocationPanel.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+        WeatherLocationChevron.Text = opening ? "▴" : "▾";
+        WeatherPickerHintText.Visibility = Visibility.Collapsed;
+        if (opening)
+        {
+            WeatherCityInputBox.Text = _settings.WidgetWeatherCity ?? string.Empty;
+            WeatherCityPlaceholder.Visibility = string.IsNullOrEmpty(WeatherCityInputBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            WeatherCityInputBox.Focus();
+            WeatherCityInputBox.SelectAll();
+        }
+    }
+
+    private void OnWeatherCityInputChanged(object sender, TextChangedEventArgs e)
+    {
+        WeatherCityPlaceholder.Visibility = string.IsNullOrEmpty(WeatherCityInputBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnWeatherCityInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Return)
+        {
+            e.Handled = true;
+            _ = ApplyWeatherCityQueryAsync(WeatherCityInputBox.Text);
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            WeatherLocationPanel.Visibility = Visibility.Collapsed;
+            WeatherLocationChevron.Text = "▾";
+        }
+    }
+
+    private void OnWeatherCityApplyClick(object sender, RoutedEventArgs e)
+        => _ = ApplyWeatherCityQueryAsync(WeatherCityInputBox.Text);
+
+    private void OnWeatherCityAutoClick(object sender, RoutedEventArgs e)
+        => _ = ApplyWeatherCityQueryAsync(string.Empty);
+
+    private void OnWeatherQuickCityClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string city)
+        {
+            WeatherCityInputBox.Text = city;
+            _ = ApplyWeatherCityQueryAsync(city);
+        }
+    }
+
+    private async Task ApplyWeatherCityQueryAsync(string? rawQuery)
+    {
+        string query = (rawQuery ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(query))
+        {
+            WeatherPickerHintText.Visibility = Visibility.Collapsed;
+            WeatherLocationPanel.Visibility = Visibility.Collapsed;
+            WeatherLocationChevron.Text = "▾";
+            WeatherDescText.Text = "自动定位中…";
+
+            _settings = _settings with
+            {
+                WidgetWeatherCity = string.Empty,
+                WidgetWeatherLatitude = null,
+                WidgetWeatherLongitude = null
+            };
+            _lastAppliedWeatherCity = string.Empty;
+            _lastAppliedWeatherLat = null;
+            _lastAppliedWeatherLon = null;
+            SettingsUpdated?.Invoke(_settings);
+            await RefreshWeatherAsync(force: true);
+            return;
+        }
+
+        WeatherPickerHintText.Text = $"正在搜索“{query}”…";
+        WeatherPickerHintText.Visibility = Visibility.Visible;
+        WeatherCityApplyBtn.IsEnabled = false;
+        try
+        {
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var resolved = await WeatherLocationService.ResolveCityAsync(WeatherHttp, query, cts.Token);
+            if (resolved is null)
+            {
+                WeatherPickerHintText.Text = $"未找到“{query}”，请尝试城市全称或拼音";
+                WeatherPickerHintText.Visibility = Visibility.Visible;
+                return;
+            }
+
+            WeatherPickerHintText.Visibility = Visibility.Collapsed;
+            WeatherLocationPanel.Visibility = Visibility.Collapsed;
+            WeatherLocationChevron.Text = "▾";
+            WeatherCityText.Text = resolved.DisplayName;
+            WeatherDescText.Text = "获取天气中…";
+
+            _settings = _settings with
+            {
+                WidgetWeatherCity = resolved.DisplayName,
+                WidgetWeatherLatitude = resolved.Latitude,
+                WidgetWeatherLongitude = resolved.Longitude
+            };
+            _lastAppliedWeatherCity = resolved.DisplayName;
+            _lastAppliedWeatherLat = resolved.Latitude;
+            _lastAppliedWeatherLon = resolved.Longitude;
+            SettingsUpdated?.Invoke(_settings);
+            await RefreshWeatherAsync(force: true);
+        }
+        catch
+        {
+            WeatherPickerHintText.Text = "网络定位失败，请检查网络连接后重试";
+            WeatherPickerHintText.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            WeatherCityApplyBtn.IsEnabled = true;
+        }
+    }
+
+    private async Task RefreshWeatherAsync(bool force = false)
     {
         if (!_settings.WidgetWeatherEnabled) return;
-        if ((DateTimeOffset.UtcNow - _lastWeatherFetchUtc) < TimeSpan.FromMinutes(30)) return;
+        if (!force && (DateTimeOffset.UtcNow - _lastWeatherFetchUtc) < TimeSpan.FromMinutes(30)) return;
         _lastWeatherFetchUtc = DateTimeOffset.UtcNow;
+
+        string configuredCity = (_settings.WidgetWeatherCity ?? string.Empty).Trim();
+        double? configuredLat = _settings.WidgetWeatherLatitude;
+        double? configuredLon = _settings.WidgetWeatherLongitude;
 
         try
         {
             double lat = 39.9042, lon = 116.4074;
             string city = "北京";
-            using var geoCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(3));
-            try
+
+            if (!string.IsNullOrEmpty(configuredCity))
             {
-                string geoJson = await WeatherHttp.GetStringAsync("http://ip-api.com/json/?lang=zh-CN&fields=lat,lon,city", geoCts.Token).ConfigureAwait(false);
-                using var gdoc = JsonDocument.Parse(geoJson);
-                if (gdoc.RootElement.TryGetProperty("lat", out var la) && gdoc.RootElement.TryGetProperty("lon", out var lo))
+                if (configuredLat.HasValue && configuredLon.HasValue)
                 {
-                    lat = la.GetDouble();
-                    lon = lo.GetDouble();
+                    city = configuredCity;
+                    lat = configuredLat.Value;
+                    lon = configuredLon.Value;
                 }
-                if (gdoc.RootElement.TryGetProperty("city", out var ct) && !string.IsNullOrWhiteSpace(ct.GetString()))
+                else
                 {
-                    city = ct.GetString()!;
+                    using var geoCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(4));
+                    var resolved = await WeatherLocationService.ResolveCityAsync(WeatherHttp, configuredCity, geoCts.Token).ConfigureAwait(false);
+                    if (resolved is not null)
+                    {
+                        city = resolved.DisplayName;
+                        lat = resolved.Latitude;
+                        lon = resolved.Longitude;
+                    }
+                    else
+                    {
+                        city = configuredCity;
+                    }
                 }
             }
-            catch { }
+            else
+            {
+                using var geoCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try
+                {
+                    string geoJson = await WeatherHttp.GetStringAsync("http://ip-api.com/json/?lang=zh-CN&fields=lat,lon,city", geoCts.Token).ConfigureAwait(false);
+                    using var gdoc = JsonDocument.Parse(geoJson);
+                    if (gdoc.RootElement.TryGetProperty("lat", out var la) && gdoc.RootElement.TryGetProperty("lon", out var lo))
+                    {
+                        lat = la.GetDouble();
+                        lon = lo.GetDouble();
+                    }
+                    if (gdoc.RootElement.TryGetProperty("city", out var ct) && !string.IsNullOrWhiteSpace(ct.GetString()))
+                    {
+                        city = ct.GetString()!;
+                    }
+                }
+                catch { }
+            }
 
             using var weatherCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
             string url = $"https://api.open-meteo.com/v1/forecast?latitude={lat:0.####}&longitude={lon:0.####}&current=temperature_2m,weather_code&timezone=auto";

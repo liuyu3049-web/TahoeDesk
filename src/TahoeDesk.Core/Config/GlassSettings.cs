@@ -78,6 +78,9 @@ public sealed record GlassSettings
     public bool WidgetTodoEnabled { get; init; } = false;
     public bool WidgetPomodoroEnabled { get; init; } = false;
     public bool WidgetWeatherEnabled { get; init; } = false;
+    public string WidgetWeatherCity { get; init; } = string.Empty;
+    public double? WidgetWeatherLatitude { get; init; }
+    public double? WidgetWeatherLongitude { get; init; }
     public string DesktopNotesText { get; init; } = string.Empty;
     public double WidgetLeftRatio { get; init; } = 0.025;
     public double WidgetTopRatio { get; init; } = 0.06;

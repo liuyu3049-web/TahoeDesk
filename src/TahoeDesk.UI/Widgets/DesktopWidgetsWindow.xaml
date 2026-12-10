@@ -340,23 +340,97 @@
             </StackPanel>
         </Grid>
 
-        <!-- Widget 7: Minimalist Weather Card -->
-        <Grid x:Name="WeatherCard" Height="112" Visibility="Collapsed" Cursor="SizeAll" MouseLeftButtonDown="OnWidgetDragStart">
+        <!-- Widget 7: Minimalist Weather Card with Interactive City Picker -->
+        <Grid x:Name="WeatherCard" MinHeight="112" Visibility="Collapsed">
             <Border x:Name="WeatherShell" Margin="8" CornerRadius="20" BorderThickness="1">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.26" Color="#000000" />
                 </Border.Effect>
             </Border>
-            <DockPanel Margin="22,18,22,18" LastChildFill="True">
-                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right">
-                    <TextBlock x:Name="WeatherEmojiText" Text="☀" FontSize="28" HorizontalAlignment="Right" />
-                    <TextBlock x:Name="WeatherDescText" Text="获取天气中…" FontSize="11.5" Foreground="{DynamicResource WgSubtleBrush}" HorizontalAlignment="Right" Margin="0,2,0,0" />
+            <StackPanel Margin="22,16,22,16">
+                <DockPanel LastChildFill="True" Cursor="SizeAll" MouseLeftButtonDown="OnWidgetDragStart">
+                    <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <TextBlock x:Name="WeatherEmojiText" Text="☀" FontSize="28" HorizontalAlignment="Right" />
+                        <TextBlock x:Name="WeatherDescText" Text="获取天气中…" FontSize="11.5" Foreground="{DynamicResource WgSubtleBrush}" HorizontalAlignment="Right" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center">
+                        <Button x:Name="WeatherLocationBtn"
+                                Style="{StaticResource RoundedGlassButtonStyle}"
+                                Background="{DynamicResource WgInnerPillBrush}"
+                                Foreground="{DynamicResource WgFgBrush}"
+                                Padding="8,2.5"
+                                HorizontalAlignment="Left"
+                                ToolTip="点击切换天气城市"
+                                Click="OnWeatherLocationToggleClick">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="📍" FontSize="10.5" Margin="0,0,4,0" VerticalAlignment="Center" />
+                                <TextBlock x:Name="WeatherCityText" Text="本地天气" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock x:Name="WeatherLocationChevron" Text="▾" FontSize="10" Margin="4,0,0,0" Opacity="0.78" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <TextBlock x:Name="WeatherTempText" Text="--°" FontSize="36" FontWeight="SemiBold" FontFamily="SF Pro Display, Segoe UI Variable Display, Segoe UI" Foreground="{DynamicResource WgFgBrush}" Margin="0,-2,0,0" Typography.NumeralAlignment="Tabular" />
+                    </StackPanel>
+                </DockPanel>
+
+                <!-- Inline City Picker Drawer -->
+                <StackPanel x:Name="WeatherLocationPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                    <DockPanel LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0">
+                            <Button x:Name="WeatherCityApplyBtn"
+                                    Content="确定"
+                                    Style="{StaticResource RoundedGlassButtonStyle}"
+                                    Padding="9,4"
+                                    FontSize="11"
+                                    FontWeight="SemiBold"
+                                    Background="#E00A84FF"
+                                    Foreground="White"
+                                    Margin="0,0,4,0"
+                                    Click="OnWeatherCityApplyClick" />
+                            <Button Content="自动"
+                                    Style="{StaticResource RoundedGlassButtonStyle}"
+                                    Padding="8,4"
+                                    FontSize="11"
+                                    Background="{DynamicResource WgInnerPillBrush}"
+                                    Foreground="{DynamicResource WgFgBrush}"
+                                    ToolTip="根据当前网络自动定位"
+                                    Click="OnWeatherCityAutoClick" />
+                        </StackPanel>
+                        <Border CornerRadius="8" Background="{DynamicResource WgInnerPillBrush}" Padding="8,4">
+                            <Grid>
+                                <TextBlock x:Name="WeatherCityPlaceholder"
+                                           Text="输入城市名按回车…"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource WgPlaceholderBrush}"
+                                           VerticalAlignment="Center"
+                                           IsHitTestVisible="False" />
+                                <TextBox x:Name="WeatherCityInputBox"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         FontSize="11.5"
+                                         Foreground="{DynamicResource WgFgBrush}"
+                                         CaretBrush="{DynamicResource WgFgBrush}"
+                                         TextChanged="OnWeatherCityInputChanged"
+                                         KeyDown="OnWeatherCityInputKeyDown" />
+                            </Grid>
+                        </Border>
+                    </DockPanel>
+
+                    <WrapPanel Margin="0,7,0,0">
+                        <Button Content="北京" Tag="北京" Style="{StaticResource RoundedGlassButtonStyle}" Padding="7,3" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Margin="0,0,5,4" Click="OnWeatherQuickCityClick" />
+                        <Button Content="上海" Tag="上海" Style="{StaticResource RoundedGlassButtonStyle}" Padding="7,3" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Margin="0,0,5,4" Click="OnWeatherQuickCityClick" />
+                        <Button Content="广州" Tag="广州" Style="{StaticResource RoundedGlassButtonStyle}" Padding="7,3" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Margin="0,0,5,4" Click="OnWeatherQuickCityClick" />
+                        <Button Content="深圳" Tag="深圳" Style="{StaticResource RoundedGlassButtonStyle}" Padding="7,3" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Margin="0,0,5,4" Click="OnWeatherQuickCityClick" />
+                        <Button Content="杭州" Tag="杭州" Style="{StaticResource RoundedGlassButtonStyle}" Padding="7,3" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Margin="0,0,5,4" Click="OnWeatherQuickCityClick" />
+                        <Button Content="成都" Tag="成都" Style="{StaticResource RoundedGlassButtonStyle}" Padding="7,3" FontSize="10.5" Background="{DynamicResource WgInnerPillBrush}" Foreground="{DynamicResource WgFgBrush}" Margin="0,0,0,4" Click="OnWeatherQuickCityClick" />
+                    </WrapPanel>
+
+                    <TextBlock x:Name="WeatherPickerHintText"
+                               Visibility="Collapsed"
+                               FontSize="10.5"
+                               Foreground="{DynamicResource WgSubtleBrush}"
+                               Margin="2,3,0,0" />
                 </StackPanel>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="WeatherCityText" Text="本地天气" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource WgSubtleBrush}" />
-                    <TextBlock x:Name="WeatherTempText" Text="--°" FontSize="36" FontWeight="SemiBold" FontFamily="SF Pro Display, Segoe UI Variable Display, Segoe UI" Foreground="{DynamicResource WgFgBrush}" Margin="0,-4,0,0" Typography.NumeralAlignment="Tabular" />
-                </StackPanel>
-            </DockPanel>
+            </StackPanel>
         </Grid>
     </StackPanel>
 </Window>
