@@ -15,7 +15,7 @@ namespace TahoeDesk.Core.Diagnostics;
 /// </summary>
 public static class DiagnosticsReportBuilder
 {
-    public const string AppVersion = "1.2.4";
+    public const string AppVersion = "1.2.5";
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 

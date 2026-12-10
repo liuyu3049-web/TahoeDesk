@@ -199,4 +199,53 @@ public sealed class WeatherLocationServiceTests
         Assert.Equal("今天", snap.Daily[0].DayLabel);
         Assert.Equal("明天", snap.Daily[1].DayLabel);
     }
+
+    [Fact]
+    public void WeatherForecastParser_UsesCmaGrapesDualModelInChinaAndBlendsUvAndPrecip()
+    {
+        Assert.Contains("models=cma_grapes_global,best_match", WeatherForecastParser.BuildOpenMeteoUrl(33.17, 115.62));
+        Assert.DoesNotContain("cma_grapes_global", WeatherForecastParser.BuildOpenMeteoUrl(51.5074, -0.1278));
+
+        const string dualPayload = """
+        {
+          "current": {
+            "time": "2026-12-10T12:00",
+            "temperature_2m": 6.0,
+            "apparent_temperature": 1.9,
+            "relative_humidity_2m": 46,
+            "weather_code": 0,
+            "wind_speed_10m": 9.7,
+            "wind_direction_10m": 228,
+            "is_day": 1
+          },
+          "hourly": {
+            "time": ["2026-12-10T12:00","2026-12-10T13:00"],
+            "temperature_2m_cma_grapes_global": [6.0, 7.1],
+            "temperature_2m_best_match": [6.6, 7.6],
+            "weather_code_cma_grapes_global": [0, 1],
+            "precipitation_probability_cma_grapes_global": [null, null],
+            "precipitation_probability_best_match": [15, 25]
+          },
+          "daily": {
+            "time": ["2026-12-10","2026-12-11"],
+            "weather_code_cma_grapes_global": [1, 3],
+            "temperature_2m_max_cma_grapes_global": [7.6, 7.4],
+            "temperature_2m_min_cma_grapes_global": [-0.4, 0.8],
+            "temperature_2m_min_best_match": [-3.5, -0.9],
+            "sunset_cma_grapes_global": ["2026-12-10T17:10","2026-12-11T17:10"],
+            "uv_index_max_cma_grapes_global": [null, null],
+            "uv_index_max_best_match": [3.4, 2.7]
+          }
+        }
+        """;
+
+        var snap = WeatherForecastParser.Parse("太和县", dualPayload);
+        Assert.NotNull(snap);
+        Assert.Equal(6, snap!.CurrentTempC);
+        Assert.Equal(0, snap.TodayMinC);   // -0.4 rounds to 0 (CMA GRAPES, not -3.5 best_match!)
+        Assert.Equal(8, snap.TodayMaxC);   // 7.6 rounds to 8
+        Assert.Equal(15, snap.PrecipProbabilityPercent); // Blended from best_match because CMA was null!
+        Assert.Equal(3.4, snap.UvIndexMax);              // Blended from best_match because CMA was null!
+        Assert.Equal("17:10", snap.SunsetTime);
+    }
 }

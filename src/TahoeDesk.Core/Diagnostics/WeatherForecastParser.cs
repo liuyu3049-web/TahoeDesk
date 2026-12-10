@@ -44,12 +44,24 @@ public sealed record WeatherForecastSnapshot(
 /// </summary>
 public static class WeatherForecastParser
 {
-    public static string BuildOpenMeteoUrl(double lat, double lon) =>
-        $"https://api.open-meteo.com/v1/forecast?latitude={lat.ToString("0.####", CultureInfo.InvariantCulture)}&longitude={lon.ToString("0.####", CultureInfo.InvariantCulture)}" +
-        "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,is_day" +
-        "&hourly=temperature_2m,weather_code,precipitation_probability" +
-        "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunset,uv_index_max" +
-        "&forecast_days=4&timezone=auto";
+    public static bool IsChinaCoordinate(double lat, double lon)
+        => lat is >= 17.5 and <= 54.5 && lon is >= 73.0 and <= 135.5;
+
+    public static string BuildOpenMeteoUrl(double lat, double lon)
+    {
+        string baseUrl =
+            $"https://api.open-meteo.com/v1/forecast?latitude={lat.ToString("0.####", CultureInfo.InvariantCulture)}&longitude={lon.ToString("0.####", CultureInfo.InvariantCulture)}" +
+            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,is_day" +
+            "&hourly=temperature_2m,weather_code,precipitation_probability" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunset,uv_index_max" +
+            "&forecast_days=4&timezone=auto";
+
+        // For coordinates in China, blend China Meteorological Administration's CMA GRAPES model
+        // (far closer to official China Weather / NMC temperatures) with best_match for precip probability & UV!
+        return IsChinaCoordinate(lat, lon)
+            ? baseUrl + "&models=cma_grapes_global,best_match"
+            : baseUrl;
+    }
 
     public static WeatherForecastSnapshot? Parse(string cityName, string json)
     {
@@ -81,11 +93,11 @@ public static class WeatherForecastParser
             if (root.TryGetProperty("daily", out var daily))
             {
                 var dTimes = ReadStringArray(daily, "time");
-                var dMax = ReadDoubleArray(daily, "temperature_2m_max");
-                var dMin = ReadDoubleArray(daily, "temperature_2m_min");
-                var dCodes = ReadIntArray(daily, "weather_code");
-                var dUv = ReadDoubleArray(daily, "uv_index_max");
-                var dSunset = ReadStringArray(daily, "sunset");
+                var dMax = ReadPreferredDoubleArray(daily, "temperature_2m_max_cma_grapes_global", "temperature_2m_max", "temperature_2m_max_best_match");
+                var dMin = ReadPreferredDoubleArray(daily, "temperature_2m_min_cma_grapes_global", "temperature_2m_min", "temperature_2m_min_best_match");
+                var dCodes = ReadPreferredIntArray(daily, "weather_code_cma_grapes_global", "weather_code", "weather_code_best_match");
+                var dUv = ReadPreferredDoubleArray(daily, "uv_index_max_cma_grapes_global", "uv_index_max", "uv_index_max_best_match");
+                var dSunset = ReadPreferredStringArray(daily, "sunset_cma_grapes_global", "sunset", "sunset_best_match");
 
                 if (dMin.Count > 0) todayMin = (int)Math.Round(dMin[0]);
                 if (dMax.Count > 0) todayMax = (int)Math.Round(dMax[0]);
@@ -116,9 +128,9 @@ public static class WeatherForecastParser
             if (root.TryGetProperty("hourly", out var hourly))
             {
                 var hTimes = ReadStringArray(hourly, "time");
-                var hTemps = ReadDoubleArray(hourly, "temperature_2m");
-                var hCodes = ReadIntArray(hourly, "weather_code");
-                var hPrecips = ReadIntArray(hourly, "precipitation_probability");
+                var hTemps = ReadPreferredDoubleArray(hourly, "temperature_2m_cma_grapes_global", "temperature_2m", "temperature_2m_best_match");
+                var hCodes = ReadPreferredIntArray(hourly, "weather_code_cma_grapes_global", "weather_code", "weather_code_best_match");
+                var hPrecips = ReadPreferredIntArray(hourly, "precipitation_probability_cma_grapes_global", "precipitation_probability", "precipitation_probability_best_match");
 
                 int startIdx = FindCurrentHourIndex(hTimes, currentIsoTime);
                 if (startIdx >= 0 && startIdx < hPrecips.Count)
@@ -258,6 +270,64 @@ public static class WeatherForecastParser
 
     private static int GetInt(JsonElement el, string prop, int fallback)
         => el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
+
+    private static List<string> ReadPreferredStringArray(JsonElement parent, params string[] props)
+    {
+        foreach (string p in props)
+        {
+            var list = ReadStringArray(parent, p);
+            if (list.Count > 0 && list.Exists(s => !string.IsNullOrEmpty(s))) return list;
+        }
+        return [];
+    }
+
+    private static List<double> ReadPreferredDoubleArray(JsonElement parent, params string[] props)
+    {
+        foreach (string p in props)
+        {
+            if (!parent.TryGetProperty(p, out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
+            bool hasNumber = false;
+            var list = new List<double>();
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Number)
+                {
+                    hasNumber = true;
+                    list.Add(item.GetDouble());
+                }
+                else
+                {
+                    list.Add(0);
+                }
+            }
+            if (hasNumber) return list;
+        }
+        return [];
+    }
+
+    private static List<int> ReadPreferredIntArray(JsonElement parent, params string[] props)
+    {
+        foreach (string p in props)
+        {
+            if (!parent.TryGetProperty(p, out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
+            bool hasNumber = false;
+            var list = new List<int>();
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Number)
+                {
+                    hasNumber = true;
+                    list.Add(item.GetInt32());
+                }
+                else
+                {
+                    list.Add(0);
+                }
+            }
+            if (hasNumber) return list;
+        }
+        return [];
+    }
 
     private static List<string> ReadStringArray(JsonElement parent, string prop)
     {
