@@ -43,7 +43,7 @@ public partial class DesktopWidgetsWindow : Window
         public bool Done { get; set; }
     }
 
-    private static readonly HttpClient WeatherHttp = new() { Timeout = TimeSpan.FromSeconds(6) };
+    private static readonly HttpClient WeatherHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     private readonly LiveSystemMetricsProvider _metricsProvider = new();
     private readonly MediaSessionService _mediaService = new();
@@ -714,7 +714,7 @@ public partial class DesktopWidgetsWindow : Window
         WeatherCityApplyBtn.IsEnabled = false;
         try
         {
-            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(8));
             var candidates = await WeatherLocationService.SearchCitiesAsync(WeatherHttp, query, cts.Token);
             if (candidates.Count == 0)
             {

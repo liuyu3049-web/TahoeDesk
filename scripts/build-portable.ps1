@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 param(
-    [string]$Version = "1.2.3",
+    [string]$Version = "1.2.4",
     [switch]$SelfContained
 )
 

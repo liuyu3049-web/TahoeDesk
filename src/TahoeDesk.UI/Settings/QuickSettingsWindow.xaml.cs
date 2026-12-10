@@ -271,7 +271,7 @@ public partial class QuickSettingsWindow : Window
             : (total > 0 ? $"任务栏 {total} 个固定应用已在程序坞中" : "未检测到 Windows 任务栏固定应用");
     }
 
-    private static readonly System.Net.Http.HttpClient SettingsWeatherHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly System.Net.Http.HttpClient SettingsWeatherHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     private void OnWeatherCityBoxChanged(object sender, TextChangedEventArgs e)
     {
@@ -321,7 +321,7 @@ public partial class QuickSettingsWindow : Window
         WeatherCityStatusText.Visibility = Visibility.Visible;
         try
         {
-            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(8));
             var candidates = await WeatherLocationService.SearchCitiesAsync(SettingsWeatherHttp, query, cts.Token);
             if (candidates.Count == 0)
             {

@@ -92,6 +92,45 @@ public sealed class WeatherLocationServiceTests
     }
 
     [Fact]
+    public void SearchOfflineChinaRegions_ResolvesTaiheCountyAndAmbiguousDistrictsOffline()
+    {
+        // Exact county match -> single accurate Anhui Fuyang Taihe County (0 network calls!)
+        var taiheCounty = WeatherLocationService.SearchOfflineChinaRegions("太和县");
+        Assert.Single(taiheCounty);
+        Assert.Equal("太和县", taiheCounty[0].DisplayName);
+        Assert.Equal("安徽省 阜阳市", taiheCounty[0].Region);
+        Assert.InRange(taiheCounty[0].Latitude, 33.0, 33.4);
+        Assert.InRange(taiheCounty[0].Longitude, 115.4, 115.8);
+
+        // Short stem "太和" -> returns both Anhui 太和县 and Liaoning 太和区 so user can pick!
+        var taiheStem = WeatherLocationService.SearchOfflineChinaRegions("太和");
+        Assert.True(taiheStem.Count >= 2);
+        Assert.Contains(taiheStem, c => c.DisplayName == "太和县" && c.Region == "安徽省 阜阳市");
+        Assert.Contains(taiheStem, c => c.DisplayName == "太和区" && c.Region == "辽宁省 锦州市");
+
+        // Prefecture city stem "阜阳" -> returns Anhui Fuyang City (NOT Jiangsu Yancheng!)
+        var fuyang = WeatherLocationService.SearchOfflineChinaRegions("阜阳");
+        Assert.NotEmpty(fuyang);
+        Assert.Equal("阜阳市", fuyang[0].DisplayName);
+        Assert.Equal("安徽省", fuyang[0].Region);
+
+        // Composite province + county query "安徽太和" / "安徽 太和县"
+        var composite1 = WeatherLocationService.SearchOfflineChinaRegions("安徽太和");
+        Assert.Single(composite1);
+        Assert.Equal("太和县", composite1[0].DisplayName);
+
+        var composite2 = WeatherLocationService.SearchOfflineChinaRegions("安徽 太和县");
+        Assert.Single(composite2);
+        Assert.Equal("太和县", composite2[0].DisplayName);
+
+        // Ambiguous district "朝阳区" -> returns both Beijing and Changchun candidates
+        var chaoyang = WeatherLocationService.SearchOfflineChinaRegions("朝阳区");
+        Assert.True(chaoyang.Count >= 2);
+        Assert.Contains(chaoyang, c => c.Region == "北京市");
+        Assert.Contains(chaoyang, c => c.Region == "吉林省 长春市");
+    }
+
+    [Fact]
     public void GlassSettings_PreservesCustomWeatherLocationFields()
     {
         var s = GlassSettings.Default with

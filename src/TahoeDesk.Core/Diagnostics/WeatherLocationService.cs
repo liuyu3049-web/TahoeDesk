@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,13 +22,15 @@ public sealed record WeatherLocationCandidate(string DisplayName, double Latitud
 /// <summary>
 /// Resolves user-entered city/county/district names (Chinese or English) to accurate geographic coordinates.
 /// Priority:
-/// 1) Instant built-in table for unambiguous major cities (0ms).
-/// 2) OpenStreetMap Nominatim (accurate coverage of all Chinese counties/districts like "太和县 · 安徽省 阜阳市").
-/// 3) Open-Meteo Geocoding API fallback (returns full province/city candidates so ambiguous names are never guessed blindly).
+/// 1) Instant built-in table for unambiguous major Chinese &amp; international cities (0 ms, offline).
+/// 2) Embedded China 3,133-entry province/prefecture/county/district gazetteer (0 ms, 100% offline, zero network dependency!).
+/// 3) Online global fallback with INDEPENDENT per-provider timeouts: Open-Meteo (China-accessible) first, then Nominatim.
 /// </summary>
 public static class WeatherLocationService
 {
-    private const string NominatimUserAgent = "TahoeDesk/1.2.3 (https://github.com/liuyu3049-web/TahoeDesk)";
+    private const string NominatimUserAgent = "TahoeDesk/1.2.4 (https://github.com/liuyu3049-web/TahoeDesk)";
+
+    private static readonly Lazy<IReadOnlyList<WeatherLocationCandidate>> OfflineChinaRegions = new(LoadEmbeddedChinaRegions);
 
     private static readonly Dictionary<string, WeatherLocationCandidate> BuiltInCities = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -117,6 +122,116 @@ public static class WeatherLocationService
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Searches the embedded offline China province/city/county gazetteer (3,133 entries, 0 ms, zero network).
+    /// Supports exact names ("太和县"), short names ("太和" -> returns all matching counties/districts with province),
+    /// and composite province+county queries ("安徽太和", "安徽 太和县", "阜阳太和").
+    /// </summary>
+    public static IReadOnlyList<WeatherLocationCandidate> SearchOfflineChinaRegions(string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return [];
+        string normalized = NormalizeCityQuery(query);
+        var entries = OfflineChinaRegions.Value;
+        if (entries.Count == 0) return [];
+
+        // 1. Exact DisplayName match (e.g. "太和县", "朝阳区", "昆山市", "阜阳市")
+        var exact = new List<WeatherLocationCandidate>();
+        foreach (var e in entries)
+        {
+            if (string.Equals(e.DisplayName, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                exact.Add(e);
+            }
+        }
+        if (exact.Count > 0) return DeduplicateCandidates(exact, maxCount: 6);
+
+        // 2. Suffix-normalized exact match (e.g. "太和" -> "太和县" + "太和区", "阜阳" -> "阜阳市", "昆山" -> "昆山市")
+        string qStem = StripAdminSuffix(normalized);
+        var stemMatches = new List<WeatherLocationCandidate>();
+        if (qStem.Length >= 2)
+        {
+            foreach (var e in entries)
+            {
+                if (string.Equals(StripAdminSuffix(e.DisplayName), qStem, StringComparison.OrdinalIgnoreCase))
+                {
+                    stemMatches.Add(e);
+                }
+            }
+        }
+        if (stemMatches.Count > 0)
+        {
+            // Prefer prefecture cities ("市") before counties/districts when user typed a short stem like "阜阳"
+            stemMatches.Sort((a, b) => GetAdminRank(a.DisplayName).CompareTo(GetAdminRank(b.DisplayName)));
+            return DeduplicateCandidates(stemMatches, maxCount: 6);
+        }
+
+        // 3. Multi-token or composite province/city + county match (e.g. "安徽 太和县", "安徽太和", "阜阳太和")
+        var composite = new List<WeatherLocationCandidate>();
+        var tokens = normalized.Split([' ', ',', '，', '·', '/', '-'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length >= 2)
+        {
+            foreach (var e in entries)
+            {
+                string haystack = $"{e.Region} {e.DisplayName}";
+                bool allHit = true;
+                foreach (string tok in tokens)
+                {
+                    string tokStem = StripAdminSuffix(tok);
+                    if (!haystack.Contains(tok, StringComparison.OrdinalIgnoreCase)
+                        && (tokStem.Length < 2 || !haystack.Contains(tokStem, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        allHit = false;
+                        break;
+                    }
+                }
+                if (allHit) composite.Add(e);
+            }
+            if (composite.Count > 0) return DeduplicateCandidates(composite, maxCount: 6);
+        }
+        else if (normalized.Length >= 4)
+        {
+            // Continuous Chinese composite like "安徽太和县" or "阜阳太和"
+            foreach (var e in entries)
+            {
+                string compactRegion = (e.Region ?? string.Empty).Replace(" ", string.Empty);
+                string nameStem = StripAdminSuffix(e.DisplayName);
+                if (nameStem.Length >= 2 && normalized.EndsWith(e.DisplayName, StringComparison.OrdinalIgnoreCase)
+                    || (nameStem.Length >= 2 && normalized.EndsWith(nameStem, StringComparison.OrdinalIgnoreCase)))
+                {
+                    string prefix = normalized.EndsWith(e.DisplayName, StringComparison.OrdinalIgnoreCase)
+                        ? normalized[..^e.DisplayName.Length]
+                        : normalized[..^nameStem.Length];
+                    string prefixStem = StripAdminSuffix(prefix);
+                    if (prefixStem.Length >= 2 && compactRegion.Contains(prefixStem, StringComparison.OrdinalIgnoreCase))
+                    {
+                        composite.Add(e);
+                    }
+                }
+            }
+            if (composite.Count > 0) return DeduplicateCandidates(composite, maxCount: 6);
+        }
+
+        // 4. Prefix match for partial input (e.g. "乌鲁木" -> "乌鲁木齐市")
+        if (normalized.Length >= 2)
+        {
+            var prefixHits = new List<WeatherLocationCandidate>();
+            foreach (var e in entries)
+            {
+                if (e.DisplayName.StartsWith(normalized, StringComparison.OrdinalIgnoreCase))
+                {
+                    prefixHits.Add(e);
+                }
+            }
+            if (prefixHits.Count > 0)
+            {
+                prefixHits.Sort((a, b) => GetAdminRank(a.DisplayName).CompareTo(GetAdminRank(b.DisplayName)));
+                return DeduplicateCandidates(prefixHits, maxCount: 6);
+            }
+        }
+
+        return [];
     }
 
     public static string NormalizeCityQuery(string query) => query.Trim();
@@ -218,6 +333,7 @@ public static class WeatherLocationService
 
     /// <summary>
     /// Searches for matching cities/counties/districts and returns up to 6 deduplicated candidates with province/city context.
+    /// Chinese cities, counties, and districts resolve in 0 ms offline without touching blocked overseas endpoints!
     /// </summary>
     public static async Task<IReadOnlyList<WeatherLocationCandidate>> SearchCitiesAsync(
         HttpClient http,
@@ -226,49 +342,73 @@ public static class WeatherLocationService
     {
         if (string.IsNullOrWhiteSpace(query)) return [];
 
+        // Tier 0: Unambiguous major domestic & international cities (0 ms offline)
         if (TryResolveBuiltIn(query, out var builtIn) && builtIn is not null)
         {
             return [builtIn];
         }
 
+        // Tier 1: Complete 3,133-entry offline China province/city/county/district gazetteer (0 ms, works offline!)
+        var offlineHits = SearchOfflineChinaRegions(query);
+        if (offlineHits.Count > 0)
+        {
+            return offlineHits;
+        }
+
         string normalized = NormalizeCityQuery(query);
 
-        // Tier 1: OpenStreetMap Nominatim (far better coverage of Chinese counties, districts, and towns!)
+        // Tier 2 (Online — China-accessible): Open-Meteo Geocoding with its own INDEPENDENT 3.5s timeout
+        Exception? lastError = null;
         try
         {
+            using var omCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            omCts.CancelAfter(TimeSpan.FromMilliseconds(3500));
+            string url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(normalized)}&count=8&language=zh&format=json";
+            string json = await http.GetStringAsync(url, omCts.Token).ConfigureAwait(false);
+            var results = ParseOpenMeteoGeocodingJson(json);
+            if (results.Count > 0) return results;
+
+            string stripped = StripAdminSuffix(normalized);
+            if (stripped.Length >= 2 && !string.Equals(stripped, normalized, StringComparison.Ordinal))
+            {
+                string retryUrl = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(stripped)}&count=8&language=zh&format=json";
+                string retryJson = await http.GetStringAsync(retryUrl, omCts.Token).ConfigureAwait(false);
+                var retryResults = ParseOpenMeteoGeocodingJson(retryJson);
+                if (retryResults.Count > 0) return retryResults;
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            lastError = ex;
+        }
+
+        // Tier 3 (Online — global town/village fallback): OpenStreetMap Nominatim with its own INDEPENDENT 3s timeout
+        try
+        {
+            using var nomCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            nomCts.CancelAfter(TimeSpan.FromMilliseconds(3000));
             string nomUrl = $"https://nominatim.openstreetmap.org/search?q={Uri.EscapeDataString(normalized)}&format=json&accept-language=zh-CN&addressdetails=1&limit=8";
             using var req = new HttpRequestMessage(HttpMethod.Get, nomUrl);
             req.Headers.UserAgent.ParseAdd(NominatimUserAgent);
-            using var resp = await http.SendAsync(req, ct).ConfigureAwait(false);
+            using var resp = await http.SendAsync(req, nomCts.Token).ConfigureAwait(false);
             if (resp.IsSuccessStatusCode)
             {
-                string nomJson = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                string nomJson = await resp.Content.ReadAsStringAsync(nomCts.Token).ConfigureAwait(false);
                 var nomResults = ParseNominatimJson(nomJson);
-                if (nomResults.Count > 0)
-                {
-                    return nomResults;
-                }
+                if (nomResults.Count > 0) return nomResults;
             }
         }
-        catch
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            // Fall through gracefully to Open-Meteo geocoding
+            lastError ??= ex;
         }
 
-        // Tier 2: Open-Meteo Geocoding API fallback
-        string url = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(normalized)}&count=8&language=zh&format=json";
-        string json = await http.GetStringAsync(url, ct).ConfigureAwait(false);
-        var results = ParseOpenMeteoGeocodingJson(json);
-        if (results.Count > 0) return results;
-
-        if (normalized.Length >= 3 && (normalized.EndsWith("市", StringComparison.Ordinal)
-            || normalized.EndsWith("区", StringComparison.Ordinal)
-            || normalized.EndsWith("县", StringComparison.Ordinal)))
+        // If online providers both failed with network errors (rather than cleanly returning 0 results), surface it
+        if (lastError is not null && !ct.IsCancellationRequested)
         {
-            string stripped = normalized[..^1];
-            string retryUrl = $"https://geocoding-api.open-meteo.com/v1/search?name={Uri.EscapeDataString(stripped)}&count=8&language=zh&format=json";
-            string retryJson = await http.GetStringAsync(retryUrl, ct).ConfigureAwait(false);
-            return ParseOpenMeteoGeocodingJson(retryJson);
+            // Only throw if Open-Meteo failed (Nominatim may be blocked in China while Open-Meteo cleanly returned 0)
+            // We already reached here only when Open-Meteo either failed OR returned 0 results.
+            if (lastError is HttpRequestException) throw lastError;
         }
 
         return [];
@@ -278,6 +418,67 @@ public static class WeatherLocationService
     {
         var list = await SearchCitiesAsync(http, query, ct).ConfigureAwait(false);
         return list.Count > 0 ? list[0] : null;
+    }
+
+    private static IReadOnlyList<WeatherLocationCandidate> LoadEmbeddedChinaRegions()
+    {
+        try
+        {
+            var asm = typeof(WeatherLocationService).Assembly;
+            string? resName = asm.GetManifestResourceNames()
+                .FirstOrDefault(n => n.EndsWith("ChinaRegions.tsv.gz", StringComparison.OrdinalIgnoreCase));
+            if (resName is null) return [];
+
+            using var stream = asm.GetManifestResourceStream(resName);
+            if (stream is null) return [];
+            using var gz = new GZipStream(stream, CompressionMode.Decompress);
+            using var reader = new StreamReader(gz, Encoding.UTF8);
+
+            var list = new List<WeatherLocationCandidate>(3200);
+            string? line;
+            while ((line = reader.ReadLine()) is not null)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var parts = line.Split('\t');
+                if (parts.Length < 4) continue;
+                if (double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double lat)
+                    && double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double lon))
+                {
+                    list.Add(new WeatherLocationCandidate(parts[0], lat, lon, parts[1]));
+                }
+            }
+            return list;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static string StripAdminSuffix(string s)
+    {
+        if (s.Length >= 3)
+        {
+            if (s.EndsWith("省", StringComparison.Ordinal)
+                || s.EndsWith("市", StringComparison.Ordinal)
+                || s.EndsWith("县", StringComparison.Ordinal)
+                || s.EndsWith("区", StringComparison.Ordinal)
+                || s.EndsWith("镇", StringComparison.Ordinal)
+                || s.EndsWith("旗", StringComparison.Ordinal)
+                || s.EndsWith("盟", StringComparison.Ordinal))
+            {
+                return s[..^1];
+            }
+        }
+        return s;
+    }
+
+    private static int GetAdminRank(string displayName)
+    {
+        if (displayName.EndsWith("市", StringComparison.Ordinal)) return 0;
+        if (displayName.EndsWith("县", StringComparison.Ordinal)) return 1;
+        if (displayName.EndsWith("区", StringComparison.Ordinal)) return 2;
+        return 3;
     }
 
     private static string? BuildNominatimRegion(JsonElement item, string name, string displayName)
