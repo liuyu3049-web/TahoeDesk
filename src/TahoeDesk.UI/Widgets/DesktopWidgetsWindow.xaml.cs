@@ -105,6 +105,7 @@ public partial class DesktopWidgetsWindow : Window
 
         LoadTodos();
         UpdatePomodoroText();
+        WeatherHeroIconHost.Content = WeatherIconBuilder.Create(WeatherConditionKind.PartlyCloudyDay, 36);
 
         SourceInitialized += (_, _) =>
         {
@@ -623,6 +624,12 @@ public partial class DesktopWidgetsWindow : Window
         PomoTimeText.Text = $"{m:00}:{s:00}";
     }
 
+    private void OnWeatherRefreshClick(object sender, RoutedEventArgs e)
+    {
+        WeatherDescText.Text = "刷新中…";
+        _ = RefreshWeatherAsync(force: true);
+    }
+
     private void OnWeatherLocationToggleClick(object sender, RoutedEventArgs e)
     {
         bool opening = WeatherLocationPanel.Visibility != Visibility.Visible;
@@ -800,21 +807,15 @@ public partial class DesktopWidgetsWindow : Window
             }
 
             using var weatherCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
-            string url = $"https://api.open-meteo.com/v1/forecast?latitude={lat:0.####}&longitude={lon:0.####}&current=temperature_2m,weather_code&timezone=auto";
+            string url = WeatherForecastParser.BuildOpenMeteoUrl(lat, lon);
             string wJson = await WeatherHttp.GetStringAsync(url, weatherCts.Token).ConfigureAwait(false);
-            using var wdoc = JsonDocument.Parse(wJson);
-            var cur = wdoc.RootElement.GetProperty("current");
-            double temp = cur.GetProperty("temperature_2m").GetDouble();
-            int code = cur.GetProperty("weather_code").GetInt32();
-            (string emoji, string desc) = MapWeatherCode(code);
-
-            await Dispatcher.InvokeAsync(() =>
+            var snapshot = WeatherForecastParser.Parse(city, wJson);
+            if (snapshot is null)
             {
-                WeatherCityText.Text = city;
-                WeatherTempText.Text = $"{Math.Round(temp)}°";
-                WeatherEmojiText.Text = emoji;
-                WeatherDescText.Text = desc;
-            });
+                throw new InvalidOperationException("Empty weather payload");
+            }
+
+            await Dispatcher.InvokeAsync(() => RenderWeatherSnapshot(snapshot));
         }
         catch
         {
@@ -823,16 +824,164 @@ public partial class DesktopWidgetsWindow : Window
         }
     }
 
-    private static (string Emoji, string Desc) MapWeatherCode(int code) => code switch
+    private void RenderWeatherSnapshot(WeatherForecastSnapshot s)
     {
-        0 => ("☀", "晴朗"),
-        1 or 2 => ("⛅", "多云"),
-        3 => ("☁", "阴天"),
-        45 or 48 => ("🌫", "有雾"),
-        51 or 53 or 55 or 61 or 63 or 65 or 80 or 81 or 82 => ("🌧", "降雨"),
-        71 or 73 or 75 or 85 or 86 => ("❄", "降雪"),
-        95 or 96 or 99 => ("⛈", "雷阵雨"),
-        _ => ("🌤", "温和")
+        WeatherCityText.Text = s.CityName;
+        WeatherTempText.Text = $"{s.CurrentTempC}°";
+        WeatherFeelsLikeText.Text = $"体感 {s.ApparentTempC}°";
+        WeatherHeroIconHost.Content = WeatherIconBuilder.Create(s.ConditionKind, 36);
+        WeatherDescText.Text = s.ConditionText;
+        WeatherHiLoText.Text = $"最高 {s.TodayMaxC}°  最低 {s.TodayMinC}°";
+
+        WeatherHumidityText.Text = $"{s.HumidityPercent}%";
+        WeatherWindText.Text = s.WindSummary;
+        WeatherPrecipText.Text = $"{s.PrecipProbabilityPercent}%";
+        WeatherUvText.Text = FormatUvLabel(s.UvIndexMax);
+        WeatherCard.ToolTip = string.IsNullOrEmpty(s.SunsetTime)
+            ? null
+            : $"{s.CityName} · 今日日落 {s.SunsetTime}";
+
+        var rainBlue = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8));
+        rainBlue.Freeze();
+
+        // Populate 5-hour forecast strip (DynamicResource bindings auto-adapt on Light/Dark theme switch!)
+        WeatherHourlyGrid.Children.Clear();
+        foreach (var h in s.Hourly)
+        {
+            var col = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            var hrTxt = new TextBlock
+            {
+                Text = h.HourLabel,
+                FontSize = 10,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            hrTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgSubtleBrush");
+            col.Children.Add(hrTxt);
+
+            var icon = WeatherIconBuilder.Create(h.Kind, 20);
+            if (icon is FrameworkElement fe) fe.Margin = new Thickness(0, 3, 0, 2);
+            col.Children.Add(icon);
+
+            var tempTxt = new TextBlock
+            {
+                Text = $"{h.TempC}°",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            tempTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgFgBrush");
+            col.Children.Add(tempTxt);
+            if (h.PrecipProbability >= 20)
+            {
+                col.Children.Add(new TextBlock
+                {
+                    Text = $"{h.PrecipProbability}%",
+                    FontSize = 9,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = rainBlue,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+            }
+            WeatherHourlyGrid.Children.Add(col);
+        }
+
+        // Populate 3-day forecast rows with macOS-style temperature range bar
+        WeatherDailyPanel.Children.Clear();
+        if (s.Daily.Count > 0)
+        {
+            int globalMin = s.Daily.Min(d => d.MinTempC);
+            int globalMax = s.Daily.Max(d => d.MaxTempC);
+            double span = Math.Max(1.0, globalMax - globalMin);
+
+            var barGradient = new LinearGradientBrush(
+                Color.FromRgb(0x38, 0xBD, 0xF8),
+                Color.FromRgb(0xFF, 0x9F, 0x0A),
+                0);
+            barGradient.Freeze();
+
+            foreach (var d in s.Daily)
+            {
+                var row = new Grid { Margin = new Thickness(0, 2.5, 0, 2.5) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+
+                var dayTxt = new TextBlock
+                {
+                    Text = d.DayLabel,
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                dayTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgFgBrush");
+                Grid.SetColumn(dayTxt, 0);
+                row.Children.Add(dayTxt);
+
+                var dIcon = WeatherIconBuilder.Create(d.Kind, 16);
+                if (dIcon is FrameworkElement dfe)
+                {
+                    dfe.HorizontalAlignment = HorizontalAlignment.Center;
+                    dfe.VerticalAlignment = VerticalAlignment.Center;
+                }
+                Grid.SetColumn(dIcon, 1);
+                row.Children.Add(dIcon);
+
+                var minTxt = new TextBlock
+                {
+                    Text = $"{d.MinTempC}°",
+                    FontSize = 11,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 6, 0)
+                };
+                minTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgSubtleBrush");
+                Grid.SetColumn(minTxt, 2);
+                row.Children.Add(minTxt);
+
+                // macOS temperature range pill bar
+                const double trackWidth = 100.0;
+                double leftFrac = Math.Clamp((d.MinTempC - globalMin) / span, 0.0, 0.85);
+                double widthFrac = Math.Clamp((d.MaxTempC - d.MinTempC) / span, 0.15, 1.0 - leftFrac);
+                var barHost = new Grid { Height = 4.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0) };
+                var trackBar = new Border { CornerRadius = new CornerRadius(2.25) };
+                trackBar.SetResourceReference(Border.BackgroundProperty, "WgRingTrackBrush");
+                barHost.Children.Add(trackBar);
+                var fillGrid = new Grid();
+                fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, leftFrac * trackWidth), GridUnitType.Star) });
+                fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(12, widthFrac * trackWidth), GridUnitType.Star) });
+                fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, (1.0 - leftFrac - widthFrac) * trackWidth), GridUnitType.Star) });
+                var fillPill = new Border { CornerRadius = new CornerRadius(2.25), Background = barGradient };
+                Grid.SetColumn(fillPill, 1);
+                fillGrid.Children.Add(fillPill);
+                barHost.Children.Add(fillGrid);
+                Grid.SetColumn(barHost, 3);
+                row.Children.Add(barHost);
+
+                var maxTxt = new TextBlock
+                {
+                    Text = $"{d.MaxTempC}°",
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                maxTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgFgBrush");
+                Grid.SetColumn(maxTxt, 4);
+                row.Children.Add(maxTxt);
+
+                WeatherDailyPanel.Children.Add(row);
+            }
+        }
+    }
+
+    private static string FormatUvLabel(double uv) => uv switch
+    {
+        < 3 => $"{uv:0} 弱",
+        < 6 => $"{uv:0} 中",
+        < 8 => $"{uv:0} 强",
+        _ => $"{uv:0} 极强"
     };
 
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)

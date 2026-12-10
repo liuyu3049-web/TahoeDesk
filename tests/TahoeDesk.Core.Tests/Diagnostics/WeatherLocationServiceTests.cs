@@ -69,4 +69,57 @@ public sealed class WeatherLocationServiceTests
         Assert.Equal(30.5728, s.WidgetWeatherLatitude);
         Assert.Equal(104.0668, s.WidgetWeatherLongitude);
     }
+
+    [Fact]
+    public void WeatherForecastParser_ParsesCurrentHourlyAndDailyPayload()
+    {
+        const string payload = """
+        {
+          "current": {
+            "time": "2026-12-10T09:00",
+            "temperature_2m": 6.4,
+            "apparent_temperature": 4.2,
+            "relative_humidity_2m": 74,
+            "weather_code": 2,
+            "wind_speed_10m": 8.5,
+            "wind_direction_10m": 135,
+            "is_day": 1
+          },
+          "hourly": {
+            "time": ["2026-12-10T08:00","2026-12-10T09:00","2026-12-10T10:00","2026-12-10T11:00","2026-12-10T12:00","2026-12-10T13:00"],
+            "temperature_2m": [5.1, 6.4, 8.2, 10.0, 11.8, 12.6],
+            "weather_code": [2, 2, 1, 0, 61, 3],
+            "precipitation_probability": [5, 10, 15, 20, 45, 30]
+          },
+          "daily": {
+            "time": ["2026-12-10","2026-12-11","2026-12-12"],
+            "weather_code": [2, 61, 0],
+            "temperature_2m_max": [13.2, 11.4, 15.0],
+            "temperature_2m_min": [4.1, 5.2, 3.0],
+            "sunset": ["2026-12-10T18:04","2026-12-11T18:04","2026-12-12T18:05"],
+            "uv_index_max": [3.4, 2.1, 4.8]
+          }
+        }
+        """;
+
+        var snap = WeatherForecastParser.Parse("成都", payload);
+        Assert.NotNull(snap);
+        Assert.Equal("成都", snap!.CityName);
+        Assert.Equal(6, snap.CurrentTempC);
+        Assert.Equal(4, snap.ApparentTempC);
+        Assert.Equal(4, snap.TodayMinC);
+        Assert.Equal(13, snap.TodayMaxC);
+        Assert.Equal(74, snap.HumidityPercent);
+        Assert.Equal(10, snap.PrecipProbabilityPercent);
+        Assert.Equal("东南风2级", snap.WindSummary);
+        Assert.Equal("18:04", snap.SunsetTime);
+        Assert.Equal("多云", snap.ConditionText);
+        Assert.Equal(WeatherConditionKind.PartlyCloudyDay, snap.ConditionKind);
+        Assert.Equal(5, snap.Hourly.Count);
+        Assert.Equal("现在", snap.Hourly[0].HourLabel);
+        Assert.Equal("10时", snap.Hourly[1].HourLabel);
+        Assert.Equal(3, snap.Daily.Count);
+        Assert.Equal("今天", snap.Daily[0].DayLabel);
+        Assert.Equal("明天", snap.Daily[1].DayLabel);
+    }
 }

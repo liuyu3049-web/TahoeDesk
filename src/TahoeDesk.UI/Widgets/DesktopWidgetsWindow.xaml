@@ -340,40 +340,58 @@
             </StackPanel>
         </Grid>
 
-        <!-- Widget 7: Minimalist Weather Card with Interactive City Picker -->
-        <Grid x:Name="WeatherCard" MinHeight="112" Visibility="Collapsed">
+        <!-- Widget 7: Rich macOS Weather Card (Live Metrics + 5h Hourly + 3-Day Forecast + City Picker) -->
+        <Grid x:Name="WeatherCard" MinHeight="210" Visibility="Collapsed">
             <Border x:Name="WeatherShell" Margin="8" CornerRadius="20" BorderThickness="1">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.26" Color="#000000" />
                 </Border.Effect>
             </Border>
             <StackPanel Margin="22,16,22,16">
+                <!-- Header: City Pill + Current Temp + Color Vector Icon + Hi/Lo -->
                 <DockPanel LastChildFill="True" Cursor="SizeAll" MouseLeftButtonDown="OnWidgetDragStart">
                     <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right">
-                        <TextBlock x:Name="WeatherEmojiText" Text="☀" FontSize="28" HorizontalAlignment="Right" />
-                        <TextBlock x:Name="WeatherDescText" Text="获取天气中…" FontSize="11.5" Foreground="{DynamicResource WgSubtleBrush}" HorizontalAlignment="Right" Margin="0,2,0,0" />
+                        <ContentControl x:Name="WeatherHeroIconHost" Width="38" Height="38" HorizontalAlignment="Right" />
+                        <TextBlock x:Name="WeatherDescText" Text="获取天气中…" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource WgFgBrush}" HorizontalAlignment="Right" Margin="0,1,0,0" />
+                        <TextBlock x:Name="WeatherHiLoText" Text="最高 --°  最低 --°" FontSize="10.5" Foreground="{DynamicResource WgSubtleBrush}" HorizontalAlignment="Right" Margin="0,1,0,0" Typography.NumeralAlignment="Tabular" />
                     </StackPanel>
                     <StackPanel VerticalAlignment="Center">
-                        <Button x:Name="WeatherLocationBtn"
-                                Style="{StaticResource RoundedGlassButtonStyle}"
-                                Background="{DynamicResource WgInnerPillBrush}"
-                                Foreground="{DynamicResource WgFgBrush}"
-                                Padding="8,2.5"
-                                HorizontalAlignment="Left"
-                                ToolTip="点击切换天气城市"
-                                Click="OnWeatherLocationToggleClick">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="📍" FontSize="10.5" Margin="0,0,4,0" VerticalAlignment="Center" />
-                                <TextBlock x:Name="WeatherCityText" Text="本地天气" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                <TextBlock x:Name="WeatherLocationChevron" Text="▾" FontSize="10" Margin="4,0,0,0" Opacity="0.78" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <TextBlock x:Name="WeatherTempText" Text="--°" FontSize="36" FontWeight="SemiBold" FontFamily="SF Pro Display, Segoe UI Variable Display, Segoe UI" Foreground="{DynamicResource WgFgBrush}" Margin="0,-2,0,0" Typography.NumeralAlignment="Tabular" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="WeatherLocationBtn"
+                                    Style="{StaticResource RoundedGlassButtonStyle}"
+                                    Background="{DynamicResource WgInnerPillBrush}"
+                                    Foreground="{DynamicResource WgFgBrush}"
+                                    Padding="8,2.5"
+                                    HorizontalAlignment="Left"
+                                    ToolTip="点击切换天气城市"
+                                    Click="OnWeatherLocationToggleClick">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="📍" FontSize="10.5" Margin="0,0,4,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="WeatherCityText" Text="本地天气" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="WeatherLocationChevron" Text="▾" FontSize="10" Margin="4,0,0,0" Opacity="0.78" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="WeatherRefreshBtn"
+                                    Content="↻"
+                                    Style="{StaticResource RoundedGlassButtonStyle}"
+                                    Background="{DynamicResource WgInnerPillBrush}"
+                                    Foreground="{DynamicResource WgSubtleBrush}"
+                                    Width="22"
+                                    Height="22"
+                                    FontSize="11.5"
+                                    Margin="5,0,0,0"
+                                    ToolTip="立即刷新天气"
+                                    Click="OnWeatherRefreshClick" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" Margin="0,-2,0,0">
+                            <TextBlock x:Name="WeatherTempText" Text="--°" FontSize="38" FontWeight="SemiBold" FontFamily="SF Pro Display, Segoe UI Variable Display, Segoe UI" Foreground="{DynamicResource WgFgBrush}" Typography.NumeralAlignment="Tabular" />
+                            <TextBlock x:Name="WeatherFeelsLikeText" Text="体感 --°" FontSize="11" Foreground="{DynamicResource WgSubtleBrush}" VerticalAlignment="Bottom" Margin="6,0,0,7" Typography.NumeralAlignment="Tabular" />
+                        </StackPanel>
                     </StackPanel>
                 </DockPanel>
 
                 <!-- Inline City Picker Drawer -->
-                <StackPanel x:Name="WeatherLocationPanel" Visibility="Collapsed" Margin="0,10,0,0">
+                <StackPanel x:Name="WeatherLocationPanel" Visibility="Collapsed" Margin="0,10,0,2">
                     <DockPanel LastChildFill="True">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0">
                             <Button x:Name="WeatherCityApplyBtn"
@@ -430,6 +448,35 @@
                                Foreground="{DynamicResource WgSubtleBrush}"
                                Margin="2,3,0,0" />
                 </StackPanel>
+
+                <!-- Live Telemetry Pill Strip (Humidity / Wind / Precip / UV) -->
+                <Border CornerRadius="10" Background="{DynamicResource WgInnerPillBrush}" Padding="8,5.5" Margin="0,8,0,0">
+                    <UniformGrid Columns="4">
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="湿度" FontSize="9.5" Foreground="{DynamicResource WgSubtleBrush}" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="WeatherHumidityText" Text="--%" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource WgFgBrush}" HorizontalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+                        </StackPanel>
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="风况" FontSize="9.5" Foreground="{DynamicResource WgSubtleBrush}" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="WeatherWindText" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource WgFgBrush}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="降水" FontSize="9.5" Foreground="{DynamicResource WgSubtleBrush}" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="WeatherPrecipText" Text="--%" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource WgFgBrush}" HorizontalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+                        </StackPanel>
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="紫外线" FontSize="9.5" Foreground="{DynamicResource WgSubtleBrush}" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="WeatherUvText" Text="--" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource WgFgBrush}" HorizontalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+                        </StackPanel>
+                    </UniformGrid>
+                </Border>
+
+                <!-- 5-Hour Hourly Forecast Row -->
+                <UniformGrid x:Name="WeatherHourlyGrid" Columns="5" Margin="0,9,0,0" />
+
+                <!-- 3-Day Mini Forecast Section -->
+                <Border Height="1" Background="{DynamicResource WgRingTrackBrush}" Margin="0,8,0,6" />
+                <StackPanel x:Name="WeatherDailyPanel" />
             </StackPanel>
         </Grid>
     </StackPanel>
