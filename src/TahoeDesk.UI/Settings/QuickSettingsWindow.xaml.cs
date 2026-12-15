@@ -148,12 +148,9 @@ public partial class QuickSettingsWindow : Window
 
     private void ApplyNativeGlass()
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd != 0)
-        {
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, _isDarkMode, _current.OpacityPreset, _current.GlassTint);
-        }
-        ShellCard.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(_isDarkMode, _current.OpacityPreset, _current.GlassTint);
+        bool effectiveDark = _current.GlassTint == GlassTintStyle.Dark || _isDarkMode;
+        WindowInteropHelperEx.SetUnifiedShellCardOpacity(_current.WindowOpacity);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, effectiveDark);
     }
 
     private void ApplyWindowTheme(bool isDarkMode)

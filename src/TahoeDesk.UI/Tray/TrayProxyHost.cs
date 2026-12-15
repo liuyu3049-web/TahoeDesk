@@ -180,6 +180,19 @@ public sealed class TrayProxyHost : IDisposable
             }
         };
         initialSync.Start();
+
+        // One-shot follow-up at 2.8s ONLY for WPEEventWindow if Wallpaper Engine wasn't registered yet
+        var wpFollowUp = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2800) };
+        wpFollowUp.Tick += (_, _) =>
+        {
+            wpFollowUp.Stop();
+            if (!_disposed && !_proxyDestroyed && !HasWallpaperEngineIconRegistered())
+            {
+                EnsureProxyFirstInZOrder();
+                NotifyWallpaperEngineEventWindowOnce();
+            }
+        };
+        wpFollowUp.Start();
     }
 
     /// <summary>
@@ -714,18 +727,21 @@ public sealed class TrayProxyHost : IDisposable
         }
 
         // Targeted async PostMessageW instead of blind HWND_BROADCAST:
-        // Wallpaper Engine (wallpaper64/wallpaper32) tears down & unloads cloneextensions64.dll whenever it gets
-        // TaskbarCreated — hitting it rapidly or while already registered triggers a known 0xc0000005 crash!
+        // Wallpaper Engine (wallpaper64/wallpaper32) has WPETrayWindow (callback target only), Default IME,
+        // and WPEEventWindow (the actual TaskbarCreated listener that re-registers the tray icon!).
+        // Earlier EnumWindows hit WPETrayWindow first and skipped WPEEventWindow! Targeting ONLY WPEEventWindow
+        // once (and skipping whenever already registered or within cooldown) guarantees Wallpaper Engine ALWAYS
+        // appears in TahoeDesk's tray without rapid-reload cloneextensions64.dll crashes!
         uint selfPid = (uint)Environment.ProcessId;
         long now = Environment.TickCount64;
         bool wallpaperAlreadyRegistered = isSelf && HasWallpaperEngineIconRegistered();
-        bool skipWallpaper = isSelf && (wallpaperAlreadyRegistered || (now - _lastWallpaperEngineNotifyTicks) < 60_000);
+        bool skipWallpaper = isSelf && (wallpaperAlreadyRegistered || (now - _lastWallpaperEngineNotifyTicks) < 15_000);
 
         void ExecuteBroadcast()
         {
             bool notifiedWallpaper = false;
-            var notifiedWallpaperPids = new HashSet<uint>();
             var pidIsWallpaperCache = new Dictionary<uint, bool>();
+            var clsBuf = new System.Text.StringBuilder(128);
 
             EnumWindows((hwnd, _) =>
             {
@@ -740,7 +756,13 @@ public sealed class TrayProxyHost : IDisposable
 
                 if (isWp)
                 {
-                    if (skipWallpaper || !notifiedWallpaperPids.Add(pid))
+                    if (skipWallpaper) return true;
+
+                    clsBuf.Clear();
+                    int len = GetClassNameW(hwnd, clsBuf, clsBuf.Capacity);
+                    string cls = len > 0 ? clsBuf.ToString() : string.Empty;
+                    // Strictly target WPEEventWindow (the window that actually listens to TaskbarCreated and re-adds the tray icon)
+                    if (!string.Equals(cls, "WPEEventWindow", StringComparison.OrdinalIgnoreCase))
                     {
                         return true;
                     }
@@ -765,6 +787,20 @@ public sealed class TrayProxyHost : IDisposable
         {
             // During shutdown (isSelf == false), broadcast synchronously so Explorer gets icons before exit
             ExecuteBroadcast();
+        }
+    }
+
+    private void NotifyWallpaperEngineEventWindowOnce()
+    {
+        if (_taskbarCreatedMsg == 0) return;
+        long now = Environment.TickCount64;
+        if ((now - _lastWallpaperEngineNotifyTicks) < 15_000) return;
+        nint wpEvent = FindWindowExW(0, 0, "WPEEventWindow", null);
+        if (wpEvent != 0 && IsWindow(wpEvent))
+        {
+            _selfBroadcastUntilTicks = now + 400;
+            _lastWallpaperEngineNotifyTicks = now;
+            PostMessageW(wpEvent, _taskbarCreatedMsg, 0, 0);
         }
     }
 
@@ -953,6 +989,9 @@ public sealed class TrayProxyHost : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint FindWindowExW(nint hwndParent, nint hwndChildAfter, string lpszClass, string? lpszWindow);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(nint hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern nint OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);

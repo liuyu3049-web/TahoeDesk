@@ -38,10 +38,10 @@ public partial class ControlCenterPopup : Popup
     private static readonly SolidColorBrush ActiveBlueBrush = FreezeBrush(Color.FromRgb(0x0A, 0x84, 0xFF));
     private static readonly SolidColorBrush OffGrayBrush = FreezeBrush(Color.FromArgb(0x45, 0x8E, 0x8E, 0x93));
 
-    private static readonly SolidColorBrush DarkFgBrush = FreezeBrush(Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush LightFgBrush = FreezeBrush(Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
-    private static readonly SolidColorBrush DarkSubtleBrush = FreezeBrush(Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush LightSubtleBrush = FreezeBrush(Color.FromArgb(0x92, 0x12, 0x13, 0x18));
+    private static readonly SolidColorBrush DarkFgBrush = FreezeBrush(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightFgBrush = FreezeBrush(Color.FromArgb(0xF2, 0x10, 0x12, 0x18));
+    private static readonly SolidColorBrush DarkSubtleBrush = FreezeBrush(Color.FromArgb(0xC2, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightSubtleBrush = FreezeBrush(Color.FromArgb(0xA4, 0x14, 0x18, 0x22));
     private static readonly SolidColorBrush DarkCardBgBrush = FreezeBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush LightCardBgBrush = FreezeBrush(Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush DarkCardBorderBrush = FreezeBrush(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));

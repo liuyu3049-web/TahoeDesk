@@ -1,33 +1,42 @@
 <Window x:Class="TahoeDesk.UI.Settings.QuickSettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:glass="clr-namespace:TahoeDesk.UI.Glass"
         Title="TahoeDesk 设置"
-        Width="452"
-        Height="584"
+        Width="472"
+        Height="604"
         WindowStyle="None"
-        AllowsTransparency="False"
+        AllowsTransparency="True"
         Background="Transparent"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
-        TextOptions.TextFormattingMode="Display"
-        TextOptions.TextRenderingMode="ClearType"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="Grayscale"
         TextOptions.TextHintingMode="Fixed"
-        RenderOptions.ClearTypeHint="Enabled"
         FontFamily="{DynamicResource MacUiFont}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         Topmost="True">
 
     <Grid>
-        <Border x:Name="ShellCard" />
+        <!-- Shadow-only sibling behind content so DockPanel text NEVER goes through DropShadowEffect -->
+        <Border x:Name="ShellCard"
+                Margin="10"
+                CornerRadius="16"
+                BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="4" Opacity="0.24" Direction="270" />
+            </Border.Effect>
+        </Border>
 
-        <DockPanel Margin="20,16,20,16">
+        <DockPanel Margin="30,26,30,26">
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
-                <TextBlock Text="系统设置 · TahoeDesk"
-                           FontSize="16"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource SettingsFgBrush}"
-                           VerticalAlignment="Center" />
+                <glass:DWriteTextBlock Text="系统设置 · TahoeDesk"
+                                       FontSize="16"
+                                       FontWeight="SemiBold"
+                                       ShowHalo="False"
+                                       Foreground="{DynamicResource SettingsFgBrush}"
+                                       VerticalAlignment="Center" />
                 <Button Content="✕"
                         Style="{StaticResource RoundedGlassButtonStyle}"
                         DockPanel.Dock="Right"
@@ -40,15 +49,20 @@
             </DockPanel>
 
             <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-                <Button Content="退出 TahoeDesk"
-                        Style="{StaticResource RoundedGlassButtonStyle}"
+                <Button Style="{StaticResource RoundedGlassButtonStyle}"
                         Height="34"
                         Background="#D8FF3B30"
                         Foreground="White"
-                        FontWeight="SemiBold"
-                        Click="OnRestoreAndExitClick" />
+                        Click="OnRestoreAndExitClick">
+                    <glass:DWriteTextBlock Text="退出 TahoeDesk"
+                                           FontSize="13.5"
+                                           FontWeight="SemiBold"
+                                           ShowHalo="False"
+                                           Foreground="White"
+                                           VerticalAlignment="Center" />
+                </Button>
                 <TextBlock x:Name="VersionFooterText"
-                           Text="TahoeDesk v1.3.0 · Liquid Glass Desktop Shell"
+                           Text="TahoeDesk v1.3.1 · Liquid Glass Desktop Shell"
                            FontSize="10.5"
                            Foreground="{DynamicResource SettingsSubtleBrush}"
                            HorizontalAlignment="Center"

@@ -9,9 +9,10 @@
     <Grid Width="328"
           UseLayoutRounding="True"
           SnapsToDevicePixels="True"
+          TextElement.FontFamily="{DynamicResource MacUiFont}"
           TextOptions.TextFormattingMode="Ideal"
           TextOptions.TextRenderingMode="Grayscale"
-          TextOptions.TextHintingMode="Animated">
+          TextOptions.TextHintingMode="Fixed">
         <glass:LiquidGlassSurface x:Name="GlassSurface"
                                   IsOverlayCard="True"
                                   CornerRadius="18"

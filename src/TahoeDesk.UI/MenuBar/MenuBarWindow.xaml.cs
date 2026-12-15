@@ -38,9 +38,11 @@ public partial class MenuBarWindow : Window
     private readonly TrayOverflowPopup _trayOverflowPopup = new();
     private readonly ControlCenterPopup _controlCenterPopup = new();
     private readonly BatteryPopup _batteryPopup = new();
+    private readonly WeatherPopup _weatherPopup = new();
     private readonly DispatcherTimer _statusTimer;
     private readonly DispatcherTimer _imeTimer;
     private readonly DispatcherTimer _autoHideTimer;
+    private readonly DispatcherTimer? _weatherPollTimer;
     private bool _hasMaximizedOverlap;
     private bool _barAutoHidden;
     private bool _isClickThrough;
@@ -69,7 +71,6 @@ public partial class MenuBarWindow : Window
     private int _imeRefreshInFlight;
     private readonly List<(TrayIconKey Key, Border Tile, Image? IconImage, System.Windows.Shapes.Ellipse? FallbackDot)> _inlineTrayVisuals = [];
     private IReadOnlyList<TrayDisplayItem> _pendingOverflowItems = [];
-    private bool _overflowDirty = true;
 
     public event Action<nint>? WindowFlashDetected;
     public event Action? VolumeWheelZoneChanged;
@@ -103,6 +104,15 @@ public partial class MenuBarWindow : Window
         _trayOverflowPopup.NativeTaskbarPeekRequested += ToggleNativeTaskbarPeek;
         _controlCenterPopup.Closed += (_, _) => ControlCenterButton.Tag = null;
         _batteryPopup.Closed += (_, _) => BatteryButton.Tag = null;
+        _weatherPopup.Closed += (_, _) => WeatherBarButton.Tag = null;
+        _weatherPopup.WeatherSnapshotUpdated += snap => WeatherSnapshotUpdated?.Invoke(snap);
+        _weatherPopup.CitySelectionChanged += (city, lat, lon) =>
+            SettingsUpdated?.Invoke(_settings with
+            {
+                WidgetWeatherCity = city,
+                WidgetWeatherLatitude = lat,
+                WidgetWeatherLongitude = lon
+            });
         _controlCenterPopup.ThemeChangeRequested += theme => SettingsUpdated?.Invoke(_settings with { Theme = theme });
         _controlCenterPopup.StageManagerToggleRequested += enabled => SettingsUpdated?.Invoke(_settings with { EnableStageManager = enabled });
         _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
@@ -138,10 +148,24 @@ public partial class MenuBarWindow : Window
 
         if (monitor.IsPrimary)
         {
+            _weatherPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
+            _weatherPollTimer.Tick += (_, _) =>
+            {
+                if (_settings.ShowMenuBarWeather)
+                {
+                    _ = _weatherPopup.RefreshWeatherAsync(force: false);
+                }
+            };
+            _weatherPollTimer.Start();
+
             _ = System.Threading.Tasks.Task.Run(async () =>
             {
                 await System.Threading.Tasks.Task.Delay(1500).ConfigureAwait(false);
                 _controlCenterPopup.PrewarmInBackground();
+                if (_settings.ShowMenuBarWeather)
+                {
+                    _ = Dispatcher.InvokeAsync(() => _weatherPopup.RefreshWeatherAsync(force: false));
+                }
             });
         }
     }
@@ -156,6 +180,7 @@ public partial class MenuBarWindow : Window
     public event Action? RestoreNativeTaskbarRequested;
     public event Action<GlassSettings>? SettingsUpdated;
     public event Action? WeatherBarRequested;
+    public event Action<TahoeDesk.Core.Diagnostics.WeatherForecastSnapshot>? WeatherSnapshotUpdated;
     public event Action? NowPlayingToggleRequested;
 
     private bool _useDarkLeftInk;
@@ -163,6 +188,14 @@ public partial class MenuBarWindow : Window
     private bool _nowPlayingVisible;
     private DispatcherTimer? _nowPlayingBarTimer;
     private double _nowPlayingPhase;
+
+    public void SyncWeatherSnapshot(TahoeDesk.Core.Diagnostics.WeatherForecastSnapshot snap)
+    {
+        _weatherPopup.ApplyExternalSnapshot(snap);
+        string temp = $"{snap.CurrentTempC}°";
+        string tip = $"{snap.CityName} · {snap.ConditionText} {snap.CurrentTempC}°（体感 {snap.ApparentTempC}°）";
+        UpdateMenuBarWeather(temp, tip, snap.WmoCode);
+    }
 
     public void UpdateMenuBarWeather(string tempText, string tooltip, int wmoCode)
     {
@@ -260,6 +293,7 @@ public partial class MenuBarWindow : Window
         _trayOverflowPopup.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
         _controlCenterPopup.ConfigureVisuals(_sampler, settings, isDarkMode);
         _batteryPopup.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
+        _weatherPopup.ConfigureVisuals(_sampler, settings, isDarkMode);
 
         TrayOverflowButton.Visibility = settings.ShowMenuBarTray ? Visibility.Visible : Visibility.Collapsed;
         InlineTrayPanel.Visibility = settings.ShowMenuBarTray ? Visibility.Visible : Visibility.Collapsed;
@@ -295,7 +329,7 @@ public partial class MenuBarWindow : Window
 
     private bool HasAnyPopupOpen =>
         _menuPopup.IsOpen || _calendarPopup.IsOpen || _trayOverflowPopup.IsOpen
-        || _controlCenterPopup.IsOpen || _batteryPopup.IsOpen;
+        || _controlCenterPopup.IsOpen || _batteryPopup.IsOpen || _weatherPopup.IsOpen;
 
     private void SyncAutoHideState()
     {
@@ -515,7 +549,7 @@ public partial class MenuBarWindow : Window
     public void DismissPopups()
     {
         if (!_menuPopup.IsOpen && !_calendarPopup.IsOpen && !_trayOverflowPopup.IsOpen
-            && !_controlCenterPopup.IsOpen && !_batteryPopup.IsOpen)
+            && !_controlCenterPopup.IsOpen && !_batteryPopup.IsOpen && !_weatherPopup.IsOpen)
         {
             return;
         }
@@ -526,6 +560,7 @@ public partial class MenuBarWindow : Window
             _trayOverflowPopup.IsOpen = false;
             _controlCenterPopup.IsOpen = false;
             _batteryPopup.IsOpen = false;
+            _weatherPopup.IsOpen = false;
         });
     }
 
@@ -566,12 +601,14 @@ public partial class MenuBarWindow : Window
                 useDarkRight = false;
             }
 
-            // Feather-light readability scrim when white ink sits over bright wallpaper clouds; hidden when both sides use dark ink
-            TopReadabilityScrim.Visibility = (!useDarkLeft || !useDarkRight) ? Visibility.Visible : Visibility.Collapsed;
+            // Feather-light readability scrim strictly behind white-ink segments (middle gap stays pure Alpha=0!)
+            LeftReadabilityScrim.Visibility = !useDarkLeft ? Visibility.Visible : Visibility.Collapsed;
+            RightReadabilityScrim.Visibility = !useDarkRight ? Visibility.Visible : Visibility.Collapsed;
         }
         else
         {
-            TopReadabilityScrim.Visibility = Visibility.Collapsed;
+            LeftReadabilityScrim.Visibility = Visibility.Collapsed;
+            RightReadabilityScrim.Visibility = Visibility.Collapsed;
             useDarkLeft = effectiveStyle == MenuBarStyleMode.Light;
             useDarkRight = useDarkLeft;
         }
@@ -625,7 +662,71 @@ public partial class MenuBarWindow : Window
         }
     }
 
-    private void OnWeatherBarClick(object sender, RoutedEventArgs e) => WeatherBarRequested?.Invoke();
+    /// <summary>
+    /// Samples the live screen region directly behind a Menu Bar Liquid Glass popup so Clear/Balanced
+    /// popups automatically use crisp white text over dark skies/windows and dark text over bright pages
+    /// (matching macOS adaptive vibrancy and the top Menu Bar right above them!).
+    /// </summary>
+    private bool ResolvePopupDarkMode(FrameworkElement anchor, double popupWidthDip, double popupHeightDip, double horizontalOffsetDip)
+    {
+        if (_settings.OpacityPreset == GlassOpacityPreset.Frosted)
+        {
+            return _vm.IsDarkMode;
+        }
+
+        try
+        {
+            if (_monitor.Bounds.Width >= 64 && _monitor.Bounds.Height >= 64 && anchor.IsVisible)
+            {
+                double dpi = Math.Max(_monitor.DpiScale, 1.0);
+                Point tl = anchor.PointToScreen(new Point(0, anchor.ActualHeight));
+                double leftPx = tl.X + horizontalOffsetDip * dpi;
+                double topPx = tl.Y + 4.0 * dpi;
+                double wPx = popupWidthDip * dpi;
+                double hPx = popupHeightDip * dpi;
+
+                double leftRatio = Math.Clamp((leftPx - _monitor.Bounds.Left) / _monitor.Bounds.Width, 0.0, 0.92);
+                double topRatio = Math.Clamp((topPx - _monitor.Bounds.Top) / _monitor.Bounds.Height, 0.0, 0.90);
+                double widthRatio = Math.Clamp(wPx / _monitor.Bounds.Width, 0.05, 1.0 - leftRatio);
+                double heightRatio = Math.Clamp(hPx / _monitor.Bounds.Height, 0.05, 1.0 - topRatio);
+
+                if (WallpaperLuminanceSampler.TrySampleLiveMonitorRegionLuminance(
+                    _monitor.Bounds, leftRatio, topRatio, widthRatio, heightRatio, out float luma))
+                {
+                    return luma < 0.52f;
+                }
+            }
+        }
+        catch { }
+
+        return _vm.IsDarkMode;
+    }
+
+    private void OnWeatherBarClick(object sender, RoutedEventArgs e)
+    {
+        _menuPopup.IsOpen = false;
+        _calendarPopup.IsOpen = false;
+        _trayOverflowPopup.IsOpen = false;
+        _controlCenterPopup.IsOpen = false;
+        _batteryPopup.IsOpen = false;
+        OtherPopupOpening?.Invoke();
+
+        if (_weatherPopup.IsOpen)
+        {
+            _weatherPopup.IsOpen = false;
+            return;
+        }
+
+        bool popupDark = ResolvePopupDarkMode(WeatherBarButton, 318, 360, -135);
+        _weatherPopup.ConfigureVisuals(_sampler, _settings, popupDark);
+        _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
+        _weatherPopup.PlacementTarget = WeatherBarButton;
+        _weatherPopup.HorizontalOffset = -135;
+        _weatherPopup.VerticalOffset = -2;
+        WeatherBarButton.Tag = "Active";
+        _weatherPopup.IsOpen = true;
+        WeatherBarRequested?.Invoke();
+    }
 
     private void OnBluetoothBarClick(object sender, RoutedEventArgs e)
     {
@@ -633,6 +734,7 @@ public partial class MenuBarWindow : Window
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
         _batteryPopup.IsOpen = false;
+        _weatherPopup.IsOpen = false;
         OtherPopupOpening?.Invoke();
 
         if (_controlCenterPopup.IsOpen)
@@ -641,6 +743,8 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        bool popupDark = ResolvePopupDarkMode(BluetoothBarButton, 336, 360, -190);
+        _controlCenterPopup.ConfigureVisuals(_sampler, _settings, popupDark);
         _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _controlCenterPopup.SwitchPage(ControlCenterPopup.SubPage.Bluetooth);
         _controlCenterPopup.PlacementTarget = BluetoothBarButton;
@@ -686,6 +790,7 @@ public partial class MenuBarWindow : Window
         _trayOverflowPopup.OwnerAnchorHwnd = hwnd;
         _controlCenterPopup.OwnerAnchorHwnd = hwnd;
         _batteryPopup.OwnerAnchorHwnd = hwnd;
+        _weatherPopup.OwnerAnchorHwnd = hwnd;
 
         _taskbarCreatedMsg = RegisterWindowMessageW("TaskbarCreated");
         if (_monitor.IsPrimary)
@@ -833,12 +938,14 @@ public partial class MenuBarWindow : Window
 
     private void OnBarBackgroundClick(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource == RootGrid)
+        if (e.OriginalSource == LeftBarHitGrid || e.OriginalSource == RightBarHitGrid || e.OriginalSource == RootGrid)
         {
             _menuPopup.IsOpen = false;
             _calendarPopup.IsOpen = false;
             _trayOverflowPopup.IsOpen = false;
             _controlCenterPopup.IsOpen = false;
+            _batteryPopup.IsOpen = false;
+            _weatherPopup.IsOpen = false;
         }
     }
 
@@ -893,16 +1000,21 @@ public partial class MenuBarWindow : Window
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
+        _batteryPopup.IsOpen = false;
+        _weatherPopup.IsOpen = false;
         OtherPopupOpening?.Invoke();
         ClearActiveMenuButton();
         _activeMenuButton = button;
         button.Tag = "Active";
 
+        double estHeight = Math.Clamp(entries.Count * 28.0 + 40.0, 120.0, 520.0);
+        bool popupDark = ResolvePopupDarkMode(button, 260, estHeight, -8);
+        _menuPopup.ConfigureVisuals(_sampler, _settings.OpacityPreset, popupDark);
         _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _menuPopup.PlacementTarget = button;
         _menuPopup.HorizontalOffset = -8;
         _menuPopup.VerticalOffset = -4;
-        _menuPopup.Populate(entries, _vm.IsDarkMode);
+        _menuPopup.Populate(entries, popupDark);
         _menuPopup.IsOpen = true;
     }
 
@@ -1066,12 +1178,10 @@ public partial class MenuBarWindow : Window
 
         // Lazy overflow popup population: only rebuild overflow visual tree while the popup is actually open!
         _pendingOverflowItems = overflowRecs.Select(r => bitmapByKey[r.Key]).ToList();
-        _overflowDirty = true;
         if (_trayOverflowPopup.IsOpen)
         {
             _trayOverflowPopup.Populate(_pendingOverflowItems);
             _trayOverflowPopup.UpdateNativePeekLabel(_taskbarController.IsTrayPeekActive);
-            _overflowDirty = false;
         }
 
         TrayOverflowButton.ToolTip = _pendingOverflowItems.Count > 0
@@ -1274,11 +1384,9 @@ public partial class MenuBarWindow : Window
             return;
         }
 
-        if (_overflowDirty)
-        {
-            _trayOverflowPopup.Populate(_pendingOverflowItems);
-            _overflowDirty = false;
-        }
+        bool popupDark = ResolvePopupDarkMode(TrayOverflowButton, 230, 180, -92);
+        _trayOverflowPopup.ConfigureVisuals(_sampler, _settings.OpacityPreset, popupDark);
+        _trayOverflowPopup.Populate(_pendingOverflowItems);
         _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _trayOverflowPopup.UpdateNativePeekLabel(_taskbarController.IsTrayPeekActive);
         _trayOverflowPopup.PlacementTarget = TrayOverflowButton;
@@ -1321,6 +1429,8 @@ public partial class MenuBarWindow : Window
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
+        _batteryPopup.IsOpen = false;
+        _weatherPopup.IsOpen = false;
         SpotlightRequested?.Invoke();
     }
 
@@ -1330,6 +1440,7 @@ public partial class MenuBarWindow : Window
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
+        _weatherPopup.IsOpen = false;
         OtherPopupOpening?.Invoke();
 
         if (_batteryPopup.IsOpen)
@@ -1338,6 +1449,8 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        bool popupDark = ResolvePopupDarkMode(BatteryButton, 268, 250, -170);
+        _batteryPopup.ConfigureVisuals(_sampler, _settings.OpacityPreset, popupDark);
         _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _batteryPopup.PlacementTarget = BatteryButton;
         _batteryPopup.HorizontalOffset = -170;
@@ -1351,6 +1464,8 @@ public partial class MenuBarWindow : Window
         _menuPopup.IsOpen = false;
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
+        _batteryPopup.IsOpen = false;
+        _weatherPopup.IsOpen = false;
         OtherPopupOpening?.Invoke();
 
         if (_controlCenterPopup.IsOpen)
@@ -1359,6 +1474,8 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        bool popupDark = ResolvePopupDarkMode(WifiBarButton, 336, 380, -230);
+        _controlCenterPopup.ConfigureVisuals(_sampler, _settings, popupDark);
         _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _controlCenterPopup.SwitchPage(ControlCenterPopup.SubPage.Wifi);
         _controlCenterPopup.PlacementTarget = WifiBarButton;
@@ -1373,6 +1490,8 @@ public partial class MenuBarWindow : Window
         _menuPopup.IsOpen = false;
         _calendarPopup.IsOpen = false;
         _trayOverflowPopup.IsOpen = false;
+        _batteryPopup.IsOpen = false;
+        _weatherPopup.IsOpen = false;
         OtherPopupOpening?.Invoke();
 
         if (_controlCenterPopup.IsOpen)
@@ -1381,6 +1500,8 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        bool popupDark = ResolvePopupDarkMode(ControlCenterButton, 336, 400, -270);
+        _controlCenterPopup.ConfigureVisuals(_sampler, _settings, popupDark);
         _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _controlCenterPopup.SwitchPage(ControlCenterPopup.SubPage.Main);
         _controlCenterPopup.PlacementTarget = ControlCenterButton;
@@ -1397,6 +1518,7 @@ public partial class MenuBarWindow : Window
         _trayOverflowPopup.IsOpen = false;
         _controlCenterPopup.IsOpen = false;
         _batteryPopup.IsOpen = false;
+        _weatherPopup.IsOpen = false;
 
         if (NotificationCenterRequested is not null)
         {
@@ -1411,6 +1533,8 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        bool popupDark = ResolvePopupDarkMode(ClockButton, 260, 290, -170);
+        _calendarPopup.ConfigureVisuals(_sampler, _settings.OpacityPreset, popupDark);
         _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _calendarPopup.PlacementTarget = ClockButton;
         _calendarPopup.HorizontalOffset = -170;
@@ -1555,6 +1679,7 @@ public partial class MenuBarWindow : Window
         _statusTimer.Stop();
         _imeTimer.Stop();
         _autoHideTimer.Stop();
+        _weatherPollTimer?.Stop();
         if (_monitor.IsPrimary && Hwnd != 0)
         {
             DeregisterShellHookWindow(Hwnd);

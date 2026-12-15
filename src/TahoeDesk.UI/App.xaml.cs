@@ -245,17 +245,7 @@ public partial class App : Application
             menuBar.VolumeWheelZoneChanged += PushVolumeZonesToHook;
             menuBar.OtherPopupOpening += () => _notificationCenter?.DismissAnimated();
             menuBar.WindowFlashDetected += HandleWindowFlashDetected;
-            menuBar.WeatherBarRequested += () =>
-            {
-                if (_desktopWidgets is null)
-                {
-                    ApplyUpdatedSettings(_settings with { ShowDesktopWidgets = true, WidgetWeatherEnabled = true });
-                }
-                else
-                {
-                    _desktopWidgets.TriggerWeatherRefresh();
-                }
-            };
+            menuBar.WeatherSnapshotUpdated += BroadcastWeatherSnapshot;
             menuBar.NowPlayingToggleRequested += () => _ = _menuBarMediaControl.TogglePlayPauseAsync();
 
             dock.WindowListProvider = () => _windowTracker?.GetTopLevelWindows() ?? [];
@@ -554,17 +544,7 @@ public partial class App : Application
                 menuBar.NotificationCenterRequested += () => ToggleNotificationCenter(monitor);
                 menuBar.OtherPopupOpening += () => _notificationCenter?.DismissAnimated();
                 menuBar.WindowFlashDetected += HandleWindowFlashDetected;
-                menuBar.WeatherBarRequested += () =>
-                {
-                    if (_desktopWidgets is null)
-                    {
-                        ApplyUpdatedSettings(_settings with { ShowDesktopWidgets = true, WidgetWeatherEnabled = true });
-                    }
-                    else
-                    {
-                        _desktopWidgets.TriggerWeatherRefresh();
-                    }
-                };
+                menuBar.WeatherSnapshotUpdated += BroadcastWeatherSnapshot;
                 menuBar.NowPlayingToggleRequested += () => _ = _menuBarMediaControl.TogglePlayPauseAsync();
 
                 dock.WindowListProvider = () => _windowTracker?.GetTopLevelWindows() ?? [];
@@ -1728,6 +1708,15 @@ public partial class App : Application
         _notificationCenter.ToggleOnMonitor(shell.Monitor, shell.MenuBar.Height, shell.MenuBar.Hwnd, ResolveIsDarkMode(_settings), _settings.OpacityPreset);
     }
 
+    private void BroadcastWeatherSnapshot(WeatherForecastSnapshot snap)
+    {
+        if (_cleanedUp) return;
+        foreach (var s in _shells)
+        {
+            s.MenuBar.SyncWeatherSnapshot(snap);
+        }
+    }
+
     private void SyncOptionalModules()
     {
         if (_cleanedUp || _shells.Count == 0) return;
@@ -1741,12 +1730,7 @@ public partial class App : Application
             {
                 _desktopWidgets = new DesktopWidgetsWindow(primary.Monitor, _backdropSampler, _settings, isDark);
                 _desktopWidgets.SettingsUpdated += ApplyUpdatedSettings;
-                _desktopWidgets.WeatherSnapshotUpdated += snap =>
-                {
-                    string temp = $"{snap.CurrentTempC}°";
-                    string tip = $"{snap.CityName} · {snap.ConditionText} {snap.CurrentTempC}°（体感 {snap.ApparentTempC}°）";
-                    foreach (var s in _shells) s.MenuBar.UpdateMenuBarWeather(temp, tip, snap.WmoCode);
-                };
+                _desktopWidgets.WeatherSnapshotUpdated += BroadcastWeatherSnapshot;
                 _desktopWidgets.PomodoroCompleted += () =>
                 {
                     _dynamicIsland?.ShowStatusPulse("🍅", "番茄专注时间到", "休息片刻吧");

@@ -18,20 +18,10 @@
         SnapsToDevicePixels="True"
         Topmost="True">
 
-    <Grid x:Name="RootGrid" Background="#01000000" MouseLeftButtonDown="OnBarBackgroundClick">
+    <Grid x:Name="RootGrid" Background="{x:Null}">
         <Grid.RenderTransform>
             <TranslateTransform x:Name="BarSlideTransform" Y="0" />
         </Grid.RenderTransform>
-        <!-- Feather-light top-edge contrast scrim (keeps night sky 100% pure and crystal clear like Atrium!) -->
-        <Border x:Name="TopReadabilityScrim" IsHitTestVisible="False">
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="#16000000" Offset="0" />
-                    <GradientStop Color="#06000000" Offset="0.70" />
-                    <GradientStop Color="#00000000" Offset="1" />
-                </LinearGradientBrush>
-            </Border.Background>
-        </Border>
 
         <!-- Optional macOS Tahoe translucent frosted backdrop over the real wallpaper (never reflects app titlebars below!) -->
         <Border x:Name="BarFrostBackdrop"
@@ -39,9 +29,28 @@
                 IsHitTestVisible="False"
                 Visibility="Collapsed" />
 
-        <DockPanel LastChildFill="True" Margin="8,0,10,0">
+        <!-- LastChildFill=False keeps the empty middle gap strictly Alpha=0 so top-edge floating tools
+             (e.g. Lenovo PC Manager SpeedBall) receive 100% native OS mouse hover, click & drag! -->
+        <DockPanel LastChildFill="False">
             <!-- Leading: Win11 Logo + Active App Name (Bold) + Dynamic Foreground Menus (independently adaptive ink!) -->
-            <StackPanel x:Name="LeftBarPanel" DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+            <Grid x:Name="LeftBarHitGrid" DockPanel.Dock="Left" Background="#01000000" MouseLeftButtonDown="OnBarBackgroundClick">
+                <Border x:Name="LeftReadabilityScrim" IsHitTestVisible="False">
+                    <Border.OpacityMask>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#FF000000" Offset="0" />
+                            <GradientStop Color="#FF000000" Offset="0.86" />
+                            <GradientStop Color="#00000000" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.OpacityMask>
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#16000000" Offset="0" />
+                            <GradientStop Color="#06000000" Offset="0.70" />
+                            <GradientStop Color="#00000000" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+                <StackPanel x:Name="LeftBarPanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,8,0">
                 <Button x:Name="WinLogoButton"
                         Style="{StaticResource MenuBarLeftButtonStyle}"
                         Padding="8,0,8,0"
@@ -86,10 +95,28 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-            </StackPanel>
+                </StackPanel>
+            </Grid>
 
             <!-- Trailing: Folded Tray + Inline Tray + IME + Weather + Bluetooth + Battery + Network + NowPlaying + Spotlight + Control Center + Clock -->
-            <StackPanel x:Name="RightBarPanel" DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Grid x:Name="RightBarHitGrid" DockPanel.Dock="Right" Background="#01000000" MouseLeftButtonDown="OnBarBackgroundClick">
+                <Border x:Name="RightReadabilityScrim" IsHitTestVisible="False">
+                    <Border.OpacityMask>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#00000000" Offset="0" />
+                            <GradientStop Color="#FF000000" Offset="0.08" />
+                            <GradientStop Color="#FF000000" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.OpacityMask>
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#16000000" Offset="0" />
+                            <GradientStop Color="#06000000" Offset="0.70" />
+                            <GradientStop Color="#00000000" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+                <StackPanel x:Name="RightBarPanel" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,10,0">
                 <Button x:Name="TrayOverflowButton"
                         Style="{StaticResource MenuBarButtonStyle}"
                         Padding="7,0"
@@ -115,7 +142,7 @@
                         MouseRightButtonUp="OnImeRightClick">
                     <glass:DWriteTextBlock Text="{Binding InputMethodLabel}"
                                            FontSize="13"
-                                           FontWeight="Medium"
+                                           FontWeight="Normal"
                                            Foreground="{DynamicResource MenuBarForegroundBrush}"
                                            VerticalAlignment="Center" />
                 </Button>
@@ -123,7 +150,7 @@
                 <Button x:Name="WeatherBarButton"
                         Style="{StaticResource MenuBarButtonStyle}"
                         Padding="7,0"
-                        ToolTip="点击刷新/展开桌面天气"
+                        ToolTip="查看天气与城市预报"
                         Click="OnWeatherBarClick"
                         Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -164,8 +191,8 @@
                         Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <glass:DWriteTextBlock x:Name="BatteryPercentText"
-                                               FontSize="12"
-                                               FontWeight="Medium"
+                                               FontSize="12.5"
+                                               FontWeight="Normal"
                                                TabularFigures="True"
                                                Foreground="{DynamicResource MenuBarForegroundBrush}"
                                                Margin="0,0,5,0"
@@ -238,7 +265,8 @@
                                            Foreground="{DynamicResource MenuBarForegroundBrush}"
                                            VerticalAlignment="Center" />
                 </Button>
-            </StackPanel>
+                </StackPanel>
+            </Grid>
         </DockPanel>
     </Grid>
 </Window>

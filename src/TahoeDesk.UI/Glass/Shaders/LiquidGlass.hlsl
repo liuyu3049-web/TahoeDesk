@@ -249,6 +249,13 @@ float4 PSComposite(VSOut inp) : SV_Target
             tintFlat = lerp(tintFlat, CustomTint.rgb, saturate(CustomTint.a));
         }
         float3 colFlat = lerp(blurredFlat, tintFlat, TintAlpha);
+        // Prevent Dock from turning pure #FFFFFF over bright white maximized pages (e.g. ChatGPT white logo becoming invisible),
+        // while keeping desktop clouds (luma <= 0.85) 100% bright crystal glass!
+        if (IsDarkMode <= 0.5)
+        {
+            float whitePageMask = smoothstep(0.86, 0.97, lumaFlat);
+            colFlat = lerp(colFlat, float3(0.75, 0.78, 0.83), whitePageMask * 0.48);
+        }
         float topSheen = (1.0 - smoothstep(0.0, 0.30, inp.UV.y)) * 0.055 * SpecularStrength;
         colFlat += topSheen + ring * 0.10 * (0.4 + SpecularStrength);
         return float4(saturate(colFlat), 1.0);

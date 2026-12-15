@@ -60,8 +60,8 @@ public sealed class DockCapsuleRim : FrameworkElement
             new GradientStopCollection
             {
                 new(Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF), 0.0),
-                new(Color.FromArgb(0x18, 0x00, 0x00, 0x00), 0.55),
-                new(Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF), 1.0)
+                new(Color.FromArgb(0x28, 0x00, 0x00, 0x00), 0.55),
+                new(Color.FromArgb(0x22, 0x00, 0x00, 0x00), 1.0)
             },
             new Point(0, 0),
             new Point(0.25, 1));
