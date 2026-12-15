@@ -24,6 +24,9 @@ public partial class FileShelfWindow : Window
     private Point _dragStartPoint;
     private bool _dragAllArmed;
     private ShelfItem? _dragSingleItem;
+    private bool _isDarkMode = true;
+    private GlassOpacityPreset _preset = GlassOpacityPreset.Clear;
+    private GlassTintStyle _tintStyle = GlassTintStyle.Clear;
 
     public FileShelfWindow(DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
@@ -35,13 +38,21 @@ public partial class FileShelfWindow : Window
         {
             _selfHwnd = new WindowInteropHelper(this).Handle;
             WindowInteropHelperEx.ApplyShellOverlayStyles(_selfHwnd);
+            WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, _isDarkMode, _preset, _tintStyle);
         };
     }
 
     public void ApplySettings(GlassSettings settings, bool isDarkMode)
     {
         bool effectiveDark = settings.GlassTint == GlassTintStyle.Dark || isDarkMode;
-        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, effectiveDark);
+        _isDarkMode = effectiveDark;
+        _preset = settings.OpacityPreset;
+        _tintStyle = settings.GlassTint;
+        if (_selfHwnd != 0)
+        {
+            WindowInteropHelperEx.ApplyNativeAcrylicGlass(_selfHwnd, effectiveDark, _preset, _tintStyle);
+        }
+        ShellCard.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(effectiveDark, _preset, _tintStyle);
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
         Resources["ShelfFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0x0C, 0x0E, 0x14));

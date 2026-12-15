@@ -1,0 +1,25 @@
+<Window x:Class="TahoeDesk.UI.StageManager.StageManagerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="TahoeDesk Stage Manager"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Topmost="True"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        FontFamily="{DynamicResource MacUiFont}"
+        PreviewMouseWheel="OnStripMouseWheel">
+    <!-- Pure transparent floating canvas: ZERO glass backing box, matching native macOS & Atrium Stage Manager! -->
+    <Grid x:Name="StripRoot" Background="Transparent">
+        <Grid.RenderTransform>
+            <TranslateTransform x:Name="StripSlideTransform" X="0" Y="0" />
+        </Grid.RenderTransform>
+        <StackPanel x:Name="CardsStack"
+                    VerticalAlignment="Center"
+                    HorizontalAlignment="Center" />
+    </Grid>
+</Window>

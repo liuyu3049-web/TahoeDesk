@@ -23,6 +23,28 @@ public enum GlassTintStyle
     Dark
 }
 
+public enum MenuBarStyleMode
+{
+    Transparent,
+    Light,
+    Dark,
+    System
+}
+
+public enum WidgetMaterialMode
+{
+    Glass,
+    Dusk,
+    Color
+}
+
+public enum WidgetSizePreset
+{
+    Small,
+    Medium,
+    Large
+}
+
 public enum DockAutoHideMode
 {
     Off,
@@ -51,8 +73,26 @@ public sealed record GlassSettings
     public GlassTintStyle GlassTint { get; init; } = GlassTintStyle.Clear;
     public double WindowOpacity { get; init; } = 0.88;
     public bool ShowMenuBarBackground { get; init; } = false;
+    public MenuBarStyleMode MenuBarStyle { get; init; } = MenuBarStyleMode.Transparent;
     public bool ShowMenuBarWifiIcon { get; init; } = false;
+    public bool ShowMenuBarWeather { get; init; } = true;
+    public bool ShowMenuBarBluetooth { get; init; } = true;
+    public bool ShowMenuBarNowPlaying { get; init; } = true;
+    public bool ShowMenuBarIme { get; init; } = true;
+    public bool ShowMenuBarSpotlight { get; init; } = true;
+    public bool ShowMenuBarBattery { get; init; } = true;
+    public bool ShowMenuBarTray { get; init; } = true;
+    public bool ColorMenuBarTrayIcons { get; init; } = false;
+    public bool AutoHideMenuBarOnMaximized { get; init; } = false;
+    public IReadOnlyList<string> MenuBarItemOrder { get; init; } = DefaultMenuBarItemOrder;
+    public bool RemoteDesktopSafeGlass { get; init; } = false;
     public bool EnableDynamicIsland { get; init; } = true;
+    public bool EnableStageManager { get; init; } = false;
+    public bool StageManagerOnRight { get; init; } = false;
+    public bool StageManagerAutoHide { get; init; } = false;
+    public bool StageManagerCloseButton { get; init; } = true;
+    public bool StageManagerDragMerge { get; init; } = true;
+    public bool StageManagerAvoidOverlap { get; init; } = true;
     public bool EnableClipboardHistory { get; init; } = true;
     public bool EnableFileShelf { get; init; } = true;
     public bool EnableWindowTiling { get; init; } = true;
@@ -71,6 +111,8 @@ public sealed record GlassSettings
     public bool EnableDockWindowPreview { get; init; } = true;
     public bool ShowVolumeHud { get; init; } = true;
     public bool ShowDesktopWidgets { get; init; } = false;
+    public WidgetMaterialMode WidgetMaterial { get; init; } = WidgetMaterialMode.Color;
+    public WidgetSizePreset WidgetSize { get; init; } = WidgetSizePreset.Medium;
     public bool WidgetClockEnabled { get; init; } = true;
     public bool WidgetSystemMonitorEnabled { get; init; } = true;
     public bool WidgetNotesEnabled { get; init; } = true;
@@ -100,5 +142,36 @@ public sealed record GlassSettings
     public IReadOnlyList<string> PinnedTrayIconKeys { get; init; } = [];
     public IReadOnlyList<string> OverflowTrayOrderKeys { get; init; } = [];
 
-    public static GlassSettings Default => new() { SettingsSchemaVersion = 5 };
+    public static GlassSettings Default => new() { SettingsSchemaVersion = 6 };
+
+    public static readonly IReadOnlyList<string> DefaultMenuBarItemOrder =
+    [
+        "Tray", "Ime", "Weather", "Bluetooth", "Battery", "Wifi", "NowPlaying", "Spotlight", "ControlCenter", "Clock"
+    ];
+
+    public static IReadOnlyList<string> NormalizeMenuBarItemOrder(IReadOnlyList<string>? configured)
+    {
+        var result = new List<string>(DefaultMenuBarItemOrder.Count);
+        var seen = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);
+        if (configured is not null)
+        {
+            foreach (var raw in configured)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                foreach (var canonical in DefaultMenuBarItemOrder)
+                {
+                    if (string.Equals(canonical, raw.Trim(), System.StringComparison.OrdinalIgnoreCase) && seen.Add(canonical))
+                    {
+                        result.Add(canonical);
+                        break;
+                    }
+                }
+            }
+        }
+        foreach (var canonical in DefaultMenuBarItemOrder)
+        {
+            if (seen.Add(canonical)) result.Add(canonical);
+        }
+        return result;
+    }
 }

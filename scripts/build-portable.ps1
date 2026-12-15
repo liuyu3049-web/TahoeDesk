@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 param(
-    [string]$Version = "1.2.5",
+    [string]$Version = "1.3.0",
     [switch]$SelfContained
 )
 
@@ -8,12 +8,17 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$dotnet = Join-Path $repoRoot ".tools\dotnet\dotnet.exe"
-if (-not (Test-Path $dotnet)) {
-    $dotnet = "dotnet"
+$sysDotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+if ($sysDotnet) {
+    $dotnet = $sysDotnet.Source
 } else {
-    $env:DOTNET_ROOT = Join-Path $repoRoot ".tools\dotnet"
-    $env:NUGET_PACKAGES = Join-Path $repoRoot ".tools\nuget"
+    $dotnet = Join-Path $repoRoot ".tools\dotnet\dotnet.exe"
+    if (Test-Path $dotnet) {
+        $env:DOTNET_ROOT = Join-Path $repoRoot ".tools\dotnet"
+        $env:NUGET_PACKAGES = Join-Path $repoRoot ".tools\nuget"
+    } else {
+        $dotnet = "dotnet"
+    }
 }
 
 $distRoot = Join-Path $repoRoot "dist"

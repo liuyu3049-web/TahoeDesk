@@ -58,6 +58,7 @@ public partial class LiquidGlassMenuPopup : Popup
 
         Opened += (_, _) =>
         {
+            GlassSurface.NotifyMoved();
             _dismissHook?.Start();
         };
         Closed += (_, _) =>
@@ -89,7 +90,13 @@ public partial class LiquidGlassMenuPopup : Popup
     {
         _sampler = sampler;
         _preset = preset;
-        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
+        if (sampler is not null)
+        {
+            GlassSurface.AttachSampler(sampler);
+        }
+        GlassSurface.OpacityPreset = preset;
+        GlassSurface.IsDarkMode = isDarkMode;
+        GlassSurface.NotifyMoved();
     }
 
     public void Populate(IReadOnlyList<PopupMenuEntry> entries, bool isDarkMode)

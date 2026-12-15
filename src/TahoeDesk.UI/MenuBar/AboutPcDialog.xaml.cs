@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using TahoeDesk.Core.Config;
 using TahoeDesk.Core.Diagnostics;
@@ -12,9 +13,13 @@ public partial class AboutPcDialog : Window
     public AboutPcDialog(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
         _ = sampler;
-        _ = preset;
         InitializeComponent();
-        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
+        ShellCard.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, preset, GlassTintStyle.Clear);
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, isDarkMode, preset, GlassTintStyle.Clear);
+        };
         ApplyTheme(isDarkMode);
 
         var info = SystemHardwareInfoProvider.Collect();

@@ -152,7 +152,7 @@ public partial class FolderStackPopup : Popup
             Text = label,
             FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
-            FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+            FontFamily = UiTypography.MacFont,
             Foreground = pillFg,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxWidth = 224,

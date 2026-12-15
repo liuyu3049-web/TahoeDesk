@@ -28,6 +28,7 @@ using TahoeDesk.UI.Settings;
 using TahoeDesk.UI.Shelf;
 using TahoeDesk.UI.Shell;
 using TahoeDesk.UI.Spotlight;
+using TahoeDesk.UI.StageManager;
 using TahoeDesk.UI.StandBy;
 using TahoeDesk.UI.Switcher;
 using TahoeDesk.UI.Tray;
@@ -65,7 +66,9 @@ public partial class App : Application
     private NotificationCenterWindow? _notificationCenter;
     private VolumeHudWindow? _volumeHud;
     private DesktopWidgetsWindow? _desktopWidgets;
+    private StageManagerWindow? _stageManager;
     private AppSwitcherWindow? _appSwitcher;
+    private readonly MediaSessionService _menuBarMediaControl = new();
     private DynamicIslandWindow? _dynamicIsland;
     private FileShelfWindow? _fileShelf;
     private QuickLookWindow? _quickLook;
@@ -104,6 +107,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        UiTypography.InitializeApplicationTypography(this);
 
         if (e.Args.Any(a => string.Equals(a, "--restore-taskbar", StringComparison.OrdinalIgnoreCase)))
         {
@@ -127,6 +131,15 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) =>
         {
             LogCrash("Dispatcher", args.Exception);
+            // Recover gracefully from WPF D3D9 render-thread reset (0x88980406) during external monitor hot-unplug!
+            if (args.Exception is System.Runtime.InteropServices.COMException comEx
+                && unchecked((uint)comEx.HResult) == 0x88980406u)
+            {
+                args.Handled = true;
+                LiquidGlassSurface.BroadcastDeviceReset();
+                ScheduleDisplayRebuild();
+                return;
+            }
             CleanupSafe();
             args.Handled = false;
         };
@@ -188,7 +201,9 @@ public partial class App : Application
         var monitors = MonitorContext.GetAllMonitors();
         bool isDark = ResolveIsDarkMode(_settings);
         WindowInteropHelperEx.SetUnifiedShellCardOpacity(_settings.WindowOpacity);
+        LiquidGlassSurface.ConfigureGlobalOverlayOpacity(_settings.WindowOpacity);
         LiquidGlassSurface.ConfigureGlobalTint(_settings.GlassTint, WallpaperLuminanceSampler.GetWallpaperAccentColor());
+        LiquidGlassSurface.ConfigureGlobalRemoteDesktopSafe(_settings.RemoteDesktopSafeGlass);
 
         _taskbarNative = new Win32TaskbarNative();
         _taskbarController = new TaskbarController(_taskbarNative);
@@ -230,6 +245,18 @@ public partial class App : Application
             menuBar.VolumeWheelZoneChanged += PushVolumeZonesToHook;
             menuBar.OtherPopupOpening += () => _notificationCenter?.DismissAnimated();
             menuBar.WindowFlashDetected += HandleWindowFlashDetected;
+            menuBar.WeatherBarRequested += () =>
+            {
+                if (_desktopWidgets is null)
+                {
+                    ApplyUpdatedSettings(_settings with { ShowDesktopWidgets = true, WidgetWeatherEnabled = true });
+                }
+                else
+                {
+                    _desktopWidgets.TriggerWeatherRefresh();
+                }
+            };
+            menuBar.NowPlayingToggleRequested += () => _ = _menuBarMediaControl.TogglePlayPauseAsync();
 
             dock.WindowListProvider = () => _windowTracker?.GetTopLevelWindows() ?? [];
             dock.LaunchpadRequested += () => ToggleLaunchpad(monitor);
@@ -272,15 +299,19 @@ public partial class App : Application
         _windowTracker.WindowMinimizing += OnWindowMinimizing;
         _windowTracker.WindowsChanged += ScheduleDockRefresh;
 
-        // Acquire taskbar suppression + primary top AppBar matching MenuBar height 1:1
+        // Acquire taskbar suppression + optional top AppBar (skipped when AutoHideMenuBarOnMaximized is enabled)
         var primary = _shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells[0];
-        _taskbarController.Acquire(primary.MenuBar.Hwnd, primary.Monitor, topBarDip: (int)Math.Round(primary.MenuBar.Height));
-        foreach (var s in _shells)
+        bool reserveTopBar = !_settings.AutoHideMenuBarOnMaximized;
+        _taskbarController.Acquire(primary.MenuBar.Hwnd, primary.Monitor, topBarDip: (int)Math.Round(primary.MenuBar.Height), reserveTopAppBar: reserveTopBar);
+        if (reserveTopBar)
         {
-            if (s != primary)
+            foreach (var s in _shells)
             {
-                int secHeightPx = (int)Math.Round(s.MenuBar.Height * s.Monitor.DpiScale);
-                _taskbarNative.RegisterTopAppBar(s.MenuBar.Hwnd, secHeightPx, s.Monitor.Bounds);
+                if (s != primary)
+                {
+                    int secHeightPx = (int)Math.Round(s.MenuBar.Height * s.Monitor.DpiScale);
+                    _taskbarNative.RegisterTopAppBar(s.MenuBar.Hwnd, secHeightPx, s.Monitor.Bounds);
+                }
             }
         }
         // Re-hide primary & secondary native taskbars after secondary AppBar registrations
@@ -382,7 +413,7 @@ public partial class App : Application
         _foregroundReconcileTimer.Tick += (_, _) => ReconcileForegroundAndMonitorVisibility();
         _foregroundReconcileTimer.Start();
 
-        _displayRebuildDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _displayRebuildDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
         _displayRebuildDebounceTimer.Tick += (_, _) =>
         {
             _displayRebuildDebounceTimer.Stop();
@@ -448,23 +479,63 @@ public partial class App : Application
 
         try
         {
+            // 1. Detach ALL D3DImage backbuffers synchronously BEFORE closing windows or resetting D3D9/D3D11
+            //    so external-monitor hot-unplug NEVER triggers UCEERR_RENDERTHREADFAILURE (0x88980406)!
+            LiquidGlassSurface.BroadcastDeviceReset();
+
             var oldPrimary = _shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells.FirstOrDefault();
             if (oldPrimary is not null)
             {
                 _hotkeyManager.UnregisterAll();
             }
 
+            // 2. Close & recreate optional monitor-bound overlays (Widgets, Stage Manager, Dynamic Island, etc.)
+            //    so they migrate cleanly onto the laptop's built-in screen with exact fresh DPI & bounds!
+            try { _desktopWidgets?.Close(); } catch { }
+            _desktopWidgets = null;
+            if (_stageManager is not null)
+            {
+                _stageManager.RestoreParkedOnClose = false;
+                try { _stageManager.Close(); } catch { }
+                _stageManager = null;
+            }
+            try { _dynamicIsland?.StopAndDispose(); _dynamicIsland?.Close(); } catch { }
+            _dynamicIsland = null;
+            try { _notificationCenter?.Close(); } catch { }
+            _notificationCenter = null;
+            try { _notificationBanner?.Close(); } catch { }
+            _notificationBanner = null;
+            try { _spotlightWindow?.Close(); } catch { }
+            _spotlightWindow = null;
+            try { _fileShelf?.Close(); } catch { }
+            _fileShelf = null;
+            try { _quickLook?.Close(); } catch { }
+            _quickLook = null;
+            try { _snapOverlay?.Close(); } catch { }
+            _snapOverlay = null;
+            try { _appSwitcher?.Close(); } catch { }
+            _appSwitcher = null;
+
             foreach (var s in _shells)
             {
                 _taskbarNative.UnregisterAppBar(s.MenuBar.Hwnd);
-                s.MenuBar.Close();
-                s.Dock.Close();
+                try { s.MenuBar.Close(); } catch { }
+                try { s.Dock.Close(); } catch { }
             }
             _shells.Clear();
 
-            _backdropSampler.RefreshOutputs();
+            // 3. Re-initialize D3D11 + D3D9Ex on the currently active GPU adapter & refresh wallpaper cache
+            WallpaperLuminanceSampler.InvalidateCache();
+            _backdropSampler.RefreshOutputs(recreateDevices: true);
 
             var monitors = MonitorContext.GetAllMonitors();
+            if (monitors.Count == 0)
+            {
+                // Transient 0-monitor moment during HDMI/DisplayPort switch — retry automatically!
+                ScheduleDisplayRebuild();
+                return;
+            }
+
             bool isDark = ResolveIsDarkMode(_settings);
 
             foreach (var monitor in monitors)
@@ -483,6 +554,18 @@ public partial class App : Application
                 menuBar.NotificationCenterRequested += () => ToggleNotificationCenter(monitor);
                 menuBar.OtherPopupOpening += () => _notificationCenter?.DismissAnimated();
                 menuBar.WindowFlashDetected += HandleWindowFlashDetected;
+                menuBar.WeatherBarRequested += () =>
+                {
+                    if (_desktopWidgets is null)
+                    {
+                        ApplyUpdatedSettings(_settings with { ShowDesktopWidgets = true, WidgetWeatherEnabled = true });
+                    }
+                    else
+                    {
+                        _desktopWidgets.TriggerWeatherRefresh();
+                    }
+                };
+                menuBar.NowPlayingToggleRequested += () => _ = _menuBarMediaControl.TogglePlayPauseAsync();
 
                 dock.WindowListProvider = () => _windowTracker?.GetTopLevelWindows() ?? [];
                 dock.LaunchpadRequested += () => ToggleLaunchpad(monitor);
@@ -490,10 +573,10 @@ public partial class App : Application
                 dock.RemoveRecentAppRequested += RemoveRecentApp;
                 dock.ActivateTrayAppRequested += HandleActivateTrayApp;
                 dock.RecycleBinChanged += () =>
-            {
-                _recycleBinService?.InvalidateCache();
-                RefreshDockItems();
-            };
+                {
+                    _recycleBinService?.InvalidateCache();
+                    RefreshDockItems();
+                };
 
                 menuBar.Show();
                 dock.Show();
@@ -502,13 +585,17 @@ public partial class App : Application
             }
 
             var newPrimary = _shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells[0];
-            _taskbarController.Acquire(newPrimary.MenuBar.Hwnd, newPrimary.Monitor, topBarDip: (int)Math.Round(newPrimary.MenuBar.Height));
-            foreach (var s in _shells)
+            bool reserveTopBar = !_settings.AutoHideMenuBarOnMaximized;
+            _taskbarController.Acquire(newPrimary.MenuBar.Hwnd, newPrimary.Monitor, topBarDip: (int)Math.Round(newPrimary.MenuBar.Height), reserveTopAppBar: reserveTopBar);
+            if (reserveTopBar)
             {
-                if (s != newPrimary)
+                foreach (var s in _shells)
                 {
-                    int secHeightPx = (int)Math.Round(s.MenuBar.Height * s.Monitor.DpiScale);
-                    _taskbarNative.RegisterTopAppBar(s.MenuBar.Hwnd, secHeightPx, s.Monitor.Bounds);
+                    if (s != newPrimary)
+                    {
+                        int secHeightPx = (int)Math.Round(s.MenuBar.Height * s.Monitor.DpiScale);
+                        _taskbarNative.RegisterTopAppBar(s.MenuBar.Hwnd, secHeightPx, s.Monitor.Bounds);
+                    }
                 }
             }
 
@@ -563,6 +650,7 @@ public partial class App : Application
     private void SelfHealTopAppBarsIfNeeded()
     {
         if (_taskbarController is not { IsAcquired: true } || _taskbarNative is null || _shells.Count == 0) return;
+        if (_settings.AutoHideMenuBarOnMaximized) return;
 
         long nowMs = Environment.TickCount64;
         if (nowMs - _lastAppBarHealMs < 2500) return;
@@ -740,6 +828,7 @@ public partial class App : Application
                         bool visChanged = s.MenuBar.Visibility != vis || s.Dock.Visibility != vis;
                         if (s.MenuBar.Visibility != vis) s.MenuBar.Visibility = vis;
                         if (s.Dock.Visibility != vis) s.Dock.Visibility = vis;
+                        s.MenuBar.SetMaximizedOverlap(monMaximized || monFullscreen);
                         s.Dock.SetBottomOverlap(monMaximized || monFullscreen);
                         if (!monFullscreen && !anyCaptureOverlay && (shouldPulseTopmost || visChanged))
                         {
@@ -802,7 +891,26 @@ public partial class App : Application
         }
 
         EvaluatePerMonitorVisibility(fg);
-        foreach (var s in _shells) s.MenuBar.TriggerImmediateImeRefresh();
+        foreach (var s in _shells)
+        {
+            s.MenuBar.TriggerImmediateImeRefresh();
+            Dispatcher.InvokeAsync(() => s.MenuBar.RefreshAdaptiveInkNow());
+        }
+
+        // Raise Desktop Widgets above desktop shell on Win+D (Show Desktop), return to HWND_BOTTOM on any normal app!
+        if (_desktopWidgets is not null)
+        {
+            bool isDesktopFg = string.Equals(fg.ClassName, "WorkerW", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(fg.ClassName, "Progman", StringComparison.OrdinalIgnoreCase);
+            Dispatcher.InvokeAsync(() => _desktopWidgets?.SetShowDesktopRaised(isDesktopFg));
+        }
+
+        if (_stageManager is not null && _windowTracker is not null)
+        {
+            var stageWins = _windowTracker.GetTopLevelWindows();
+            nint fgHwnd = fg.Hwnd;
+            Dispatcher.InvokeAsync(() => _stageManager?.UpdateWindows(stageWins, fgHwnd));
+        }
 
         if (_menuCoordinator is not null && fg.Hwnd != 0 && !IsIgnoredMenuBarHelperProcess(fg.ProcessName))
         {
@@ -891,6 +999,10 @@ public partial class App : Application
             await Dispatcher.InvokeAsync(() =>
             {
                 foreach (var s in _shells) s.Dock.UpdateItems(items);
+                if (_stageManager is not null && _windowTracker is not null)
+                {
+                    _stageManager.UpdateWindows(_windowTracker.GetTopLevelWindows(), _lastForegroundHwnd);
+                }
             });
         }
         catch { }
@@ -964,7 +1076,9 @@ public partial class App : Application
             _clipboardWatcher.Enabled = updated.EnableClipboardHistory;
         }
         WindowInteropHelperEx.SetUnifiedShellCardOpacity(updated.WindowOpacity);
+        LiquidGlassSurface.ConfigureGlobalOverlayOpacity(updated.WindowOpacity);
         LiquidGlassSurface.ConfigureGlobalTint(updated.GlassTint, WallpaperLuminanceSampler.GetWallpaperAccentColor());
+        LiquidGlassSurface.ConfigureGlobalRemoteDesktopSafe(updated.RemoteDesktopSafeGlass);
         _settingsWindow?.SyncExternalSettings(updated);
         SyncHotCornerConfig();
         SyncOptionalModules();
@@ -974,7 +1088,30 @@ public partial class App : Application
         _fileShelf?.ApplySettings(updated, isDark);
         if (_notificationCenter is { IsVisible: true })
         {
-            _notificationCenter.RefreshTheme(isDark);
+            _notificationCenter.RefreshTheme(isDark, updated.OpacityPreset);
+        }
+        if (prev.AutoHideMenuBarOnMaximized != updated.AutoHideMenuBarOnMaximized && _taskbarController is not null && _taskbarNative is not null && _shells.Count > 0)
+        {
+            bool reserveTop = !updated.AutoHideMenuBarOnMaximized;
+            _taskbarController.SetReserveTopAppBar(reserveTop);
+            var primary = _shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells[0];
+            foreach (var s in _shells)
+            {
+                if (s == primary) continue;
+                if (reserveTop)
+                {
+                    int secHeightPx = (int)Math.Round(s.MenuBar.Height * s.Monitor.DpiScale);
+                    _taskbarNative.RegisterTopAppBar(s.MenuBar.Hwnd, secHeightPx, s.Monitor.Bounds);
+                }
+                else
+                {
+                    _taskbarNative.UnregisterAppBar(s.MenuBar.Hwnd);
+                }
+            }
+            if (!_taskbarController.IsTrayPeekActive)
+            {
+                _taskbarController.HandleTaskbarShownEvent();
+            }
         }
         foreach (var s in _shells)
         {
@@ -1370,11 +1507,23 @@ public partial class App : Application
 
     private void OnWindowMinimizing(nint hwnd)
     {
-        if (!_settings.ShowMinimizedWindowsInDock) return;
-        var snap = WindowThumbnailCapturer.CaptureThumbnail(hwnd);
+        if (!_settings.ShowMinimizedWindowsInDock && !_settings.EnableStageManager) return;
+        var snap = WindowThumbnailCapturer.CaptureThumbnail(hwnd, targetWidth: 420, targetHeight: 420);
         if (snap is not null)
         {
             _snapshotCache.Put(hwnd, snap);
+        }
+        if (_stageManager is not null && _windowTracker is not null)
+        {
+            // Refresh Stage Manager right after Windows finishes setting WS_MINIMIZE so the minimized app
+            // (e.g. WeChat) appears in the left perspective strip immediately!
+            _ = Task.Delay(120).ContinueWith(_ =>
+            {
+                if (_cleanedUp || _stageManager is null || _windowTracker is null) return;
+                var wins = _windowTracker.GetTopLevelWindows();
+                var fg = WindowTracker.GetCurrentForegroundHwnd();
+                Dispatcher.InvokeAsync(() => _stageManager?.UpdateWindows(wins, fg));
+            }, TaskScheduler.Default);
         }
     }
 
@@ -1568,7 +1717,7 @@ public partial class App : Application
 
         if (_notificationCenter is null)
         {
-            _notificationCenter = new NotificationCenterWindow(_notificationHistory);
+            _notificationCenter = new NotificationCenterWindow(_notificationHistory, _backdropSampler);
             _notificationCenter.NotificationClicked += HandleNotificationBannerClicked;
         }
         bool willOpen = !_notificationCenter.IsDrawerOpen;
@@ -1576,7 +1725,7 @@ public partial class App : Application
         {
             _notificationBanner.Hide();
         }
-        _notificationCenter.ToggleOnMonitor(shell.Monitor, shell.MenuBar.Height, shell.MenuBar.Hwnd, ResolveIsDarkMode(_settings));
+        _notificationCenter.ToggleOnMonitor(shell.Monitor, shell.MenuBar.Height, shell.MenuBar.Hwnd, ResolveIsDarkMode(_settings), _settings.OpacityPreset);
     }
 
     private void SyncOptionalModules()
@@ -1592,6 +1741,12 @@ public partial class App : Application
             {
                 _desktopWidgets = new DesktopWidgetsWindow(primary.Monitor, _backdropSampler, _settings, isDark);
                 _desktopWidgets.SettingsUpdated += ApplyUpdatedSettings;
+                _desktopWidgets.WeatherSnapshotUpdated += snap =>
+                {
+                    string temp = $"{snap.CurrentTempC}°";
+                    string tip = $"{snap.CityName} · {snap.ConditionText} {snap.CurrentTempC}°（体感 {snap.ApparentTempC}°）";
+                    foreach (var s in _shells) s.MenuBar.UpdateMenuBarWeather(temp, tip, snap.WmoCode);
+                };
                 _desktopWidgets.PomodoroCompleted += () =>
                 {
                     _dynamicIsland?.ShowStatusPulse("🍅", "番茄专注时间到", "休息片刻吧");
@@ -1648,6 +1803,30 @@ public partial class App : Application
         else
         {
             _idleCheckTimer?.Stop();
+        }
+
+        // 3D Perspective Stage Manager (0 bytes RAM when disabled; restores all parked windows when turned off)
+        if (_settings.EnableStageManager)
+        {
+            if (_stageManager is null)
+            {
+                _stageManager = new StageManagerWindow(primary.Monitor, _snapshotCache, _settings, isDark);
+                _stageManager.Show();
+                if (_windowTracker is not null)
+                {
+                    _stageManager.UpdateWindows(_windowTracker.GetTopLevelWindows(), _lastForegroundHwnd);
+                }
+            }
+            else
+            {
+                _stageManager.ApplySettings(primary.Monitor, _settings, isDark);
+            }
+        }
+        else if (_stageManager is not null)
+        {
+            try { _stageManager.RestoreAllParkedWindows(); _stageManager.Close(); } catch { }
+            _stageManager = null;
+            ScheduleMemoryTrim();
         }
 
         // macOS App Switcher (close & free when disabled)
@@ -1788,7 +1967,7 @@ public partial class App : Application
             ?? _shells[0];
 
         // Match ResolveZoomMetricsForWindow (double-click vertical zoom) 1:1: exact 0px flush with MenuBar & Dock capsule!
-        int topClearancePx = (int)Math.Round(shell.MenuBar.Height * mon.DpiScale);
+        int topClearancePx = _settings.AutoHideMenuBarOnMaximized ? 0 : (int)Math.Round(shell.MenuBar.Height * mon.DpiScale);
         int bottomClearancePx = _settings.DockAutoHide != DockAutoHideMode.Always
             ? (int)Math.Round((_settings.DockIconSize + 24) * mon.DpiScale)
             : 0;
@@ -2109,6 +2288,7 @@ public partial class App : Application
         try { _notificationCenter?.Close(); } catch { }
         try { _volumeHud?.Close(); } catch { }
         try { _desktopWidgets?.Close(); } catch { }
+        try { _stageManager?.RestoreAllParkedWindows(); _stageManager?.Close(); } catch { }
         try { _appSwitcher?.Close(); } catch { }
         try { _dynamicIsland?.StopAndDispose(); _dynamicIsland?.Close(); } catch { }
         try { _fileShelf?.Close(); } catch { }

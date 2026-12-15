@@ -126,7 +126,7 @@ public partial class DockWindow : Window
 
         _autoHidePollTimer = new System.Windows.Threading.DispatcherTimer
         {
-            Interval = TimeSpan.FromMilliseconds(65)
+            Interval = TimeSpan.FromMilliseconds(30)
         };
         _autoHidePollTimer.Tick += (_, _) => EvaluateAutoHideCursor();
 
@@ -980,7 +980,9 @@ public partial class DockWindow : Window
         bool isSliding = Math.Abs(_targetSlideY - _currentSlideY) > 0.15;
         if (isSliding)
         {
-            double slideAlpha = 1.0 - Math.Exp(-14.0 * Math.Clamp(dt, 0.001, 0.05));
+            // Snappy macOS-like rise when revealing from bottom edge (24.0), smooth settle when hiding (16.0)
+            double slideRate = _targetSlideY < _currentSlideY ? 24.0 : 16.0;
+            double slideAlpha = 1.0 - Math.Exp(-slideRate * Math.Clamp(dt, 0.001, 0.05));
             _currentSlideY += (_targetSlideY - _currentSlideY) * slideAlpha;
             if (Math.Abs(_targetSlideY - _currentSlideY) < 0.2)
             {
@@ -1287,6 +1289,19 @@ public partial class DockWindow : Window
         _previewHoverTimer.Stop();
         _previewWindow?.HidePreview();
 
+        // Tactile Liquid Glass optical press ripple radiating from the clicked Dock icon
+        try
+        {
+            double rx = CapsuleGlass.ActualWidth * 0.5;
+            if (anchor is FrameworkElement fe && CapsuleGlass.ActualWidth > 10)
+            {
+                Point pt = fe.TransformToAncestor(CapsuleGlass).Transform(new Point(fe.ActualWidth * 0.5, fe.ActualHeight * 0.5));
+                rx = Math.Clamp(pt.X, 10, CapsuleGlass.ActualWidth - 10);
+            }
+            CapsuleGlass.TriggerRipple(rx, CapsuleGlass.ActualHeight * 0.5);
+        }
+        catch { }
+
         switch (model.Kind)
         {
             case DockItemKind.Launchpad:
@@ -1541,6 +1556,7 @@ public partial class DockWindow : Window
             : 1.0;
         double magnifiedLift = Math.Round(_settings.DockIconSize * Math.Max(0.0, activeScale - 1.0));
 
+        _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _contextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
         _contextMenu.PlacementTarget = anchor;
         _contextMenu.VerticalOffset = -(magnifiedLift + 8.0);

@@ -24,7 +24,7 @@ public partial class CalendarPopup : Popup
 
         Opened += (_, _) =>
         {
-            WindowInteropHelperEx.ExcludeVisualFromCapture(Child);
+            GlassSurface.NotifyMoved();
             _displayMonth = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
             RenderMonth();
             _dismissHook.Start();
@@ -48,9 +48,13 @@ public partial class CalendarPopup : Popup
     public void ConfigureVisuals(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
         _isDarkMode = isDarkMode;
-        _ = sampler;
-        _ = preset;
-        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
+        if (sampler is not null)
+        {
+            GlassSurface.AttachSampler(sampler);
+        }
+        GlassSurface.OpacityPreset = preset;
+        GlassSurface.IsDarkMode = isDarkMode;
+        GlassSurface.NotifyMoved();
 
         Resources["CalFgBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["CalSubtleBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x99, 0x12, 0x13, 0x18));

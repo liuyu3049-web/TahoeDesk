@@ -30,7 +30,7 @@ public partial class TrayOverflowPopup : Popup
 
         Opened += (_, _) =>
         {
-            WindowInteropHelperEx.ExcludeVisualFromCapture(Child);
+            GlassSurface.NotifyMoved();
             _dismissHook.Start();
         };
         Closed += (_, _) => _dismissHook.Stop();
@@ -56,9 +56,13 @@ public partial class TrayOverflowPopup : Popup
     public void ConfigureVisuals(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
         _isDarkMode = isDarkMode;
-        _ = sampler;
-        _ = preset;
-        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
+        if (sampler is not null)
+        {
+            GlassSurface.AttachSampler(sampler);
+        }
+        GlassSurface.OpacityPreset = preset;
+        GlassSurface.IsDarkMode = isDarkMode;
+        GlassSurface.NotifyMoved();
 
         Resources["TrayFgBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["TraySubtleBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xA0, 0x12, 0x13, 0x18));

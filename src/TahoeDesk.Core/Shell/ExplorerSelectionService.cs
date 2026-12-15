@@ -11,6 +11,7 @@ namespace TahoeDesk.Core.Shell;
 /// </summary>
 public static class ExplorerSelectionService
 {
+    private static readonly Type? CachedShellAppType = Type.GetTypeFromProgID("Shell.Application");
     public static bool IsExplorerOrDesktopForeground(out nint foregroundHwnd, out bool isDesktop)
     {
         foregroundHwnd = GetForegroundWindow();
@@ -61,7 +62,7 @@ public static class ExplorerSelectionService
         object? shellObj = null;
         try
         {
-            var shellType = Type.GetTypeFromProgID("Shell.Application");
+            var shellType = CachedShellAppType;
             if (shellType is null) return null;
             shellObj = Activator.CreateInstance(shellType);
             if (shellObj is null) return null;
@@ -86,10 +87,8 @@ public static class ExplorerSelectionService
 
             int count = (int)windows.Count;
             long targetHwnd = foregroundHwnd.ToInt64();
-            // Windows 11 tabbed Explorer: EVERY tab shares the same parent CabinetWClass HWND!
-            // Find the currently active ShellTabWindowClass child HWND and match via IServiceProvider -> SID_STopLevelBrowser -> IOleWindow.
             nint activeTabHwnd = FindWindowExW(foregroundHwnd, 0, "ShellTabWindowClass", null);
-            string? fallbackPath = null;
+            dynamic? fallbackWin = null;
 
             for (int i = 0; i < count; i++)
             {
@@ -106,7 +105,7 @@ public static class ExplorerSelectionService
                     {
                         return ExtractFirstSelectedPath(win.Document);
                     }
-                    fallbackPath ??= ExtractFirstSelectedPath(win.Document);
+                    fallbackWin ??= win;
                 }
                 else
                 {
@@ -114,7 +113,7 @@ public static class ExplorerSelectionService
                 }
             }
 
-            return fallbackPath;
+            return fallbackWin is not null ? ExtractFirstSelectedPath(fallbackWin.Document) : null;
         }
         catch
         {

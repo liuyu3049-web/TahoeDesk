@@ -56,6 +56,19 @@ public sealed class PowerModeService
 
     public WindowsPowerMode GetCurrentPowerMode()
     {
+        // Windows 11 Settings (系统 > 电源和电池) displays PowerGetActualOverlayScheme (the active AC/DC user mode),
+        // whereas PowerGetEffectiveOverlayScheme can reflect OEM/DC throttling and disagree with Settings!
+        try
+        {
+            if (PowerGetActualOverlayScheme(out Guid actual) == 0)
+            {
+                if (actual == OverlayBestEfficiency) return WindowsPowerMode.BestPowerEfficiency;
+                if (actual == OverlayBestPerformance) return WindowsPowerMode.BestPerformance;
+                if (actual == OverlayBalanced) return WindowsPowerMode.Balanced;
+            }
+        }
+        catch { }
+
         try
         {
             if (PowerGetEffectiveOverlayScheme(out Guid overlay) == 0)
@@ -137,6 +150,9 @@ public sealed class PowerModeService
     [DllImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerGetActualOverlayScheme(out Guid actualOverlayGuid);
 
     [DllImport("powrprof.dll")]
     private static extern uint PowerGetEffectiveOverlayScheme(out Guid effectiveOverlayGuid);

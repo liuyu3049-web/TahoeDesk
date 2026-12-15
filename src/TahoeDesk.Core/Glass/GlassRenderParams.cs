@@ -13,7 +13,9 @@ public readonly record struct GlassRenderParams(
     float CustomTintR = 0f,
     float CustomTintG = 0f,
     float CustomTintB = 0f,
-    float CustomTintWeight = 0f)
+    float CustomTintWeight = 0f,
+    float Dispersion = 0.22f,
+    float VibrancyBoost = 1.0f)
 {
     public static GlassRenderParams FromPreset(
         GlassOpacityPreset preset,
@@ -23,68 +25,83 @@ public readonly record struct GlassRenderParams(
     {
         if (isOverlayCard)
         {
-            // Menus, Calendar, and Settings panels sit over arbitrary busy/white windows:
-            // use rich 22px frosted blur with genuine macOS translucent glass (not opaque paint!).
+            // Liquid (Clear) vs Balanced vs Frosted presets calibrated after macOS Tahoe / Atrium DESIGN.md:
+            // Liquid: crisp circular lens refraction + RGB chromatic dispersion + specular rim + vibrancy.
+            // Frosted: deeper blur, gentle refraction, low dispersion, zero muddy inner rim on bright backgrounds.
             return preset switch
             {
                 GlassOpacityPreset.Clear => new GlassRenderParams(
                     CornerRadiusPx: cornerRadiusPx,
-                    RefractionBandPx: 8f,
-                    RefractionStrength: 0.0028f,
-                    BlurRadius: 22f,
+                    RefractionBandPx: 18f,
+                    RefractionStrength: 0.0042f,
+                    BlurRadius: 16f,
                     TintAlpha: isDarkMode ? 0.56f : 0.54f,
-                    SpecularStrength: isDarkMode ? 0.36f : 0.58f,
-                    IsDarkMode: isDarkMode),
+                    SpecularStrength: isDarkMode ? 0.56f : 0.70f,
+                    IsDarkMode: isDarkMode,
+                    Dispersion: 0.24f,
+                    VibrancyBoost: 1.15f),
 
                 GlassOpacityPreset.Balanced => new GlassRenderParams(
                     CornerRadiusPx: cornerRadiusPx,
-                    RefractionBandPx: 7f,
-                    RefractionStrength: 0.0022f,
-                    BlurRadius: 24f,
-                    TintAlpha: isDarkMode ? 0.58f : 0.62f,
-                    SpecularStrength: isDarkMode ? 0.30f : 0.48f,
-                    IsDarkMode: isDarkMode),
+                    RefractionBandPx: 14f,
+                    RefractionStrength: 0.0028f,
+                    BlurRadius: 21f,
+                    TintAlpha: isDarkMode ? 0.62f : 0.64f,
+                    SpecularStrength: isDarkMode ? 0.42f : 0.54f,
+                    IsDarkMode: isDarkMode,
+                    Dispersion: 0.12f,
+                    VibrancyBoost: 1.0f),
 
                 _ => new GlassRenderParams(
                     CornerRadiusPx: cornerRadiusPx,
-                    RefractionBandPx: 6f,
-                    RefractionStrength: 0.0016f,
+                    RefractionBandPx: 10f,
+                    RefractionStrength: 0.0014f,
                     BlurRadius: 26f,
                     TintAlpha: isDarkMode ? 0.74f : 0.78f,
-                    SpecularStrength: isDarkMode ? 0.24f : 0.40f,
-                    IsDarkMode: isDarkMode)
+                    SpecularStrength: isDarkMode ? 0.28f : 0.40f,
+                    IsDarkMode: isDarkMode,
+                    Dispersion: 0.04f,
+                    VibrancyBoost: 0.85f)
             };
         }
 
-        // Dock & Top Menu Bar Liquid Glass presets
+        // Dock & Desktop Widget Liquid / Frosted Glass presets
+        // Keep Clear mode genuinely transparent & luminous so Dock never turns opaque milky-white over bright clouds
+        // and Glass Widgets never turn dark charcoal like Dusk!
         return preset switch
         {
             GlassOpacityPreset.Clear => new GlassRenderParams(
                 CornerRadiusPx: cornerRadiusPx,
-                RefractionBandPx: 11f,
-                RefractionStrength: 0.0042f,
-                BlurRadius: 16f,
-                TintAlpha: isDarkMode ? 0.22f : 0.28f,
-                SpecularStrength: isDarkMode ? 0.46f : 0.68f,
-                IsDarkMode: isDarkMode),
+                RefractionBandPx: 22f,
+                RefractionStrength: 0.0058f,
+                BlurRadius: 14f,
+                TintAlpha: isDarkMode ? 0.10f : 0.11f,
+                SpecularStrength: isDarkMode ? 0.68f : 0.78f,
+                IsDarkMode: isDarkMode,
+                Dispersion: 0.30f,
+                VibrancyBoost: 1.22f),
 
             GlassOpacityPreset.Balanced => new GlassRenderParams(
                 CornerRadiusPx: cornerRadiusPx,
-                RefractionBandPx: 9f,
-                RefractionStrength: 0.0032f,
-                BlurRadius: 20f,
-                TintAlpha: isDarkMode ? 0.38f : 0.46f,
-                SpecularStrength: isDarkMode ? 0.38f : 0.55f,
-                IsDarkMode: isDarkMode),
+                RefractionBandPx: 15f,
+                RefractionStrength: 0.0038f,
+                BlurRadius: 19f,
+                TintAlpha: isDarkMode ? 0.24f : 0.26f,
+                SpecularStrength: isDarkMode ? 0.48f : 0.60f,
+                IsDarkMode: isDarkMode,
+                Dispersion: 0.14f,
+                VibrancyBoost: 1.02f),
 
             _ => new GlassRenderParams(
                 CornerRadiusPx: cornerRadiusPx,
-                RefractionBandPx: 8f,
-                RefractionStrength: 0.0022f,
-                BlurRadius: 24f,
-                TintAlpha: isDarkMode ? 0.56f : 0.64f,
-                SpecularStrength: isDarkMode ? 0.30f : 0.44f,
-                IsDarkMode: isDarkMode)
+                RefractionBandPx: 10f,
+                RefractionStrength: 0.0018f,
+                BlurRadius: 25f,
+                TintAlpha: isDarkMode ? 0.42f : 0.46f,
+                SpecularStrength: isDarkMode ? 0.34f : 0.46f,
+                IsDarkMode: isDarkMode,
+                Dispersion: 0.04f,
+                VibrancyBoost: 0.88f)
         };
     }
 }

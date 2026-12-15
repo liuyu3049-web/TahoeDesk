@@ -11,6 +11,7 @@ public sealed class TaskbarController
     private nint _appBarHwnd;
     private MonitorContext? _monitor;
     private int _topBarDip = 28;
+    private bool _reserveTopAppBar = true;
 
     public TaskbarController(ITaskbarNative native)
     {
@@ -20,17 +21,19 @@ public sealed class TaskbarController
     public bool IsAcquired { get; private set; }
     public bool IsTrayPeekActive { get; private set; }
     public bool IsFullscreenYieldActive { get; private set; }
+    public bool ReserveTopAppBar => _reserveTopAppBar;
 
     public event Action<bool>? BarsVisibilityChanged;
     public event Action<bool>? DockYieldForTrayChanged;
 
-    public void Acquire(nint appBarHwnd, MonitorContext primaryMonitor, int topBarDip = 28)
+    public void Acquire(nint appBarHwnd, MonitorContext primaryMonitor, int topBarDip = 28, bool reserveTopAppBar = true)
     {
         lock (_gate)
         {
             _appBarHwnd = appBarHwnd;
             _monitor = primaryMonitor;
             _topBarDip = topBarDip;
+            _reserveTopAppBar = reserveTopAppBar;
             _taskbarHwnd = _native.FindPrimaryTaskbar();
 
             if (_taskbarHwnd != 0)
@@ -38,10 +41,17 @@ public sealed class TaskbarController
                 _native.SetWindowVisible(_taskbarHwnd, false);
             }
 
-            int heightPx = (int)Math.Round(topBarDip * primaryMonitor.DpiScale);
             if (_appBarHwnd != 0)
             {
-                _native.RegisterTopAppBar(_appBarHwnd, heightPx, primaryMonitor.Bounds);
+                if (_reserveTopAppBar)
+                {
+                    int heightPx = (int)Math.Round(topBarDip * primaryMonitor.DpiScale);
+                    _native.RegisterTopAppBar(_appBarHwnd, heightPx, primaryMonitor.Bounds);
+                }
+                else
+                {
+                    _native.UnregisterAppBar(_appBarHwnd);
+                }
             }
 
             // Re-hide native taskbars AFTER AppBar registration because SHAppBarMessage(ABM_SETPOS)
@@ -54,6 +64,31 @@ public sealed class TaskbarController
             IsAcquired = true;
             IsTrayPeekActive = false;
             IsFullscreenYieldActive = false;
+        }
+    }
+
+    public void SetReserveTopAppBar(bool reserve)
+    {
+        lock (_gate)
+        {
+            if (_reserveTopAppBar == reserve) return;
+            _reserveTopAppBar = reserve;
+            if (!IsAcquired || _appBarHwnd == 0 || _monitor is null) return;
+
+            if (reserve)
+            {
+                int heightPx = (int)Math.Round(_topBarDip * _monitor.DpiScale);
+                _native.RegisterTopAppBar(_appBarHwnd, heightPx, _monitor.Bounds);
+            }
+            else
+            {
+                _native.UnregisterAppBar(_appBarHwnd);
+            }
+
+            if (!IsTrayPeekActive && _taskbarHwnd != 0)
+            {
+                _native.SetWindowVisible(_taskbarHwnd, false);
+            }
         }
     }
 
@@ -148,7 +183,7 @@ public sealed class TaskbarController
                 _native.SetWindowVisible(_taskbarHwnd, false);
             }
 
-            if (_appBarHwnd != 0 && _monitor is not null)
+            if (_reserveTopAppBar && _appBarHwnd != 0 && _monitor is not null)
             {
                 int heightPx = (int)Math.Round(_topBarDip * _monitor.DpiScale);
                 _native.RegisterTopAppBar(_appBarHwnd, heightPx, _monitor.Bounds);

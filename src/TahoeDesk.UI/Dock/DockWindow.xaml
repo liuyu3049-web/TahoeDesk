@@ -83,8 +83,9 @@
                                        FontSize="12"
                                        FontWeight="Normal"
                                        FontFamily="SF Pro Text, SF Pro, PingFang SC, Segoe UI, Microsoft YaHei UI"
-                                       TextOptions.TextFormattingMode="Display"
-                                       TextOptions.TextRenderingMode="ClearType"
+                                       TextOptions.TextFormattingMode="Ideal"
+                                       TextOptions.TextRenderingMode="Grayscale"
+                                       TextOptions.TextHintingMode="Animated"
                                        HorizontalAlignment="Center" />
                         </Border>
                     </Grid>

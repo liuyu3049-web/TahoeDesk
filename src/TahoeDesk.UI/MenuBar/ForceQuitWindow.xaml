@@ -3,26 +3,21 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:glass="clr-namespace:TahoeDesk.UI.Glass"
         Title="强制退出应用程序"
-        Width="368"
-        Height="410"
+        Width="340"
+        Height="384"
         WindowStyle="None"
-        AllowsTransparency="True"
+        AllowsTransparency="False"
         Background="Transparent"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
-        TextOptions.TextFormattingMode="Display"
-        TextOptions.TextRenderingMode="ClearType"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="Grayscale"
+        TextOptions.TextHintingMode="Animated"
         Topmost="True">
-    <Grid Margin="14,10,14,16">
-        <Border x:Name="ShellCard"
-                CornerRadius="20"
-                BorderThickness="1">
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="22" ShadowDepth="5" Opacity="0.30" Color="#000000" />
-            </Border.Effect>
-        </Border>
+    <Grid>
+        <Border x:Name="ShellCard" />
         <DockPanel Margin="18,16,18,16">
             <TextBlock DockPanel.Dock="Top"
                        Text="强制退出应用程序"

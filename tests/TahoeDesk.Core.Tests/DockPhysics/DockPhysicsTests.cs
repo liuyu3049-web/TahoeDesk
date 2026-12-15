@@ -70,12 +70,12 @@ public sealed class DockPhysicsTests
     }
 
     [Fact]
-    public void AutoHide_SmartModeHidesOnOverlap_RevealsAfter450MsBottomDwell()
+    public void AutoHide_SmartModeHidesOnOverlap_RevealsAfterTriggerDelayBottomDwell()
     {
         var ctrl = new DockAutoHideController();
         Assert.True(ctrl.ShouldHide(DockAutoHideMode.Smart, hasBottomOverlappingWindow: true, isPointerAtBottomEdge: false, bottomEdgeDwellMs: 0, isMenuOrDragActive: false));
-        Assert.True(ctrl.ShouldHide(DockAutoHideMode.Smart, hasBottomOverlappingWindow: true, isPointerAtBottomEdge: true, bottomEdgeDwellMs: 200, isMenuOrDragActive: false));
-        Assert.False(ctrl.ShouldHide(DockAutoHideMode.Smart, hasBottomOverlappingWindow: true, isPointerAtBottomEdge: true, bottomEdgeDwellMs: 500, isMenuOrDragActive: false));
+        Assert.True(ctrl.ShouldHide(DockAutoHideMode.Smart, hasBottomOverlappingWindow: true, isPointerAtBottomEdge: true, bottomEdgeDwellMs: 60, isMenuOrDragActive: false));
+        Assert.False(ctrl.ShouldHide(DockAutoHideMode.Smart, hasBottomOverlappingWindow: true, isPointerAtBottomEdge: true, bottomEdgeDwellMs: 120, isMenuOrDragActive: false));
         Assert.False(ctrl.ShouldHide(DockAutoHideMode.Smart, hasBottomOverlappingWindow: false, isPointerAtBottomEdge: false, bottomEdgeDwellMs: 0, isMenuOrDragActive: false));
         Assert.False(ctrl.ShouldHide(DockAutoHideMode.Always, hasBottomOverlappingWindow: false, isPointerAtBottomEdge: false, bottomEdgeDwellMs: 0, isMenuOrDragActive: true));
     }

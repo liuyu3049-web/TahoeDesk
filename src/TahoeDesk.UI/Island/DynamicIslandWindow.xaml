@@ -13,6 +13,7 @@
         SizeToContent="WidthAndHeight"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="Grayscale"
+        TextOptions.TextHintingMode="Animated"
         MouseEnter="OnIslandMouseEnter"
         MouseLeave="OnIslandMouseLeave"
         DragOver="OnIslandDragOver"

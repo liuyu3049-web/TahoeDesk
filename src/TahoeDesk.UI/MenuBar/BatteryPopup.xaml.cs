@@ -25,7 +25,7 @@ public partial class BatteryPopup : Popup
 
         Opened += (_, _) =>
         {
-            WindowInteropHelperEx.ExcludeVisualFromCapture(Child);
+            GlassSurface.NotifyMoved();
             _dismissHook.Start();
             RefreshState();
         };
@@ -45,9 +45,13 @@ public partial class BatteryPopup : Popup
 
     public void ConfigureVisuals(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
-        _ = sampler;
-        _ = preset;
-        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
+        if (sampler is not null)
+        {
+            GlassSurface.AttachSampler(sampler);
+        }
+        GlassSurface.OpacityPreset = preset;
+        GlassSurface.IsDarkMode = isDarkMode;
+        GlassSurface.NotifyMoved();
 
         Resources["BatFgBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["BatSubtleBrush"] = new SolidColorBrush(isDarkMode ? Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x92, 0x12, 0x13, 0x18));

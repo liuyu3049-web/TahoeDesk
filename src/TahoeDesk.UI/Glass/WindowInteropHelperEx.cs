@@ -98,9 +98,13 @@ public static class WindowInteropHelperEx
     }
 
     /// <summary>
-    /// Official Windows 11 (22H2 / 23H2 / 24H2) real-time DWM Acrylic frosted glass stack:
-    /// transparent WPF CompositionTarget + full-client DwmExtendFrameIntoClientArea(-1) +
-    /// DWMWCP_ROUND + DWMSBT_TRANSIENTWINDOW (3). Requires WindowStyle="SingleBorderWindow" + WindowChrome.
+    /// True real-time 120fps Windows 11 Acrylic frosted glass stack for borderless WPF windows
+    /// (WindowStyle="None", AllowsTransparency="False", Background="Transparent"):
+    /// - Transparent WPF CompositionTarget + full-client DwmExtendFrameIntoClientArea(-1)
+    /// - Native Win11 rounded corners (DWMWCP_ROUND) + subtle 1px native DWM border + native drop shadow
+    /// - SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND): stays 100% transparent blurred glass
+    ///   even when unfocused, topmost, or during screenshots (never turns opaque gray like DWMSBT_TRANSIENTWINDOW
+    ///   and never renders a duplicate Win32 close button!).
     /// </summary>
     public static void ApplyNativeAcrylicGlass(
         nint hwnd,
@@ -108,69 +112,92 @@ public static class WindowInteropHelperEx
         TahoeDesk.Core.Config.GlassOpacityPreset preset = TahoeDesk.Core.Config.GlassOpacityPreset.Clear,
         TahoeDesk.Core.Config.GlassTintStyle tintStyle = TahoeDesk.Core.Config.GlassTintStyle.Clear)
     {
-        _ = preset;
         if (hwnd == 0) return;
         try
         {
             bool effectiveDark = tintStyle == TahoeDesk.Core.Config.GlassTintStyle.Dark || isDarkMode;
 
-            // 1. Force WPF HwndTarget composition surface transparent so DWM Acrylic shows through
+            // 1. Force WPF HwndTarget composition surface transparent so DWM Acrylic blur shines 100% through
             if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target)
             {
                 target.BackgroundColor = Colors.Transparent;
             }
 
-            // 2. Extend DWM glass frame across the entire client area
+            // 2. Extend DWM glass frame across the entire client area (enables native shadow + per-pixel alpha composite)
             var margins = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
             DwmExtendFrameIntoClientArea(hwnd, ref margins);
 
-            // 3. Apply native Win11 dark/light mode, rounded corners, subtle border, and Acrylic backdrop (3)
+            // 3. Apply native Win11 dark/light mode, rounded corners, and crisp 1px glass border
             int dark = effectiveDark ? 1 : 0;
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
             int corner = DWMWCP_ROUND;
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
-            int borderColor = effectiveDark ? 0x00484A52 : 0x00D8DCE4;
+            int borderColor = effectiveDark ? 0x004E525E : 0x00DCE2EC;
             DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
-            int backdrop = DWMSBT_TRANSIENTWINDOW;
-            DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+
+            // 4. Real-time 120fps DWM Acrylic blur with calibrated translucency scaled by WindowOpacity slider
+            double sliderScale = Math.Clamp((_unifiedCardOpacity - 0.35) / 0.65, 0.25, 1.15);
+            double baseAlpha = preset switch
+            {
+                TahoeDesk.Core.Config.GlassOpacityPreset.Clear => effectiveDark ? 0.36 : 0.32,
+                TahoeDesk.Core.Config.GlassOpacityPreset.Balanced => effectiveDark ? 0.50 : 0.46,
+                _ => effectiveDark ? 0.66 : 0.62
+            };
+            byte a = (byte)Math.Clamp(Math.Round(baseAlpha * sliderScale * 255.0), 22, 212);
+            byte r = effectiveDark ? (byte)0x18 : (byte)0xF6;
+            byte g = effectiveDark ? (byte)0x1A : (byte)0xF8;
+            byte b = effectiveDark ? (byte)0x22 : (byte)0xFC;
+
+            if (tintStyle == TahoeDesk.Core.Config.GlassTintStyle.Tinted)
+            {
+                var ac = WallpaperLuminanceSampler.GetWallpaperAccentColor();
+                r = (byte)Math.Clamp(Math.Round(r * 0.84 + ac.R * 0.16), 0, 255);
+                g = (byte)Math.Clamp(Math.Round(g * 0.84 + ac.G * 0.16), 0, 255);
+                b = (byte)Math.Clamp(Math.Round(b * 0.84 + ac.B * 0.16), 0, 255);
+            }
+
+            uint abgr = ((uint)a << 24) | ((uint)b << 16) | ((uint)g << 8) | r;
+            var policy = new AccentPolicy
+            {
+                AccentState = 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */,
+                AccentFlags = 2,
+                GradientColor = abgr,
+                AnimationId = 0
+            };
+            int size = Marshal.SizeOf<AccentPolicy>();
+            nint ptr = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(policy, ptr, false);
+                var data = new WindowCompositionAttributeData
+                {
+                    Attribute = 19 /* WCA_ACCENT_POLICY */,
+                    Data = ptr,
+                    SizeOfData = size
+                };
+                SetWindowCompositionAttribute(hwnd, ref data);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
         }
         catch { }
     }
 
     /// <summary>
-    /// Subtle translucent wash layered over Windows 11 DWM Acrylic so real-time background blur
-    /// remains unmistakably visible while respecting Clear / Balanced / Frosted and optional Tinted style.
+    /// Hit-testable ultra-transparent overlay brush layered over DWM Acrylic so clicks/DragMove hit everywhere
+    /// without clouding the live 120fps frosted glass blur underneath.
     /// </summary>
     public static SolidColorBrush BuildAcrylicTintBrush(
         bool isDarkMode,
         TahoeDesk.Core.Config.GlassOpacityPreset preset,
         TahoeDesk.Core.Config.GlassTintStyle tintStyle)
     {
-        bool effectiveDark = tintStyle == TahoeDesk.Core.Config.GlassTintStyle.Dark || isDarkMode;
-        byte alpha = preset switch
-        {
-            TahoeDesk.Core.Config.GlassOpacityPreset.Clear => effectiveDark ? (byte)0x10 : (byte)0x0C,
-            TahoeDesk.Core.Config.GlassOpacityPreset.Balanced => effectiveDark ? (byte)0x32 : (byte)0x2E,
-            _ => effectiveDark ? (byte)0x5C : (byte)0x5A
-        };
-
-        Color baseCol = effectiveDark
-            ? Color.FromRgb(0x14, 0x16, 0x1E)
-            : Color.FromRgb(0xFF, 0xFF, 0xFF);
-
-        if (tintStyle == TahoeDesk.Core.Config.GlassTintStyle.Tinted)
-        {
-            var ac = WallpaperLuminanceSampler.GetWallpaperAccentColor();
-            byte r = (byte)Math.Clamp(Math.Round(baseCol.R * 0.86 + ac.R * 0.14), 0, 255);
-            byte g = (byte)Math.Clamp(Math.Round(baseCol.G * 0.86 + ac.G * 0.14), 0, 255);
-            byte b = (byte)Math.Clamp(Math.Round(baseCol.B * 0.86 + ac.B * 0.14), 0, 255);
-            baseCol = Color.FromRgb(r, g, b);
-            alpha = (byte)Math.Min(255, alpha + 0x12);
-        }
-
-        var brush = new SolidColorBrush(Color.FromArgb(alpha, baseCol.R, baseCol.G, baseCol.B));
-        brush.Freeze();
-        return brush;
+        _ = isDarkMode;
+        _ = preset;
+        _ = tintStyle;
+        return HitTestTransparentBrush;
     }
 
     /// <summary>
@@ -228,6 +255,63 @@ public static class WindowInteropHelperEx
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
+
+    /// <summary>
+    /// Applies or disables Windows Acrylic blur via SetWindowCompositionAttribute (zero DXGI overhead).
+    /// Matches Atrium Desktop's MenuBarStyle Light (0x80F0F0F0) / Dark (0x70201E1E) / Transparent (disabled).
+    /// </summary>
+    public static void ApplyClassicAcrylicBackdrop(nint hwnd, bool enabled, bool isDarkMode)
+    {
+        if (hwnd == 0) return;
+        try
+        {
+            var policy = new AccentPolicy
+            {
+                AccentState = enabled ? 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */ : 0 /* ACCENT_DISABLED */,
+                AccentFlags = 2,
+                GradientColor = enabled ? (isDarkMode ? 0x70201E1Eu : 0x80F0F0F0u) : 0u,
+                AnimationId = 0
+            };
+            int size = Marshal.SizeOf<AccentPolicy>();
+            nint ptr = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(policy, ptr, false);
+                var data = new WindowCompositionAttributeData
+                {
+                    Attribute = 19 /* WCA_ACCENT_POLICY */,
+                    Data = ptr,
+                    SizeOfData = size
+                };
+                SetWindowCompositionAttribute(hwnd, ref data);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+        catch { }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AccentPolicy
+    {
+        public int AccentState;
+        public int AccentFlags;
+        public uint GradientColor;
+        public int AnimationId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowCompositionAttributeData
+    {
+        public int Attribute;
+        public nint Data;
+        public int SizeOfData;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowCompositionAttribute(nint hwnd, ref WindowCompositionAttributeData data);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref MARGINS pMarInset);

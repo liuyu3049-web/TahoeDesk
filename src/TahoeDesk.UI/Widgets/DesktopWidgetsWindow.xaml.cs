@@ -35,7 +35,16 @@ public partial class DesktopWidgetsWindow : Window
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOACTIVATE = 0x0010;
+    private static readonly nint HWND_TOP = new(0);
     private static readonly nint HWND_BOTTOM = new(1);
+
+    private bool _raisedForShowDesktop;
+    private bool _isDarkMode;
+    private bool _glassDarkInk;
+    private bool _resizing;
+    private Point _resizeStartScreen;
+    private double _resizeStartWidth;
+    private WeatherForecastSnapshot? _lastWeatherSnapshot;
 
     private sealed class TodoEntry
     {
@@ -45,6 +54,7 @@ public partial class DesktopWidgetsWindow : Window
 
     private static readonly HttpClient WeatherHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
 
+    private readonly DxgiBackdropSampler _sampler;
     private readonly LiveSystemMetricsProvider _metricsProvider = new();
     private readonly MediaSessionService _mediaService = new();
     private readonly DispatcherTimer _clockTimer;
@@ -79,10 +89,14 @@ public partial class DesktopWidgetsWindow : Window
 
     public DesktopWidgetsWindow(MonitorContext monitor, DxgiBackdropSampler sampler, GlassSettings settings, bool isDarkMode)
     {
-        _ = sampler;
+        _sampler = sampler;
         _monitor = monitor;
         _settings = settings;
         InitializeComponent();
+        foreach (var gs in GetAllGlassSurfaces())
+        {
+            gs.AttachSampler(_sampler);
+        }
 
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _clockTimer.Tick += (_, _) => UpdateClock();
@@ -154,6 +168,31 @@ public partial class DesktopWidgetsWindow : Window
 
     public event Action<GlassSettings>? SettingsUpdated;
     public event Action? PomodoroCompleted;
+    public event Action<WeatherForecastSnapshot>? WeatherSnapshotUpdated;
+
+    /// <summary>
+    /// Stays pinned below all normal windows by default, and rises above the desktop layer
+    /// when the user invokes Show Desktop (Win+D) — matching macOS & Atrium Desktop behavior.
+    /// </summary>
+    public void SetShowDesktopRaised(bool raised)
+    {
+        if (_raisedForShowDesktop == raised) return;
+        _raisedForShowDesktop = raised;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != 0)
+        {
+            SetWindowPos(hwnd, raised ? HWND_TOP : HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        if (raised && _settings.WidgetMaterial == WidgetMaterialMode.Glass)
+        {
+            Dispatcher.BeginInvoke(() => ApplyTheme(_isDarkMode), DispatcherPriority.Background);
+        }
+    }
+
+    public void TriggerWeatherRefresh()
+    {
+        _ = RefreshWeatherAsync(force: true);
+    }
 
     public void ApplySettings(MonitorContext monitor, GlassSettings settings, bool isDarkMode)
     {
@@ -211,8 +250,82 @@ public partial class DesktopWidgetsWindow : Window
             }
         }
 
+        _isDarkMode = isDarkMode;
+        ApplySizePreset(settings.WidgetSize);
         ApplyTheme(isDarkMode);
         ApplyPositionFromSettings();
+    }
+
+    private void ApplySizePreset(WidgetSizePreset preset)
+    {
+        Width = preset switch
+        {
+            WidgetSizePreset.Small => 248,
+            WidgetSizePreset.Large => 352,
+            _ => 296
+        };
+        bool compact = preset == WidgetSizePreset.Small;
+        WeatherMetricsPill.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        WeatherDailyDivider.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        WeatherDailyPanel.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        WeatherTempText.FontSize = preset switch
+        {
+            WidgetSizePreset.Small => 32,
+            WidgetSizePreset.Large => 44,
+            _ => 38
+        };
+    }
+
+    private void OnWindowMouseEnter(object sender, MouseEventArgs e)
+    {
+        WidgetResizeHandle.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(1.0, TimeSpan.FromMilliseconds(160)));
+    }
+
+    private void OnWindowMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_resizing) return;
+        WidgetResizeHandle.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.0, TimeSpan.FromMilliseconds(220)));
+    }
+
+    private void OnResizeHandleMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed) return;
+        _resizing = true;
+        _resizeStartScreen = PointToScreen(e.GetPosition(this));
+        _resizeStartWidth = Width;
+        WidgetResizeHandle.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void OnResizeHandleMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_resizing) return;
+        Point cur = PointToScreen(e.GetPosition(this));
+        double dx = (cur.X - _resizeStartScreen.X) / Math.Max(_monitor.DpiScale, 1.0);
+        double targetW = _resizeStartWidth + dx;
+        WidgetSizePreset snapped = targetW < 272 ? WidgetSizePreset.Small
+            : targetW > 324 ? WidgetSizePreset.Large
+            : WidgetSizePreset.Medium;
+        if (snapped != _settings.WidgetSize)
+        {
+            _settings = _settings with { WidgetSize = snapped };
+            ApplySizePreset(snapped);
+            ApplyPositionFromSettings();
+            SettingsUpdated?.Invoke(_settings);
+        }
+    }
+
+    private void OnResizeHandleMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_resizing) return;
+        _resizing = false;
+        WidgetResizeHandle.ReleaseMouseCapture();
+        if (!IsMouseOver)
+        {
+            WidgetResizeHandle.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.0, TimeSpan.FromMilliseconds(200)));
+        }
+        NotifyAllGlassMoved();
+        e.Handled = true;
     }
 
     private void ApplyPositionFromSettings()
@@ -226,34 +339,191 @@ public partial class DesktopWidgetsWindow : Window
         double targetTop = monTop + Math.Clamp(_settings.WidgetTopRatio, 0.03, 0.85) * monH;
         Left = Math.Round(Math.Clamp(targetLeft, monLeft + 4, Math.Max(monLeft + 4, monLeft + monW - Width - 4)));
         Top = Math.Round(Math.Clamp(targetTop, monTop + 32, Math.Max(monTop + 32, monTop + monH - 180)));
+        NotifyAllGlassMoved();
+    }
+
+    private LiquidGlassSurface[] GetAllGlassSurfaces() =>
+    [
+        CalGlass, ClockGlass, SystemGlass, NotesGlass,
+        NowPlayingGlass, TodoGlass, PomodoroGlass, WeatherGlass
+    ];
+
+    private void NotifyAllGlassMoved()
+    {
+        foreach (var gs in GetAllGlassSurfaces())
+        {
+            gs.NotifyMoved();
+        }
     }
 
     private void ApplyTheme(bool isDark)
     {
         static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
-        WindowInteropHelperEx.ApplyUnifiedShellCard(CalShell, isDark);
-        WindowInteropHelperEx.ApplyUnifiedShellCard(ClockShell, isDark);
-        WindowInteropHelperEx.ApplyUnifiedShellCard(SystemShell, isDark);
-        WindowInteropHelperEx.ApplyUnifiedShellCard(NotesShell, isDark);
-        WindowInteropHelperEx.ApplyUnifiedShellCard(NowPlayingShell, isDark);
-        WindowInteropHelperEx.ApplyUnifiedShellCard(TodoShell, isDark);
-        WindowInteropHelperEx.ApplyUnifiedShellCard(PomodoroShell, isDark);
-        WindowInteropHelperEx.ApplyUnifiedShellCard(WeatherShell, isDark);
+        Border[] shells = [CalShell, ClockShell, SystemShell, NotesShell, NowPlayingShell, TodoShell, PomodoroShell, WeatherShell];
+        LiquidGlassSurface[] glassSurfaces = GetAllGlassSurfaces();
+        WidgetMaterialMode mat = _settings.WidgetMaterial;
 
-        var fg = Freeze(isDark ? Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF6, 0x0F, 0x11, 0x17));
-        var subtle = Freeze(isDark ? Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xC8, 0x14, 0x16, 0x20));
-        var placeholder = Freeze(isDark ? Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x84, 0x14, 0x16, 0x20));
-        var border = Freeze(isDark ? Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x3A, 0x00, 0x00, 0x00));
+        bool darkText;
+        Brush fg, subtle, placeholder, border, ringTrack, innerPill;
 
-        ClockDialBg.Fill = Freeze(isDark ? Color.FromArgb(0x46, 0x10, 0x12, 0x1A) : Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
+        if (mat == WidgetMaterialMode.Dusk)
+        {
+            // Dusk (暮色): translucent dark scrim + pure monochrome white ink (macOS dimmed desktop widget style)
+            foreach (var gs in glassSurfaces) gs.Visibility = Visibility.Collapsed;
+            var duskBg = new LinearGradientBrush(Color.FromArgb(0x8E, 0x16, 0x18, 0x20), Color.FromArgb(0x7C, 0x10, 0x12, 0x18), 90);
+            duskBg.Freeze();
+            var duskBorder = Freeze(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
+            foreach (var s in shells)
+            {
+                s.Background = duskBg;
+                s.BorderBrush = duskBorder;
+            }
+            darkText = false;
+            fg = Freeze(Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF));
+            subtle = Freeze(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
+            placeholder = Freeze(Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF));
+            border = duskBorder;
+            ringTrack = Freeze(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF));
+            innerPill = Freeze(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+        }
+        else if (mat == WidgetMaterialMode.Glass)
+        {
+            // Glass (液态玻璃): real GPU Liquid Glass blur + real-time desktop wallpaper adaptive ink!
+            // Sample the live wallpaper flank beside the widgets ONLY when uncovered by app windows;
+            // if a maximized app window covers the flank during startup/hotplug, fall back to the
+            // guaranteed-uncovered top wallpaper strip above the widget column (never misled by img0.jpg!).
+            double sampleLeft = _settings.WidgetLeftRatio >= 0.45
+                ? Math.Max(0.02, _settings.WidgetLeftRatio - 0.08)
+                : Math.Min(0.90, _settings.WidgetLeftRatio + 0.24);
+            double sampleTop = Math.Clamp(_settings.WidgetTopRatio, 0.04, 0.65);
+            int probeX = _monitor.Bounds.Left + (int)Math.Round((sampleLeft + 0.03) * _monitor.Bounds.Width);
+            int probeY = _monitor.Bounds.Top + (int)Math.Round((sampleTop + 0.10) * _monitor.Bounds.Height);
+            float regionLuma;
+            if (IsDesktopWallpaperVisibleAt(probeX, probeY)
+                && WallpaperLuminanceSampler.TrySampleLiveMonitorRegionLuminance(_monitor.Bounds, sampleLeft, sampleTop, 0.06, 0.26, out regionLuma))
+            {
+                // Exact live wallpaper luminance right beside the widget stack
+            }
+            else if (WallpaperLuminanceSampler.TrySampleLiveMonitorTopStripLuminance(_monitor.Bounds, 32, out float topL, out float topR))
+            {
+                regionLuma = _settings.WidgetLeftRatio >= 0.45 ? topR : topL;
+            }
+            else
+            {
+                regionLuma = WallpaperLuminanceSampler.SampleNormalizedRegionLuminance(
+                    _settings.WidgetLeftRatio, _settings.WidgetTopRatio, 0.20, 0.28, fallback: 0.25f);
+            }
+            _glassDarkInk = TahoeDesk.Core.Glass.AdaptiveInkClassifier.NextDarkInk(_glassDarkInk, regionLuma);
+            darkText = _glassDarkInk;
+
+            foreach (var gs in glassSurfaces)
+            {
+                gs.OpacityPreset = _settings.OpacityPreset;
+                // Liquid Glass widgets ALWAYS use luminous crystal-clear glass optics (IsDarkMode = false)
+                // so they look unmistakably glassy & vibrant over dark skies rather than dark charcoal like Dusk (暮色),
+                // while foreground ink adapts independently to crisp pure white over dark skies!
+                gs.IsDarkMode = false;
+                gs.Visibility = Visibility.Visible;
+                gs.NotifyMoved();
+            }
+
+            // GlassSurface renders the full blurred glass, lens rim, and soft shadow; Shell stays transparent hit-test only
+            var glassBorder = Freeze(darkText ? Color.FromArgb(0x36, 0x00, 0x00, 0x00) : Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
+            foreach (var s in shells)
+            {
+                s.Background = WindowInteropHelperEx.AcrylicHitTestBrush;
+                s.BorderBrush = Brushes.Transparent;
+            }
+
+            fg = Freeze(darkText ? Color.FromArgb(0xF0, 0x11, 0x13, 0x17) : Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF));
+            subtle = Freeze(darkText ? Color.FromArgb(0xB0, 0x11, 0x13, 0x17) : Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
+            placeholder = Freeze(darkText ? Color.FromArgb(0x78, 0x11, 0x13, 0x17) : Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF));
+            border = glassBorder;
+            ringTrack = Freeze(darkText ? Color.FromArgb(0x2A, 0x00, 0x00, 0x00) : Color.FromArgb(0x3E, 0xFF, 0xFF, 0xFF));
+            innerPill = Freeze(darkText ? Color.FromArgb(0x1E, 0x00, 0x00, 0x00) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+        }
+        else
+        {
+            // Color (原色): crisp opaque/frosted macOS cards + dynamic Sky-Gradient Weather Card!
+            foreach (var gs in glassSurfaces) gs.Visibility = Visibility.Collapsed;
+            foreach (var s in shells)
+            {
+                WindowInteropHelperEx.ApplyUnifiedShellCard(s, isDark);
+            }
+            darkText = !isDark;
+            fg = Freeze(isDark ? Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF6, 0x0F, 0x11, 0x17));
+            subtle = Freeze(isDark ? Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xC8, 0x14, 0x16, 0x20));
+            placeholder = Freeze(isDark ? Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x84, 0x14, 0x16, 0x20));
+            border = Freeze(isDark ? Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x3A, 0x00, 0x00, 0x00));
+            ringTrack = Freeze(isDark ? Color.FromArgb(0x3E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0x00, 0x00, 0x00));
+            innerPill = Freeze(isDark ? Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00));
+        }
+
+        ClockDialBg.Fill = Freeze(darkText ? Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x46, 0x10, 0x12, 0x1A));
         ClockDialBg.Stroke = border;
 
         Resources["WgFgBrush"] = fg;
         Resources["WgSubtleBrush"] = subtle;
         Resources["WgPlaceholderBrush"] = placeholder;
-        Resources["WgRingTrackBrush"] = Freeze(isDark ? Color.FromArgb(0x3E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0x00, 0x00, 0x00));
-        Resources["WgInnerPillBrush"] = Freeze(isDark ? Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00));
+        Resources["WgRingTrackBrush"] = ringTrack;
+        Resources["WgInnerPillBrush"] = innerPill;
+
+        ApplyWeatherMaterialSurface(fg, subtle, ringTrack, innerPill);
+    }
+
+    private void ApplyWeatherMaterialSurface(Brush defaultFg, Brush defaultSubtle, Brush defaultTrack, Brush defaultPill)
+    {
+        static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+
+        if (_settings.WidgetMaterial == WidgetMaterialMode.Color)
+        {
+            // Dynamic macOS Sky-Gradient Weather Face (Atrium widget_weather_face.cpp palettes)
+            var (topRgb, botRgb) = GetWeatherSkyGradient(_lastWeatherSnapshot);
+            var sky = new LinearGradientBrush(topRgb, botRgb, 90);
+            sky.Freeze();
+            WeatherShell.Background = sky;
+            WeatherShell.BorderBrush = Freeze(Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF));
+
+            Resources["WgWeatherFgBrush"] = Freeze(Color.FromArgb(0xFA, 0xFF, 0xFF, 0xFF));
+            Resources["WgWeatherSubtleBrush"] = Freeze(Color.FromArgb(0xD2, 0xFF, 0xFF, 0xFF));
+            Resources["WgWeatherTrackBrush"] = Freeze(Color.FromArgb(0x3C, 0xFF, 0xFF, 0xFF));
+            Resources["WgWeatherPillBrush"] = Freeze(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+        }
+        else
+        {
+            Resources["WgWeatherFgBrush"] = defaultFg;
+            Resources["WgWeatherSubtleBrush"] = defaultSubtle;
+            Resources["WgWeatherTrackBrush"] = defaultTrack;
+            Resources["WgWeatherPillBrush"] = defaultPill;
+        }
+    }
+
+    private static (Color Top, Color Bottom) GetWeatherSkyGradient(WeatherForecastSnapshot? s)
+    {
+        if (s is null)
+        {
+            return (Color.FromRgb(0x2F, 0x7B, 0xD6), Color.FromRgb(0x63, 0xA9, 0xEA));
+        }
+
+        return s.ConditionKind switch
+        {
+            WeatherConditionKind.ClearDay or WeatherConditionKind.PartlyCloudyDay =>
+                (Color.FromRgb(0x2F, 0x7B, 0xD6), Color.FromRgb(0x63, 0xA9, 0xEA)),
+            WeatherConditionKind.ClearNight or WeatherConditionKind.PartlyCloudyNight =>
+                (Color.FromRgb(0x0C, 0x16, 0x31), Color.FromRgb(0x2A, 0x3E, 0x68)),
+            WeatherConditionKind.Cloudy or WeatherConditionKind.Fog =>
+                s.IsDay
+                    ? (Color.FromRgb(0x6A, 0x7E, 0x92), Color.FromRgb(0x98, 0xA8, 0xB8))
+                    : (Color.FromRgb(0x26, 0x2F, 0x3C), Color.FromRgb(0x47, 0x52, 0x5F)),
+            WeatherConditionKind.Snow =>
+                s.IsDay
+                    ? (Color.FromRgb(0x7F, 0x95, 0xAC), Color.FromRgb(0xAF, 0xC0, 0xD0))
+                    : (Color.FromRgb(0x2B, 0x36, 0x46), Color.FromRgb(0x4C, 0x58, 0x68)),
+            _ => s.IsDay
+                ? (Color.FromRgb(0x4A, 0x5D, 0x70), Color.FromRgb(0x72, 0x86, 0x99))
+                : (Color.FromRgb(0x1D, 0x25, 0x30), Color.FromRgb(0x3A, 0x45, 0x52))
+        };
     }
 
     private void OnNotesContainerSizeChanged(object sender, SizeChangedEventArgs e)
@@ -361,6 +631,10 @@ public partial class DesktopWidgetsWindow : Window
             double lr = Math.Clamp((Left - monLeft) / monW, 0.0, 0.94);
             double tr = Math.Clamp((Top - monTop) / monH, 0.03, 0.85);
             _settings = _settings with { WidgetLeftRatio = Math.Round(lr, 4), WidgetTopRatio = Math.Round(tr, 4) };
+            if (_settings.WidgetMaterial == WidgetMaterialMode.Glass)
+            {
+                ApplyTheme(_isDarkMode);
+            }
             SettingsUpdated?.Invoke(_settings);
         }
         catch { }
@@ -865,6 +1139,17 @@ public partial class DesktopWidgetsWindow : Window
 
     private void RenderWeatherSnapshot(WeatherForecastSnapshot s)
     {
+        _lastWeatherSnapshot = s;
+        if (_settings.WidgetMaterial == WidgetMaterialMode.Color)
+        {
+            ApplyWeatherMaterialSurface(
+                Resources["WgFgBrush"] as Brush ?? Brushes.White,
+                Resources["WgSubtleBrush"] as Brush ?? Brushes.LightGray,
+                Resources["WgRingTrackBrush"] as Brush ?? Brushes.Gray,
+                Resources["WgInnerPillBrush"] as Brush ?? Brushes.Gray);
+        }
+        WeatherSnapshotUpdated?.Invoke(s);
+
         WeatherCityText.Text = s.CityName;
         WeatherTempText.Text = $"{s.CurrentTempC}°";
         WeatherFeelsLikeText.Text = $"体感 {s.ApparentTempC}°";
@@ -894,7 +1179,7 @@ public partial class DesktopWidgetsWindow : Window
                 FontSize = 10,
                 HorizontalAlignment = HorizontalAlignment.Center
             };
-            hrTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgSubtleBrush");
+            hrTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgWeatherSubtleBrush");
             col.Children.Add(hrTxt);
 
             var icon = WeatherIconBuilder.Create(h.Kind, 20);
@@ -908,7 +1193,7 @@ public partial class DesktopWidgetsWindow : Window
                 FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center
             };
-            tempTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgFgBrush");
+            tempTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgWeatherFgBrush");
             col.Children.Add(tempTxt);
             if (h.PrecipProbability >= 20)
             {
@@ -954,7 +1239,7 @@ public partial class DesktopWidgetsWindow : Window
                     FontWeight = FontWeights.SemiBold,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                dayTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgFgBrush");
+                dayTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgWeatherFgBrush");
                 Grid.SetColumn(dayTxt, 0);
                 row.Children.Add(dayTxt);
 
@@ -975,7 +1260,7 @@ public partial class DesktopWidgetsWindow : Window
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 6, 0)
                 };
-                minTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgSubtleBrush");
+                minTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgWeatherSubtleBrush");
                 Grid.SetColumn(minTxt, 2);
                 row.Children.Add(minTxt);
 
@@ -985,7 +1270,7 @@ public partial class DesktopWidgetsWindow : Window
                 double widthFrac = Math.Clamp((d.MaxTempC - d.MinTempC) / span, 0.15, 1.0 - leftFrac);
                 var barHost = new Grid { Height = 4.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 2, 0) };
                 var trackBar = new Border { CornerRadius = new CornerRadius(2.25) };
-                trackBar.SetResourceReference(Border.BackgroundProperty, "WgRingTrackBrush");
+                trackBar.SetResourceReference(Border.BackgroundProperty, "WgWeatherTrackBrush");
                 barHost.Children.Add(trackBar);
                 var fillGrid = new Grid();
                 fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, leftFrac * trackWidth), GridUnitType.Star) });
@@ -1006,7 +1291,7 @@ public partial class DesktopWidgetsWindow : Window
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                maxTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgFgBrush");
+                maxTxt.SetResourceReference(TextBlock.ForegroundProperty, "WgWeatherFgBrush");
                 Grid.SetColumn(maxTxt, 4);
                 row.Children.Add(maxTxt);
 
@@ -1028,7 +1313,7 @@ public partial class DesktopWidgetsWindow : Window
         if (msg == WM_WINDOWPOSCHANGING && lParam != 0)
         {
             var wp = Marshal.PtrToStructure<WINDOWPOS>(lParam);
-            wp.hwndInsertAfter = HWND_BOTTOM;
+            wp.hwndInsertAfter = _raisedForShowDesktop ? HWND_TOP : HWND_BOTTOM;
             Marshal.StructureToPtr(wp, lParam, false);
         }
         return 0;
@@ -1051,6 +1336,37 @@ public partial class DesktopWidgetsWindow : Window
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtrW(nint hWnd, int nIndex, nint dwNewLong);
+
+    private static bool IsDesktopWallpaperVisibleAt(int screenX, int screenY)
+    {
+        nint h = WindowFromPoint(new POINT { X = screenX, Y = screenY });
+        if (h == 0) return false;
+        nint root = GetAncestor(h, 2 /* GA_ROOT */);
+        if (root != 0) h = root;
+        var sb = new System.Text.StringBuilder(64);
+        int len = GetClassNameW(h, sb, sb.Capacity);
+        if (len <= 0) return false;
+        string cls = sb.ToString();
+        return string.Equals(cls, "Progman", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(cls, "WorkerW", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(cls, "SysListView32", StringComparison.OrdinalIgnoreCase);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(POINT pt);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint hWnd, uint gaFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassNameW(nint hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

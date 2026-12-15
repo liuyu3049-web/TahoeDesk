@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using TahoeDesk.Core.Config;
 using TahoeDesk.Core.Notifications;
 using TahoeDesk.Core.Shell;
 using TahoeDesk.UI.Glass;
@@ -19,18 +20,25 @@ namespace TahoeDesk.UI.Notifications;
 public partial class NotificationCenterWindow : Window
 {
     private readonly NotificationHistoryStore _store;
+    private readonly DxgiBackdropSampler? _sampler;
     private readonly OutsideClickDismissHook _dismissHook;
     private DateTime _displayMonth = new(DateTime.Now.Year, DateTime.Now.Month, 1);
+    private GlassOpacityPreset _preset = GlassOpacityPreset.Clear;
     private bool _isDarkMode = true;
     private bool _isDismissing;
     private nint _ownerMenuBarHwnd;
 
     public bool IsDrawerOpen => IsVisible && !_isDismissing;
 
-    public NotificationCenterWindow(NotificationHistoryStore store)
+    public NotificationCenterWindow(NotificationHistoryStore store, DxgiBackdropSampler? sampler = null)
     {
         _store = store;
+        _sampler = sampler;
         InitializeComponent();
+        if (_sampler is not null)
+        {
+            GlassSurface.AttachSampler(_sampler);
+        }
 
         _dismissHook = new OutsideClickDismissHook(
             CollectOpenHwnds,
@@ -57,7 +65,7 @@ public partial class NotificationCenterWindow : Window
         if (hwnd != 0) yield return hwnd;
     }
 
-    public void ToggleOnMonitor(MonitorContext monitor, double menuBarHeightDip, nint ownerMenuBarHwnd, bool isDarkMode)
+    public void ToggleOnMonitor(MonitorContext monitor, double menuBarHeightDip, nint ownerMenuBarHwnd, bool isDarkMode, GlassOpacityPreset preset = GlassOpacityPreset.Clear)
     {
         if (IsVisible && !_isDismissing)
         {
@@ -68,7 +76,9 @@ public partial class NotificationCenterWindow : Window
         _isDismissing = false;
         _ownerMenuBarHwnd = ownerMenuBarHwnd;
         _isDarkMode = isDarkMode;
-        ApplyTheme(isDarkMode);
+        _preset = preset;
+        _sampler?.CaptureLivePopupBackdrop(monitor.Bounds);
+        ApplyTheme(isDarkMode, preset);
         RebuildNotificationsList();
         RebuildCalendarGrid();
 
@@ -77,8 +87,8 @@ public partial class NotificationCenterWindow : Window
         double heightDip = monitor.Bounds.Height / monitor.DpiScale;
 
         Left = Math.Round(rightDip - Width);
-        Top = Math.Round(topDip + menuBarHeightDip + 2);
-        MaxHeight = Math.Max(420, heightDip - menuBarHeightDip - 86);
+        Top = Math.Round(topDip + menuBarHeightDip - 4);
+        MaxHeight = Math.Max(420, heightDip - menuBarHeightDip - 80);
         NotificationsScroll.MaxHeight = Math.Max(180, MaxHeight - 295);
 
         SlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
@@ -87,6 +97,7 @@ public partial class NotificationCenterWindow : Window
         Opacity = 0;
 
         Show();
+        GlassSurface.NotifyMoved();
         Activate();
         _dismissHook.Start();
 
@@ -116,23 +127,27 @@ public partial class NotificationCenterWindow : Window
         BeginAnimation(OpacityProperty, fade);
     }
 
-    public void RefreshTheme(bool isDark)
+    public void RefreshTheme(bool isDark, GlassOpacityPreset preset = GlassOpacityPreset.Clear)
     {
-        ApplyTheme(isDark);
+        _isDarkMode = isDark;
+        _preset = preset;
+        ApplyTheme(isDark, preset);
         RebuildNotificationsList();
     }
 
-    private void ApplyTheme(bool isDark)
+    private void ApplyTheme(bool isDark, GlassOpacityPreset preset)
     {
         static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
-        WindowInteropHelperEx.ApplyUnifiedShellCard(DrawerShell, isDark);
+        GlassSurface.OpacityPreset = preset;
+        GlassSurface.IsDarkMode = isDark;
+        GlassSurface.NotifyMoved();
 
         Resources["NcFgBrush"] = Freeze(isDark ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
         Resources["NcSubtleBrush"] = Freeze(isDark ? Color.FromArgb(0x9C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x8C, 0x12, 0x13, 0x18));
-        Resources["NcCardBgBrush"] = Freeze(isDark ? Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
-        Resources["NcCardHoverBrush"] = Freeze(isDark ? Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF));
-        Resources["NcCardBorderBrush"] = Freeze(isDark ? Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0x00, 0x00, 0x00));
+        Resources["NcCardBgBrush"] = Freeze(isDark ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF));
+        Resources["NcCardHoverBrush"] = Freeze(isDark ? Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x6E, 0xFF, 0xFF, 0xFF));
+        Resources["NcCardBorderBrush"] = Freeze(isDark ? Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0x00, 0x00, 0x00));
         Resources["NcBtnBgBrush"] = Freeze(isDark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
     }
 

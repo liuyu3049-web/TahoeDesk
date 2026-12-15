@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -20,6 +21,7 @@ public partial class QuickSettingsWindow : Window
     private readonly Action<string>? _onQuickCommand;
     private readonly Func<(int Total, int Added)>? _onImportTaskbarPins;
     private GlassSettings _current;
+    private bool _isDarkMode;
     private bool _loading = true;
 
     public QuickSettingsWindow(
@@ -42,7 +44,10 @@ public partial class QuickSettingsWindow : Window
         _onImportTaskbarPins = onImportTaskbarPins;
 
         WindowInteropHelperEx.SetUnifiedShellCardOpacity(settings.WindowOpacity);
+        LiquidGlassSurface.ConfigureGlobalOverlayOpacity(settings.WindowOpacity);
         ApplyWindowTheme(isDarkMode);
+
+        SourceInitialized += (_, _) => ApplyNativeGlass();
 
         SelectComboByTag(ThemeCombo, settings.Theme.ToString());
         SelectComboByTag(OpacityCombo, settings.OpacityPreset.ToString());
@@ -51,7 +56,22 @@ public partial class QuickSettingsWindow : Window
         WindowOpacityValueText.Text = $"{Math.Round(clampedWinOpacity * 100)}%";
         SelectComboByTag(GlassTintCombo, settings.GlassTint.ToString());
         SelectComboByTag(AutoHideCombo, settings.DockAutoHide.ToString());
-        MenuBarBgCheck.IsChecked = settings.ShowMenuBarBackground;
+        MenuBarStyleMode effectiveStyle = settings.MenuBarStyle == MenuBarStyleMode.Transparent && settings.ShowMenuBarBackground
+            ? MenuBarStyleMode.System
+            : settings.MenuBarStyle;
+        SelectComboByTag(MenuBarStyleCombo, effectiveStyle.ToString());
+        MbTrayCheck.IsChecked = settings.ShowMenuBarTray;
+        MbWeatherCheck.IsChecked = settings.ShowMenuBarWeather;
+        MbImeCheck.IsChecked = settings.ShowMenuBarIme;
+        MbBtCheck.IsChecked = settings.ShowMenuBarBluetooth;
+        MbBatteryCheck.IsChecked = settings.ShowMenuBarBattery;
+        MbWifiCheck.IsChecked = settings.ShowMenuBarWifiIcon;
+        MbSpotlightCheck.IsChecked = settings.ShowMenuBarSpotlight;
+        MbNowPlayingCheck.IsChecked = settings.ShowMenuBarNowPlaying;
+        ColorTrayIconsCheck.IsChecked = settings.ColorMenuBarTrayIcons;
+        AutoHideMenuBarCheck.IsChecked = settings.AutoHideMenuBarOnMaximized;
+        RebuildMenuBarOrderList();
+        RemoteDesktopGlassCheck.IsChecked = settings.RemoteDesktopSafeGlass;
         DynamicIslandCheck.IsChecked = settings.EnableDynamicIsland;
         ClipboardHistoryCheck.IsChecked = settings.EnableClipboardHistory;
         FileShelfCheck.IsChecked = settings.EnableFileShelf;
@@ -69,6 +89,8 @@ public partial class QuickSettingsWindow : Window
         DockPreviewCheck.IsChecked = settings.EnableDockWindowPreview;
         ShowVolumeHudCheck.IsChecked = settings.ShowVolumeHud;
         DesktopWidgetsCheck.IsChecked = settings.ShowDesktopWidgets;
+        SelectComboByTag(WidgetMaterialCombo, settings.WidgetMaterial.ToString());
+        SelectComboByTag(WidgetSizeCombo, settings.WidgetSize.ToString());
         WidgetClockCheck.IsChecked = settings.WidgetClockEnabled;
         WidgetSystemCheck.IsChecked = settings.WidgetSystemMonitorEnabled;
         WidgetNotesCheck.IsChecked = settings.WidgetNotesEnabled;
@@ -78,6 +100,12 @@ public partial class QuickSettingsWindow : Window
         WidgetWeatherCheck.IsChecked = settings.WidgetWeatherEnabled;
         WeatherCityBox.Text = settings.WidgetWeatherCity ?? string.Empty;
         WeatherCityBoxPlaceholder.Visibility = string.IsNullOrEmpty(WeatherCityBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        StageManagerCheck.IsChecked = settings.EnableStageManager;
+        StageRightCheck.IsChecked = settings.StageManagerOnRight;
+        StageAutoHideCheck.IsChecked = settings.StageManagerAutoHide;
+        StageCloseBtnCheck.IsChecked = settings.StageManagerCloseButton;
+        StageDragMergeCheck.IsChecked = settings.StageManagerDragMerge;
+        StageAvoidCheck.IsChecked = settings.StageManagerAvoidOverlap;
         MacAppSwitcherCheck.IsChecked = settings.EnableMacAppSwitcher;
         SelectComboByTag(HotCornerTLCombo, settings.HotCornerTopLeft.ToString());
         SelectComboByTag(HotCornerTRCombo, settings.HotCornerTopRight.ToString());
@@ -112,6 +140,20 @@ public partial class QuickSettingsWindow : Window
             WeatherCityBoxPlaceholder.Visibility = string.IsNullOrEmpty(city) ? Visibility.Visible : Visibility.Collapsed;
             _loading = false;
         }
+        _loading = true;
+        SelectComboByTag(WidgetSizeCombo, latest.WidgetSize.ToString());
+        SelectComboByTag(WidgetMaterialCombo, latest.WidgetMaterial.ToString());
+        _loading = false;
+    }
+
+    private void ApplyNativeGlass()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != 0)
+        {
+            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, _isDarkMode, _current.OpacityPreset, _current.GlassTint);
+        }
+        ShellCard.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(_isDarkMode, _current.OpacityPreset, _current.GlassTint);
     }
 
     private void ApplyWindowTheme(bool isDarkMode)
@@ -123,17 +165,23 @@ public partial class QuickSettingsWindow : Window
             return b;
         }
 
-        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
+        _isDarkMode = isDarkMode;
+        bool effectiveDark = _current.GlassTint == GlassTintStyle.Dark || isDarkMode;
+        ApplyNativeGlass();
         Resources["SettingsFgBrush"] = Frozen(
-            isDarkMode ? Color.FromArgb(0xF5, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
+            effectiveDark ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0x0A, 0x0C, 0x12));
         Resources["SettingsSubtleBrush"] = Frozen(
-            isDarkMode ? Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x9E, 0x12, 0x13, 0x18));
+            effectiveDark ? Color.FromArgb(0xD6, 0xE6, 0xEC, 0xF5) : Color.FromArgb(0xD8, 0x26, 0x2C, 0x38));
         Resources["SettingsCardBgBrush"] = Frozen(
-            isDarkMode ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF));
+            effectiveDark ? Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF));
         Resources["SettingsCardBorderBrush"] = Frozen(
-            isDarkMode ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0x00, 0x00, 0x00));
+            effectiveDark ? Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0x00, 0x00, 0x00));
         Resources["SettingsCloseBgBrush"] = Frozen(
-            isDarkMode ? Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x16, 0x00, 0x00, 0x00));
+            effectiveDark ? Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1E, 0x00, 0x00, 0x00));
+        if (!_loading)
+        {
+            RebuildMenuBarOrderList();
+        }
     }
 
     private static void SelectComboByTag(ComboBox combo, string tag)
@@ -147,6 +195,97 @@ public partial class QuickSettingsWindow : Window
             }
         }
         if (combo.Items.Count > 0) combo.SelectedIndex = 0;
+    }
+
+    private static readonly Dictionary<string, string> MenuBarItemLabels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Tray"] = "托盘图标区",
+        ["Ime"] = "输入法",
+        ["Weather"] = "天气",
+        ["Bluetooth"] = "蓝牙",
+        ["Battery"] = "电池电量",
+        ["Wifi"] = "Wi-Fi 网络",
+        ["NowPlaying"] = "音乐播放条",
+        ["Spotlight"] = "聚焦搜索",
+        ["ControlCenter"] = "控制中心",
+        ["Clock"] = "日期与时间"
+    };
+
+    private void RebuildMenuBarOrderList()
+    {
+        MenuBarOrderListPanel.Children.Clear();
+        var order = new List<string>(GlassSettings.NormalizeMenuBarItemOrder(_current.MenuBarItemOrder));
+        var btnStyle = TryFindResource("RoundedGlassButtonStyle") as Style;
+
+        for (int i = 0; i < order.Count; i++)
+        {
+            int idx = i;
+            string id = order[i];
+            string label = MenuBarItemLabels.TryGetValue(id, out string? cn) ? cn : id;
+
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+
+            var rightBtn = new Button
+            {
+                Content = "↓",
+                ToolTip = "向右移动",
+                Width = 26,
+                Height = 22,
+                FontSize = 11,
+                IsEnabled = idx < order.Count - 1,
+                Style = btnStyle,
+                Background = Resources["SettingsCardBgBrush"] as Brush,
+                Foreground = Resources["SettingsFgBrush"] as Brush
+            };
+            DockPanel.SetDock(rightBtn, System.Windows.Controls.Dock.Right);
+            rightBtn.Click += (_, _) => MoveMenuBarOrderItem(idx, idx + 1);
+
+            var leftBtn = new Button
+            {
+                Content = "↑",
+                ToolTip = "向左移动",
+                Width = 26,
+                Height = 22,
+                Margin = new Thickness(0, 0, 4, 0),
+                FontSize = 11,
+                IsEnabled = idx > 0,
+                Style = btnStyle,
+                Background = Resources["SettingsCardBgBrush"] as Brush,
+                Foreground = Resources["SettingsFgBrush"] as Brush
+            };
+            DockPanel.SetDock(leftBtn, System.Windows.Controls.Dock.Right);
+            leftBtn.Click += (_, _) => MoveMenuBarOrderItem(idx, idx - 1);
+
+            var title = new TextBlock
+            {
+                Text = $"{idx + 1}. {label}",
+                FontSize = 11.5,
+                Foreground = Resources["SettingsFgBrush"] as Brush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            row.Children.Add(rightBtn);
+            row.Children.Add(leftBtn);
+            row.Children.Add(title);
+            MenuBarOrderListPanel.Children.Add(row);
+        }
+    }
+
+    private void MoveMenuBarOrderItem(int fromIndex, int toIndex)
+    {
+        var order = new List<string>(GlassSettings.NormalizeMenuBarItemOrder(_current.MenuBarItemOrder));
+        if (fromIndex < 0 || fromIndex >= order.Count || toIndex < 0 || toIndex >= order.Count) return;
+        (order[fromIndex], order[toIndex]) = (order[toIndex], order[fromIndex]);
+        _current = _current with { MenuBarItemOrder = order };
+        RebuildMenuBarOrderList();
+        _onUpdated(_current);
+    }
+
+    private void OnResetMenuBarOrderClick(object sender, RoutedEventArgs e)
+    {
+        _current = _current with { MenuBarItemOrder = GlassSettings.DefaultMenuBarItemOrder };
+        RebuildMenuBarOrderList();
+        _onUpdated(_current);
     }
 
     private void OnComboDropDownOpened(object? sender, EventArgs e)
@@ -164,6 +303,9 @@ public partial class QuickSettingsWindow : Window
         var theme = Enum.TryParse<ThemeMode>((ThemeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var t) ? t : _current.Theme;
         var opacity = Enum.TryParse<GlassOpacityPreset>((OpacityCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var o) ? o : _current.OpacityPreset;
         var glassTint = Enum.TryParse<GlassTintStyle>((GlassTintCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var gt) ? gt : _current.GlassTint;
+        var menuBarStyle = Enum.TryParse<MenuBarStyleMode>((MenuBarStyleCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var mbs) ? mbs : _current.MenuBarStyle;
+        var widgetMaterial = Enum.TryParse<WidgetMaterialMode>((WidgetMaterialCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var wm) ? wm : _current.WidgetMaterial;
+        var widgetSize = Enum.TryParse<WidgetSizePreset>((WidgetSizeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var ws) ? ws : _current.WidgetSize;
         int standByMin = int.TryParse((StandByMinutesCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int sm) ? sm : _current.StandByIdleMinutes;
         var autoHide = Enum.TryParse<DockAutoHideMode>((AutoHideCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var a) ? a : _current.DockAutoHide;
         int lpCols = int.TryParse((LaunchpadColsCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out int c) ? c : _current.LaunchpadColumns;
@@ -184,8 +326,26 @@ public partial class QuickSettingsWindow : Window
             OpacityPreset = opacity,
             GlassTint = glassTint,
             WindowOpacity = winOpacity,
-            ShowMenuBarBackground = MenuBarBgCheck.IsChecked == true,
+            MenuBarStyle = menuBarStyle,
+            ShowMenuBarBackground = menuBarStyle != MenuBarStyleMode.Transparent,
+            ShowMenuBarTray = MbTrayCheck.IsChecked == true,
+            ShowMenuBarWeather = MbWeatherCheck.IsChecked == true,
+            ShowMenuBarIme = MbImeCheck.IsChecked == true,
+            ShowMenuBarBluetooth = MbBtCheck.IsChecked == true,
+            ShowMenuBarBattery = MbBatteryCheck.IsChecked == true,
+            ShowMenuBarWifiIcon = MbWifiCheck.IsChecked == true,
+            ShowMenuBarSpotlight = MbSpotlightCheck.IsChecked == true,
+            ShowMenuBarNowPlaying = MbNowPlayingCheck.IsChecked == true,
+            ColorMenuBarTrayIcons = ColorTrayIconsCheck.IsChecked == true,
+            AutoHideMenuBarOnMaximized = AutoHideMenuBarCheck.IsChecked == true,
+            RemoteDesktopSafeGlass = RemoteDesktopGlassCheck.IsChecked == true,
             EnableDynamicIsland = DynamicIslandCheck.IsChecked == true,
+            EnableStageManager = StageManagerCheck.IsChecked == true,
+            StageManagerOnRight = StageRightCheck.IsChecked == true,
+            StageManagerAutoHide = StageAutoHideCheck.IsChecked == true,
+            StageManagerCloseButton = StageCloseBtnCheck.IsChecked == true,
+            StageManagerDragMerge = StageDragMergeCheck.IsChecked == true,
+            StageManagerAvoidOverlap = StageAvoidCheck.IsChecked == true,
             EnableClipboardHistory = ClipboardHistoryCheck.IsChecked == true,
             EnableFileShelf = FileShelfCheck.IsChecked == true,
             EnableWindowTiling = WindowTilingCheck.IsChecked == true,
@@ -203,6 +363,8 @@ public partial class QuickSettingsWindow : Window
             EnableDockWindowPreview = DockPreviewCheck.IsChecked == true,
             ShowVolumeHud = ShowVolumeHudCheck.IsChecked == true,
             ShowDesktopWidgets = DesktopWidgetsCheck.IsChecked == true,
+            WidgetMaterial = widgetMaterial,
+            WidgetSize = widgetSize,
             WidgetClockEnabled = WidgetClockCheck.IsChecked == true,
             WidgetSystemMonitorEnabled = WidgetSystemCheck.IsChecked == true,
             WidgetNotesEnabled = WidgetNotesCheck.IsChecked == true,
@@ -229,6 +391,7 @@ public partial class QuickSettingsWindow : Window
         };
 
         WindowInteropHelperEx.SetUnifiedShellCardOpacity(winOpacity);
+        LiquidGlassSurface.ConfigureGlobalOverlayOpacity(winOpacity);
         ApplyWindowTheme(resolvedDark);
         _onUpdated(_current);
     }

@@ -1,12 +1,58 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- macOS font priority: SF Pro + PingFang SC if installed, otherwise exact Windows 11 native taskbar font (Segoe UI Variable Text + Microsoft YaHei UI) -->
-    <FontFamily x:Key="MacUiFont">SF Pro Text, SF Pro Display, SF Pro, PingFang SC, Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
+    <!-- Razor-sharp TrueType hinted macOS/Win11 typography (SF Pro if installed, otherwise Segoe UI Variable Text + Microsoft YaHei UI) -->
+    <FontFamily x:Key="MacUiFont">SF Pro Text, SF Pro Display, PingFang SC, Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI</FontFamily>
 
     <SolidColorBrush x:Key="MenuBarForegroundBrush" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="MenuBarHoverBrush" Color="#33FFFFFF" />
     <SolidColorBrush x:Key="MenuBarActiveBrush" Color="#4DFFFFFF" />
     <SolidColorBrush x:Key="MenuBarInverseDotBrush" Color="#FF1C1C1E" />
+
+    <SolidColorBrush x:Key="MenuBarLeftForegroundBrush" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="MenuBarLeftHoverBrush" Color="#33FFFFFF" />
+    <SolidColorBrush x:Key="MenuBarLeftActiveBrush" Color="#4DFFFFFF" />
+
+    <Style x:Key="MenuBarLeftButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource MenuBarLeftForegroundBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="9,0,9,0" />
+        <Setter Property="Height" Value="22" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="FontFamily" Value="{DynamicResource MacUiFont}" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+        <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+        <Setter Property="Cursor" Value="Arrow" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Pill"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="5"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Pill" Property="Background" Value="{DynamicResource MenuBarLeftHoverBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Pill" Property="Background" Value="{DynamicResource MenuBarLeftActiveBrush}" />
+                        </Trigger>
+                        <Trigger Property="Tag" Value="Active">
+                            <Setter TargetName="Pill" Property="Background" Value="{DynamicResource MenuBarLeftActiveBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <Style x:Key="MenuBarButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="Transparent" />
@@ -15,11 +61,12 @@
         <Setter Property="Padding" Value="9,0,9,0" />
         <Setter Property="Height" Value="22" />
         <Setter Property="VerticalAlignment" Value="Center" />
-        <Setter Property="FontFamily" Value="{StaticResource MacUiFont}" />
-        <Setter Property="FontSize" Value="12.5" />
+        <Setter Property="FontFamily" Value="{DynamicResource MacUiFont}" />
+        <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
         <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+        <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
         <Setter Property="Cursor" Value="Arrow" />
         <Setter Property="Focusable" Value="False" />

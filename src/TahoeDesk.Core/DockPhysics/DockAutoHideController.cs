@@ -4,7 +4,7 @@ namespace TahoeDesk.Core.DockPhysics;
 
 public sealed class DockAutoHideController
 {
-    public const double DefaultTriggerDelayMs = 450.0;
+    public const double DefaultTriggerDelayMs = 110.0;
 
     public bool ShouldHide(
         DockAutoHideMode mode,

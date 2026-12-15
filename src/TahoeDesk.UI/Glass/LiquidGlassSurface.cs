@@ -67,10 +67,10 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
 
     static LiquidGlassSurface()
     {
-        DarkOverlayFill = new SolidColorBrush(Color.FromArgb(215, 28, 30, 38));
-        LightOverlayFill = new SolidColorBrush(Color.FromArgb(228, 246, 248, 253));
-        DarkBarFill = new SolidColorBrush(Color.FromArgb(156, 28, 30, 38));
-        LightBarFill = new SolidColorBrush(Color.FromArgb(178, 246, 248, 253));
+        DarkOverlayFill = new SolidColorBrush(Color.FromArgb(204, 28, 30, 38));
+        LightOverlayFill = new SolidColorBrush(Color.FromArgb(218, 246, 248, 253));
+        DarkBarFill = new SolidColorBrush(Color.FromArgb(92, 24, 28, 38));
+        LightBarFill = new SolidColorBrush(Color.FromArgb(96, 242, 246, 252));
         DarkOverlayFill.Freeze();
         LightOverlayFill.Freeze();
         DarkBarFill.Freeze();
@@ -90,8 +90,16 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     private static int _surfaceStaggerCounter;
     private static GlassTintStyle _globalTintStyle = GlassTintStyle.Clear;
     private static Color _globalAccentColor = Color.FromRgb(0x4A, 0x80, 0xD8);
+    private static double _globalOverlayOpacity = 0.88;
+    private static bool _globalRemoteDesktopSafe;
     private static int _globalTintVersion;
     private static event Action? GlobalTintChanged;
+    private static event Action? GlobalDeviceResetRequested;
+
+    public static void BroadcastDeviceReset()
+    {
+        GlobalDeviceResetRequested?.Invoke();
+    }
 
     public static void ConfigureGlobalTint(GlassTintStyle style, Color wallpaperAccent)
     {
@@ -100,6 +108,52 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         _globalAccentColor = wallpaperAccent;
         System.Threading.Interlocked.Increment(ref _globalTintVersion);
         GlobalTintChanged?.Invoke();
+    }
+
+    public static void ConfigureGlobalOverlayOpacity(double opacity)
+    {
+        double clamped = Math.Clamp(opacity, 0.45, 1.0);
+        if (Math.Abs(clamped - _globalOverlayOpacity) < 0.004) return;
+        _globalOverlayOpacity = clamped;
+        System.Threading.Interlocked.Increment(ref _globalTintVersion);
+        GlobalTintChanged?.Invoke();
+    }
+
+    public static void ConfigureGlobalRemoteDesktopSafe(bool remoteDesktopSafe)
+    {
+        if (_globalRemoteDesktopSafe == remoteDesktopSafe) return;
+        _globalRemoteDesktopSafe = remoteDesktopSafe;
+        System.Threading.Interlocked.Increment(ref _globalTintVersion);
+        GlobalTintChanged?.Invoke();
+    }
+
+    // Interactive press ripple & hover wave state (parks at 0 Hz once finished!)
+    private double _rippleCenterXDip;
+    private double _rippleCenterYDip;
+    private long _rippleStartMs = -10000;
+    private const double RippleDurationMs = 420.0;
+    private System.Numerics.Vector4 _waveDip; // x=centerX, y=halfW, z=liftH
+
+    public void TriggerRipple(double xDip, double yDip)
+    {
+        _rippleCenterXDip = xDip;
+        _rippleCenterYDip = yDip;
+        _rippleStartMs = _throttleClock.ElapsedMilliseconds;
+        _frozenStableFrames = 0;
+        _lastRenderMs = -200;
+        SyncRenderingHook();
+    }
+
+    public void SetHoverWave(double centerXDip, double halfWidthDip, double liftHeightDip)
+    {
+        var next = liftHeightDip > 0.05
+            ? new System.Numerics.Vector4((float)centerXDip, (float)Math.Max(halfWidthDip, 10.0), (float)liftHeightDip, 0f)
+            : System.Numerics.Vector4.Zero;
+        if (System.Numerics.Vector4.DistanceSquared(_waveDip, next) < 0.04f) return;
+        _waveDip = next;
+        _frozenStableFrames = 0;
+        _lastRenderMs = -200;
+        SyncRenderingHook();
     }
 
     private readonly D3DImage _d3dImage = new();
@@ -128,25 +182,30 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     {
         _staggerOffsetMs = (System.Threading.Interlocked.Increment(ref _surfaceStaggerCounter) % 4) * 17L;
         IsHitTestVisible = false;
+        _d3dImage.IsFrontBufferAvailableChanged += OnFrontBufferAvailableChanged;
         Loaded += (_, _) =>
         {
             GlobalTintChanged += OnExternalBackdropInvalidated;
+            GlobalDeviceResetRequested += OnDeviceResetRequested;
             SyncRenderingHook();
         };
         SizeChanged += (_, _) => SyncRenderingHook();
         Unloaded += (_, _) =>
         {
             GlobalTintChanged -= OnExternalBackdropInvalidated;
+            GlobalDeviceResetRequested -= OnDeviceResetRequested;
             UnhookRendering();
             StopLiveDxgiTimer();
-            if (IsOverlayCard)
-            {
-                DetachBackBuffer();
-                _renderer?.ReleaseRenderTargets();
-            }
+            DetachBackBuffer();
+            _renderer?.ReleaseRenderTargets();
         };
         IsVisibleChanged += (_, _) =>
         {
+            if (IsVisible)
+            {
+                _frozenStableFrames = 0;
+                _lastRenderMs = -200;
+            }
             SyncRenderingHook();
             if (!IsVisible)
             {
@@ -159,6 +218,42 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
                 }
             }
         };
+    }
+
+    private void OnFrontBufferAvailableChanged(object? sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!_d3dImage.IsFrontBufferAvailable)
+        {
+            // Critical WPF D3DImage guardrail: immediately release backbuffer when monitor/GPU resets
+            // so WPF's render thread NEVER throws UCEERR_RENDERTHREADFAILURE (0x88980406)!
+            UnhookRendering();
+            StopLiveDxgiTimer();
+            DetachBackBuffer();
+            _renderer?.ReleaseRenderTargets();
+            InvalidateVisual();
+        }
+        else
+        {
+            _frozenStableFrames = 0;
+            _lastRenderMs = -200;
+            SyncRenderingHook();
+        }
+    }
+
+    private void OnDeviceResetRequested()
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            UnhookRendering();
+            StopLiveDxgiTimer();
+            DetachBackBuffer();
+            _renderer?.ReleaseRenderTargets();
+            InvalidateVisual();
+        }
+        else
+        {
+            Dispatcher.BeginInvoke(OnDeviceResetRequested);
+        }
     }
 
     private void OnExternalBackdropInvalidated()
@@ -357,10 +452,34 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         int leftPx = (int)Math.Round(topLeftPx.X);
         int topPx = (int)Math.Round(topLeftPx.Y);
 
+        // Compute interactive press ripple & hover wave (stay alive at display Hz only while ripple/wave active!)
+        long elapsedRipple = _throttleClock.ElapsedMilliseconds - _rippleStartMs;
+        bool rippleActive = elapsedRipple >= 0 && elapsedRipple < RippleDurationMs;
+        System.Numerics.Vector4 ripplePx = System.Numerics.Vector4.Zero;
+        if (rippleActive)
+        {
+            float t = (float)(elapsedRipple / RippleDurationMs);
+            float eased = 1f - (1f - t) * (1f - t);
+            float maxR = (float)(Math.Max(ActualWidth, ActualHeight) * 0.48 * dpiMatrix.M11);
+            ripplePx = new System.Numerics.Vector4(
+                (float)(_rippleCenterXDip * dpiMatrix.M11),
+                (float)(_rippleCenterYDip * dpiMatrix.M22),
+                MathF.Max(14f, eased * maxR),
+                (1f - t) * (1f - t) * 0.92f);
+        }
+        bool waveActive = _waveDip.Z > 0.05f;
+        System.Numerics.Vector4 wavePx = waveActive
+            ? new System.Numerics.Vector4(
+                _waveDip.X * (float)dpiMatrix.M11,
+                _waveDip.Y * (float)dpiMatrix.M11,
+                _waveDip.Z * (float)dpiMatrix.M22,
+                0f)
+            : System.Numerics.Vector4.Zero;
+
         // Both Overlay Cards AND static-wallpaper surfaces (e.g. Dock on standard Windows wallpaper)
-        // unhook CompositionTarget.Rendering for 0 Hz idle CPU once their screen geometry settles!
+        // unhook CompositionTarget.Rendering for 0 Hz idle CPU once their screen geometry & effects settle!
         int currentTintVer = System.Threading.Volatile.Read(ref _globalTintVersion);
-        bool canParkAtZeroHz = IsOverlayCard || _renderer.IsUsingStaticWallpaper;
+        bool canParkAtZeroHz = !rippleActive && !waveActive && (IsOverlayCard || _renderer.IsUsingStaticWallpaper);
         if (canParkAtZeroHz && _hasValidFrame
             && _frozenLeftPx == leftPx && _frozenTopPx == topPx
             && _frozenWidthPx == widthPx && _frozenHeightPx == heightPx
@@ -386,6 +505,22 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         float activeBoxWidthPx = ActiveBoxWidth > 1.0 ? (float)(ActiveBoxWidth * dpiMatrix.M11) : 0f;
         bool effectiveDark = _globalTintStyle == GlassTintStyle.Dark || IsDarkMode;
         var renderParams = GlassRenderParams.FromPreset(OpacityPreset, effectiveDark, radiusPx, IsOverlayCard);
+        if (IsOverlayCard)
+        {
+            // Scale overlay TintAlpha with user's WindowOpacity slider (0.45..1.0) so Popups show
+            // genuine blurred Liquid Glass translucency while keeping text razor-crisp.
+            float sliderScale = (float)Math.Clamp((_globalOverlayOpacity - 0.35) / 0.65, 0.30, 1.15);
+            float overlayFactor = OpacityPreset switch
+            {
+                GlassOpacityPreset.Clear => effectiveDark ? 0.62f : 0.56f,
+                GlassOpacityPreset.Balanced => effectiveDark ? 0.76f : 0.72f,
+                _ => effectiveDark ? 0.88f : 0.86f
+            };
+            renderParams = renderParams with
+            {
+                TintAlpha = Math.Clamp(renderParams.TintAlpha * overlayFactor * sliderScale, 0.14f, 0.82f)
+            };
+        }
         if (_globalTintStyle == GlassTintStyle.Tinted)
         {
             var ac = _globalAccentColor;
@@ -409,7 +544,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
             };
         }
 
-        if (_renderer.RenderSurface(rectPx, renderParams, shadowPadPx, activeBoxWidthPx, DetachBackBuffer, out bool frameUpdated, (int)BackdropSampleMode, preferCachedFrame: IsOverlayCard)
+        if (_renderer.RenderSurface(rectPx, renderParams, shadowPadPx, activeBoxWidthPx, DetachBackBuffer, out bool frameUpdated, (int)BackdropSampleMode, preferCachedFrame: IsOverlayCard, waveParams: wavePx, rippleParams: ripplePx, remoteDesktopSafe: _globalRemoteDesktopSafe)
             && _renderer.SharedD3D9SurfacePtr != 0)
         {
             _lastRenderMs = nowMs;
@@ -490,6 +625,13 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
             return;
         }
 
+        if (IsClippedBackdrop)
+        {
+            var barFill = IsDarkMode ? DarkBarFill : LightBarFill;
+            dc.DrawRectangle(barFill, null, fullRect);
+            return;
+        }
+
         double pad = Math.Min(ShadowPadding, Math.Min(ActualWidth, ActualHeight) * 0.25);
         var inner = new Rect(pad, pad, Math.Max(1, ActualWidth - pad * 2), Math.Max(1, ActualHeight - pad * 2));
         var fill = IsOverlayCard
@@ -502,7 +644,9 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
 
     public void Dispose()
     {
+        _d3dImage.IsFrontBufferAvailableChanged -= OnFrontBufferAvailableChanged;
         GlobalTintChanged -= OnExternalBackdropInvalidated;
+        GlobalDeviceResetRequested -= OnDeviceResetRequested;
         if (_attachedSampler is not null)
         {
             _attachedSampler.WallpaperOrModeChanged -= OnExternalBackdropInvalidated;

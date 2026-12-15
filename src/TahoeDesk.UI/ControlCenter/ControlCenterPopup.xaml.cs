@@ -42,10 +42,10 @@ public partial class ControlCenterPopup : Popup
     private static readonly SolidColorBrush LightFgBrush = FreezeBrush(Color.FromArgb(0xF0, 0x12, 0x13, 0x18));
     private static readonly SolidColorBrush DarkSubtleBrush = FreezeBrush(Color.FromArgb(0x9E, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush LightSubtleBrush = FreezeBrush(Color.FromArgb(0x92, 0x12, 0x13, 0x18));
-    private static readonly SolidColorBrush DarkCardBgBrush = FreezeBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush LightCardBgBrush = FreezeBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush DarkCardBorderBrush = FreezeBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush LightCardBorderBrush = FreezeBrush(Color.FromArgb(0x40, 0x00, 0x00, 0x00));
+    private static readonly SolidColorBrush DarkCardBgBrush = FreezeBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightCardBgBrush = FreezeBrush(Color.FromArgb(0x46, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush DarkCardBorderBrush = FreezeBrush(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush LightCardBorderBrush = FreezeBrush(Color.FromArgb(0x2A, 0x00, 0x00, 0x00));
     private static readonly SolidColorBrush DarkBtnBgBrush = FreezeBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush LightBtnBgBrush = FreezeBrush(Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
     private static readonly SolidColorBrush DarkHoverPillBrush = FreezeBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
@@ -59,6 +59,7 @@ public partial class ControlCenterPopup : Popup
     }
 
     private ThemeMode _currentTheme = ThemeMode.System;
+    private bool _stageManagerEnabled;
     private RadioState _radioState = RadioState.Unavailable;
     private AudioState _cachedAudio = AudioState.Unavailable;
     private MediaSessionInfo _cachedMedia = MediaSessionInfo.Empty;
@@ -84,6 +85,7 @@ public partial class ControlCenterPopup : Popup
 
         Opened += (_, _) =>
         {
+            GlassSurface.NotifyMoved();
             _dismissHook.Start();
             ApplyCachedSnapshotImmediately();
             _ = RefreshLiveStateAsync();
@@ -138,6 +140,7 @@ public partial class ControlCenterPopup : Popup
     public nint OwnerAnchorHwnd { get; set; }
 
     public event Action<ThemeMode>? ThemeChangeRequested;
+    public event Action<bool>? StageManagerToggleRequested;
 
     public void SwitchPage(SubPage page)
     {
@@ -167,8 +170,15 @@ public partial class ControlCenterPopup : Popup
     public void ConfigureVisuals(DxgiBackdropSampler? sampler, GlassSettings settings, bool isDarkMode)
     {
         _currentTheme = settings.Theme;
-        _ = sampler;
-        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
+        _stageManagerEnabled = settings.EnableStageManager;
+        ApplyStageManagerUi(_stageManagerEnabled);
+        if (sampler is not null)
+        {
+            GlassSurface.AttachSampler(sampler);
+        }
+        GlassSurface.OpacityPreset = settings.OpacityPreset;
+        GlassSurface.IsDarkMode = isDarkMode;
+        GlassSurface.NotifyMoved();
 
         Resources["CcFgBrush"] = isDarkMode ? DarkFgBrush : LightFgBrush;
         Resources["CcSubtleBrush"] = isDarkMode ? DarkSubtleBrush : LightSubtleBrush;
@@ -802,6 +812,19 @@ public partial class ControlCenterPopup : Popup
         };
         _currentTheme = next;
         ThemeChangeRequested?.Invoke(next);
+    }
+
+    private void ApplyStageManagerUi(bool enabled)
+    {
+        StageManagerCircle.Background = enabled ? ActiveBlueBrush : OffGrayBrush;
+        StageManagerStatusText.Text = enabled ? "已开启" : "已关闭";
+    }
+
+    private void OnStageManagerToggleClick(object sender, RoutedEventArgs e)
+    {
+        _stageManagerEnabled = !_stageManagerEnabled;
+        ApplyStageManagerUi(_stageManagerEnabled);
+        StageManagerToggleRequested?.Invoke(_stageManagerEnabled);
     }
 
     private void OnMissionControlClick(object sender, RoutedEventArgs e)

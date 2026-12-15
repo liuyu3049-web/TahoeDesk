@@ -25,6 +25,8 @@ public static class WindowTilingService
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_FRAMECHANGED = 0x0020;
     private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_ROUND = 2;
 
     public static ScreenRect ComputeTargetRect(ScreenRect workArea, WindowTilePreset preset, int gapPx = 8)
     {
@@ -94,6 +96,10 @@ public static class WindowTilingService
         int finalH = Math.Max(200, target.Height + padT + padB);
 
         SetWindowPos(hwnd, 0, finalX, finalY, finalW, finalH, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
+        // Always enforce crisp Windows 11 rounded corners on tiled windows (eliminates square corners after Aero Snap/Maximize!)
+        int roundPref = DWMWCP_ROUND;
+        _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref roundPref, sizeof(int));
         return target;
     }
 
@@ -126,4 +132,7 @@ public static class WindowTilingService
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(nint hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 }

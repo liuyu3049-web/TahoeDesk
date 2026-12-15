@@ -40,6 +40,12 @@ public partial class MenuBarWindow : Window
     private readonly BatteryPopup _batteryPopup = new();
     private readonly DispatcherTimer _statusTimer;
     private readonly DispatcherTimer _imeTimer;
+    private readonly DispatcherTimer _autoHideTimer;
+    private bool _hasMaximizedOverlap;
+    private bool _barAutoHidden;
+    private bool _isClickThrough;
+    private long? _topEdgeEnterMs;
+    private string _lastAppliedItemOrderSig = string.Empty;
 
     private static readonly SolidColorBrush BatteryLowBrush = CreateFrozenBrush(Color.FromRgb(0xFF, 0x3B, 0x30));
 
@@ -98,17 +104,29 @@ public partial class MenuBarWindow : Window
         _controlCenterPopup.Closed += (_, _) => ControlCenterButton.Tag = null;
         _batteryPopup.Closed += (_, _) => BatteryButton.Tag = null;
         _controlCenterPopup.ThemeChangeRequested += theme => SettingsUpdated?.Invoke(_settings with { Theme = theme });
+        _controlCenterPopup.StageManagerToggleRequested += enabled => SettingsUpdated?.Invoke(_settings with { EnableStageManager = enabled });
+        _autoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+        _autoHideTimer.Tick += (_, _) => EvaluateAutoHideTopEdge();
+
         ApplySettings(settings, isDarkMode);
         PositionToMonitor(monitor);
 
         SourceInitialized += OnSourceInitialized;
         SizeChanged += (_, _) => UpdateCachedVolumeWheelZone();
         LocationChanged += (_, _) => UpdateCachedVolumeWheelZone();
-        Loaded += (_, _) => UpdateCachedVolumeWheelZone();
+        Loaded += (_, _) =>
+        {
+            UpdateCachedVolumeWheelZone();
+            SyncAutoHideState();
+        };
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _statusTimer.Tick += (_, _) => RefreshSystemStatusAsync();
+        _statusTimer.Tick += (_, _) =>
+        {
+            RefreshSystemStatusAsync();
+            RefreshAdaptiveInkNow();
+        };
         _statusTimer.Start();
 
         // Reduced background IME fallback poll (immediate updates driven by foreground switch & Shift/CapsLock/Space keyups!)
@@ -137,54 +155,341 @@ public partial class MenuBarWindow : Window
     public event Action? SettingsRequested;
     public event Action? RestoreNativeTaskbarRequested;
     public event Action<GlassSettings>? SettingsUpdated;
+    public event Action? WeatherBarRequested;
+    public event Action? NowPlayingToggleRequested;
+
+    private bool _useDarkLeftInk;
+    private bool _useDarkRightInk;
+    private bool _nowPlayingVisible;
+    private DispatcherTimer? _nowPlayingBarTimer;
+    private double _nowPlayingPhase;
+
+    public void UpdateMenuBarWeather(string tempText, string tooltip, int wmoCode)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            WeatherBarTempText.Text = tempText;
+            WeatherBarButton.ToolTip = tooltip;
+            WeatherBarIconPath.Data = BuildMonochromeWeatherPath(wmoCode);
+            WeatherBarButton.Visibility = _settings.ShowMenuBarWeather && !string.IsNullOrWhiteSpace(tempText)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        });
+    }
+
+    public void UpdateMenuBarNowPlaying(bool isPlaying, string tooltip)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            _nowPlayingVisible = isPlaying;
+            NowPlayingBarButton.ToolTip = string.IsNullOrWhiteSpace(tooltip) ? "正在播放（点击播放/暂停）" : $"{tooltip}（点击播放/暂停）";
+            bool show = _settings.ShowMenuBarNowPlaying && isPlaying;
+            NowPlayingBarButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show)
+            {
+                _nowPlayingBarTimer ??= CreateNowPlayingBarTimer();
+                if (!_nowPlayingBarTimer.IsEnabled) _nowPlayingBarTimer.Start();
+            }
+            else if (_nowPlayingBarTimer is { IsEnabled: true })
+            {
+                _nowPlayingBarTimer.Stop();
+            }
+        });
+    }
+
+    private DispatcherTimer CreateNowPlayingBarTimer()
+    {
+        var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+        t.Tick += (_, _) =>
+        {
+            if (!_nowPlayingVisible || NowPlayingBarButton.Visibility != Visibility.Visible)
+            {
+                t.Stop();
+                return;
+            }
+            _nowPlayingPhase += 0.55;
+            NpBar1.Height = 3.5 + 8.0 * (0.5 + 0.5 * Math.Sin(_nowPlayingPhase));
+            NpBar2.Height = 3.5 + 8.5 * (0.5 + 0.5 * Math.Sin(_nowPlayingPhase * 1.28 + 1.1));
+            NpBar3.Height = 3.5 + 7.5 * (0.5 + 0.5 * Math.Sin(_nowPlayingPhase * 0.92 + 2.3));
+            NpBar4.Height = 3.5 + 8.0 * (0.5 + 0.5 * Math.Sin(_nowPlayingPhase * 1.45 + 0.4));
+        };
+        return t;
+    }
+
+    private static Geometry BuildMonochromeWeatherPath(int wmoCode)
+    {
+        // Crisp monochrome menu-bar weather symbols (Clear sun, Cloudy, Rain, Snow)
+        string d = wmoCode switch
+        {
+            <= 1 => "M7,2.2 A4.8,4.8 0 1 1 7,11.8 A4.8,4.8 0 1 1 7,2.2 Z",
+            2 or 3 or 45 or 48 => "M3.8,10.8 H11.2 A2.3,2.3 0 0 0 11.4,6.2 A3.5,3.5 0 0 0 4.8,5.1 A2.8,2.8 0 0 0 3.8,10.8 Z",
+            (>= 71 and <= 77) or 85 or 86 => "M3.8,8.5 H11.2 A2.1,2.1 0 0 0 11.4,4.4 A3.2,3.2 0 0 0 5.0,3.5 A2.5,2.5 0 0 0 3.8,8.5 Z M5,10.4 A0.8,0.8 0 1 1 5,12 A0.8,0.8 0 1 1 5,10.4 Z M9.4,10.4 A0.8,0.8 0 1 1 9.4,12 A0.8,0.8 0 1 1 9.4,10.4 Z",
+            _ => "M3.8,8.4 H11.2 A2.1,2.1 0 0 0 11.4,4.3 A3.2,3.2 0 0 0 5.0,3.4 A2.5,2.5 0 0 0 3.8,8.4 Z M5.0,9.6 L4.2,12.2 M7.6,9.6 L6.8,12.2 M10.2,9.6 L9.4,12.2"
+        };
+        var g = Geometry.Parse(d);
+        g.Freeze();
+        return g;
+    }
 
     public void ApplySettings(GlassSettings settings, bool isDarkMode)
     {
         _settings = settings;
         _vm.ApplySettings(settings, isDarkMode);
-        if (settings.ShowMenuBarBackground)
+
+        MenuBarStyleMode effectiveStyle = ResolveEffectiveMenuBarStyle(settings, isDarkMode);
+        bool isTransparent = effectiveStyle == MenuBarStyleMode.Transparent;
+        bool barDarkBackdrop = effectiveStyle == MenuBarStyleMode.Dark;
+
+        if (Hwnd != 0)
         {
-            ApplyBarFrostAppearance(settings.OpacityPreset, isDarkMode);
+            WindowInteropHelperEx.ApplyClassicAcrylicBackdrop(Hwnd, enabled: !isTransparent, isDarkMode: barDarkBackdrop);
+        }
+
+        if (!isTransparent)
+        {
+            ApplyBarFrostAppearance(settings.OpacityPreset, barDarkBackdrop);
             BarFrostBackdrop.Visibility = Visibility.Visible;
         }
         else
         {
             BarFrostBackdrop.Visibility = Visibility.Collapsed;
         }
+
         _menuPopup.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
         _calendarPopup.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
         _trayOverflowPopup.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
         _controlCenterPopup.ConfigureVisuals(_sampler, settings, isDarkMode);
         _batteryPopup.ConfigureVisuals(_sampler, settings.OpacityPreset, isDarkMode);
+
+        TrayOverflowButton.Visibility = settings.ShowMenuBarTray ? Visibility.Visible : Visibility.Collapsed;
+        InlineTrayPanel.Visibility = settings.ShowMenuBarTray ? Visibility.Visible : Visibility.Collapsed;
+        ImeButton.Visibility = settings.ShowMenuBarIme ? Visibility.Visible : Visibility.Collapsed;
+        BluetoothBarButton.Visibility = settings.ShowMenuBarBluetooth ? Visibility.Visible : Visibility.Collapsed;
         WifiBarButton.Visibility = settings.ShowMenuBarWifiIcon ? Visibility.Visible : Visibility.Collapsed;
-        UpdateTopBarInk(settings.ShowMenuBarBackground, isDarkMode);
+        SpotlightBarButton.Visibility = settings.ShowMenuBarSpotlight ? Visibility.Visible : Visibility.Collapsed;
+        WeatherBarButton.Visibility = settings.ShowMenuBarWeather && !string.Equals(WeatherBarTempText.Text, "--°", StringComparison.Ordinal)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        NowPlayingBarButton.Visibility = settings.ShowMenuBarNowPlaying && _nowPlayingVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (!settings.ShowMenuBarBattery)
+        {
+            BatteryButton.Visibility = Visibility.Collapsed;
+        }
+        else if (_lastHasBattery == true)
+        {
+            BatteryButton.Visibility = Visibility.Visible;
+        }
+
+        UpdateTopBarInk(effectiveStyle);
+        ApplyRightItemOrder(settings.MenuBarItemOrder);
         RebuildTrayVisuals();
+        SyncAutoHideState();
+    }
+
+    public void SetMaximizedOverlap(bool hasOverlap)
+    {
+        if (_hasMaximizedOverlap == hasOverlap) return;
+        _hasMaximizedOverlap = hasOverlap;
+        SyncAutoHideState();
+    }
+
+    private bool HasAnyPopupOpen =>
+        _menuPopup.IsOpen || _calendarPopup.IsOpen || _trayOverflowPopup.IsOpen
+        || _controlCenterPopup.IsOpen || _batteryPopup.IsOpen;
+
+    private void SyncAutoHideState()
+    {
+        if (_autoHideTimer is null) return;
+        bool shouldEngage = IsLoaded && _settings.AutoHideMenuBarOnMaximized && _hasMaximizedOverlap;
+        if (shouldEngage)
+        {
+            if (!_autoHideTimer.IsEnabled) _autoHideTimer.Start();
+            EvaluateAutoHideTopEdge();
+        }
+        else
+        {
+            _autoHideTimer.Stop();
+            _topEdgeEnterMs = null;
+            SetBarAutoHidden(false);
+        }
+    }
+
+    private void EvaluateAutoHideTopEdge()
+    {
+        if (!_settings.AutoHideMenuBarOnMaximized || !_hasMaximizedOverlap)
+        {
+            _autoHideTimer.Stop();
+            _topEdgeEnterMs = null;
+            SetBarAutoHidden(false);
+            return;
+        }
+
+        if (HasAnyPopupOpen)
+        {
+            SetBarAutoHidden(false);
+            return;
+        }
+
+        if (GetCursorPos(out MENU_POINT pt))
+        {
+            bool withinX = pt.X >= _monitor.Bounds.Left && pt.X <= _monitor.Bounds.Right;
+            bool atTopEdge = withinX && pt.Y >= _monitor.Bounds.Top && pt.Y <= _monitor.Bounds.Top + 3;
+            double barBottomPx = _monitor.Bounds.Top + (Height + 6) * Math.Max(_monitor.DpiScale, 1.0);
+            bool insideRevealedBar = !_barAutoHidden && withinX && pt.Y >= _monitor.Bounds.Top && pt.Y <= barBottomPx;
+
+            if (insideRevealedBar)
+            {
+                _topEdgeEnterMs = Environment.TickCount64 - 200;
+                SetBarAutoHidden(false);
+                return;
+            }
+
+            if (atTopEdge)
+            {
+                long now = Environment.TickCount64;
+                _topEdgeEnterMs ??= now;
+                if (now - _topEdgeEnterMs.Value >= 100)
+                {
+                    SetBarAutoHidden(false);
+                    EnsureTopmost();
+                    return;
+                }
+            }
+            else
+            {
+                _topEdgeEnterMs = null;
+            }
+        }
+
+        SetBarAutoHidden(true);
+    }
+
+    private void SetBarAutoHidden(bool hidden)
+    {
+        if (_barAutoHidden == hidden) return;
+        _barAutoHidden = hidden;
+
+        double targetY = hidden ? -(Height + 4.0) : 0.0;
+        var anim = new System.Windows.Media.Animation.DoubleAnimation(targetY, TimeSpan.FromMilliseconds(hidden ? 170 : 140))
+        {
+            EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+        };
+        BarSlideTransform.BeginAnimation(TranslateTransform.YProperty, anim);
+
+        SetClickThrough(hidden);
+    }
+
+    private void SetClickThrough(bool clickThrough)
+    {
+        if (_isClickThrough == clickThrough) return;
+        _isClickThrough = clickThrough;
+        nint hwnd = Hwnd;
+        if (hwnd == 0) return;
+
+        const int GWL_EXSTYLE = -20;
+        const nint WS_EX_TRANSPARENT = 0x00000020;
+        nint ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        nint next = clickThrough ? (ex | WS_EX_TRANSPARENT) : (ex & ~WS_EX_TRANSPARENT);
+        if (next != ex)
+        {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        }
+    }
+
+    private void ApplyRightItemOrder(IReadOnlyList<string>? configuredOrder)
+    {
+        var normalized = GlassSettings.NormalizeMenuBarItemOrder(configuredOrder);
+        string sig = string.Join(",", normalized);
+        if (string.Equals(sig, _lastAppliedItemOrderSig, StringComparison.Ordinal)) return;
+        _lastAppliedItemOrderSig = sig;
+
+        var elements = new List<UIElement>(12);
+        foreach (string id in normalized)
+        {
+            switch (id)
+            {
+                case "Tray":
+                    elements.Add(TrayOverflowButton);
+                    elements.Add(InlineTrayPanel);
+                    break;
+                case "Ime":
+                    elements.Add(ImeButton);
+                    break;
+                case "Weather":
+                    elements.Add(WeatherBarButton);
+                    break;
+                case "Bluetooth":
+                    elements.Add(BluetoothBarButton);
+                    break;
+                case "Battery":
+                    elements.Add(BatteryButton);
+                    break;
+                case "Wifi":
+                    elements.Add(WifiBarButton);
+                    break;
+                case "NowPlaying":
+                    elements.Add(NowPlayingBarButton);
+                    break;
+                case "Spotlight":
+                    elements.Add(SpotlightBarButton);
+                    break;
+                case "ControlCenter":
+                    elements.Add(ControlCenterButton);
+                    break;
+                case "Clock":
+                    elements.Add(ClockButton);
+                    break;
+            }
+        }
+
+        RightBarPanel.Children.Clear();
+        foreach (var el in elements)
+        {
+            RightBarPanel.Children.Add(el);
+        }
+        UpdateCachedVolumeWheelZone();
+    }
+
+    private static MenuBarStyleMode ResolveEffectiveMenuBarStyle(GlassSettings settings, bool isDarkMode)
+    {
+        MenuBarStyleMode mode = settings.MenuBarStyle;
+        // Backward compatibility with legacy ShowMenuBarBackground boolean
+        if (mode == MenuBarStyleMode.Transparent && settings.ShowMenuBarBackground)
+        {
+            mode = MenuBarStyleMode.System;
+        }
+        if (mode == MenuBarStyleMode.System)
+        {
+            return isDarkMode ? MenuBarStyleMode.Dark : MenuBarStyleMode.Light;
+        }
+        return mode;
     }
 
     private void ApplyBarFrostAppearance(GlassOpacityPreset preset, bool isDarkMode)
     {
+        // Subtle tint glaze layered cleanly over Win32 Acrylic + crisp 0.5px bottom hairline (Atrium parity)
         byte alpha = (preset, isDarkMode) switch
         {
-            (GlassOpacityPreset.Clear, true) => 0x82,
-            (GlassOpacityPreset.Balanced, true) => 0xA8,
-            (GlassOpacityPreset.Frosted, true) => 0xCC,
-            (GlassOpacityPreset.Clear, false) => 0x9C,
-            (GlassOpacityPreset.Balanced, false) => 0xBE,
-            _ => 0xDC
+            (GlassOpacityPreset.Clear, true) => 0x58,
+            (GlassOpacityPreset.Balanced, true) => 0x76,
+            (GlassOpacityPreset.Frosted, true) => 0x9E,
+            (GlassOpacityPreset.Clear, false) => 0x62,
+            (GlassOpacityPreset.Balanced, false) => 0x84,
+            _ => 0xAE
         };
 
         var topColor = isDarkMode
-            ? Color.FromArgb((byte)Math.Min(255, alpha + 12), 0x1D, 0x20, 0x29)
-            : Color.FromArgb((byte)Math.Min(255, alpha + 12), 0xFB, 0xFC, 0xFF);
+            ? Color.FromArgb((byte)Math.Min(255, alpha + 10), 0x1E, 0x1E, 0x22)
+            : Color.FromArgb((byte)Math.Min(255, alpha + 10), 0xF8, 0xF9, 0xFC);
         var botColor = isDarkMode
-            ? Color.FromArgb(alpha, 0x14, 0x16, 0x1E)
-            : Color.FromArgb(alpha, 0xEE, 0xF1, 0xF7);
+            ? Color.FromArgb(alpha, 0x18, 0x18, 0x1C)
+            : Color.FromArgb(alpha, 0xEE, 0xF0, 0xF4);
         var bg = new LinearGradientBrush(topColor, botColor, 90);
         bg.Freeze();
 
         var border = new SolidColorBrush(isDarkMode
-            ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)
-            : Color.FromArgb(0x22, 0x00, 0x00, 0x00));
+            ? Color.FromArgb(0x58, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
         border.Freeze();
 
         BarFrostBackdrop.Background = bg;
@@ -239,45 +544,75 @@ public partial class MenuBarWindow : Window
 
     private bool _useDarkTopBarInk;
 
-    private void UpdateTopBarInk(bool showGlassBackground, bool isDarkMode)
+    private void UpdateTopBarInk(MenuBarStyleMode effectiveStyle)
     {
-        // Authentic macOS behavior: transparent Menu Bar ALWAYS renders crisp pure white text & icons
-        // over a subtle top readability scrim; solid frosted glass bar adapts to Light/Dark mode.
-        TopReadabilityScrim.Visibility = showGlassBackground ? Visibility.Collapsed : Visibility.Visible;
-        bool useDarkInk = showGlassBackground && !isDarkMode;
-        bool inkChanged = _useDarkTopBarInk != useDarkInk;
-        _useDarkTopBarInk = useDarkInk;
+        bool isTransparent = effectiveStyle == MenuBarStyleMode.Transparent;
+        bool useDarkLeft;
+        bool useDarkRight;
 
-        var fgBrush = new System.Windows.Media.SolidColorBrush(
-            useDarkInk
-                ? System.Windows.Media.Color.FromArgb(0xF4, 0x10, 0x11, 0x16)
-                : System.Windows.Media.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
-        var hoverBrush = new System.Windows.Media.SolidColorBrush(
-            useDarkInk
-                ? System.Windows.Media.Color.FromArgb(0x1E, 0x00, 0x00, 0x00)
-                : System.Windows.Media.Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
-        var activeBrush = new System.Windows.Media.SolidColorBrush(
-            useDarkInk
-                ? System.Windows.Media.Color.FromArgb(0x32, 0x00, 0x00, 0x00)
-                : System.Windows.Media.Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
-        var invBrush = new System.Windows.Media.SolidColorBrush(
-            useDarkInk
-                ? System.Windows.Media.Color.FromRgb(0xF5, 0xF5, 0xF7)
-                : System.Windows.Media.Color.FromRgb(0x1C, 0x1C, 0x1E));
-        fgBrush.Freeze();
-        hoverBrush.Freeze();
-        activeBrush.Freeze();
-        invBrush.Freeze();
+        if (isTransparent)
+        {
+            // Sample REAL-TIME live screen pixels right under the bar (accurate on Wallpaper Engine, Spotlight, and maximized windows!)
+            int barHeightPx = (int)Math.Round(Height * Math.Max(_monitor.DpiScale, 1.0));
+            if (WallpaperLuminanceSampler.TrySampleLiveMonitorTopStripLuminance(_monitor.Bounds, barHeightPx, out float leftLuma, out float rightLuma))
+            {
+                // Slightly conservative threshold (0.56 dark / 0.44 light) so deep skies always stay crisp pure white!
+                useDarkLeft = !_useDarkLeftInk ? leftLuma > 0.56f : leftLuma >= 0.44f;
+                useDarkRight = !_useDarkRightInk ? rightLuma > 0.56f : rightLuma >= 0.44f;
+            }
+            else
+            {
+                useDarkLeft = false;
+                useDarkRight = false;
+            }
 
-        Resources["MenuBarForegroundBrush"] = fgBrush;
-        Resources["MenuBarHoverBrush"] = hoverBrush;
-        Resources["MenuBarActiveBrush"] = activeBrush;
+            // Feather-light readability scrim when white ink sits over bright wallpaper clouds; hidden when both sides use dark ink
+            TopReadabilityScrim.Visibility = (!useDarkLeft || !useDarkRight) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else
+        {
+            TopReadabilityScrim.Visibility = Visibility.Collapsed;
+            useDarkLeft = effectiveStyle == MenuBarStyleMode.Light;
+            useDarkRight = useDarkLeft;
+        }
+
+        bool rightInkChanged = _useDarkRightInk != useDarkRight;
+        _useDarkLeftInk = useDarkLeft;
+        _useDarkRightInk = useDarkRight;
+        _useDarkTopBarInk = useDarkRight;
+
+        // Left segment brushes (never attach DropShadowEffect to parent panels — keeps ClearType 100% razor sharp!)
+        var leftFg = CreateFrozenBrush(useDarkLeft ? Color.FromArgb(0xF2, 0x10, 0x12, 0x16) : Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+        var leftHover = CreateFrozenBrush(useDarkLeft ? Color.FromArgb(0x1C, 0x00, 0x00, 0x00) : Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF));
+        var leftActive = CreateFrozenBrush(useDarkLeft ? Color.FromArgb(0x2E, 0x00, 0x00, 0x00) : Color.FromArgb(0x4E, 0xFF, 0xFF, 0xFF));
+        Resources["MenuBarLeftForegroundBrush"] = leftFg;
+        Resources["MenuBarLeftHoverBrush"] = leftHover;
+        Resources["MenuBarLeftActiveBrush"] = leftActive;
+
+        // Right segment brushes
+        var rightFg = CreateFrozenBrush(useDarkRight ? Color.FromArgb(0xF2, 0x10, 0x12, 0x16) : Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+        var rightHover = CreateFrozenBrush(useDarkRight ? Color.FromArgb(0x1C, 0x00, 0x00, 0x00) : Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF));
+        var rightActive = CreateFrozenBrush(useDarkRight ? Color.FromArgb(0x2E, 0x00, 0x00, 0x00) : Color.FromArgb(0x4E, 0xFF, 0xFF, 0xFF));
+        var invBrush = CreateFrozenBrush(useDarkRight ? Color.FromRgb(0xF5, 0xF5, 0xF7) : Color.FromRgb(0x1C, 0x1C, 0x1E));
+        Resources["MenuBarForegroundBrush"] = rightFg;
+        Resources["MenuBarHoverBrush"] = rightHover;
+        Resources["MenuBarActiveBrush"] = rightActive;
         Resources["MenuBarInverseDotBrush"] = invBrush;
+
         _lastBatteryPercent = -1; // Force BatteryFillBar to pick up updated theme ink on next tick
 
-        if (inkChanged && _lastTrayItems.Count > 0)
+        if (rightInkChanged && _lastTrayItems.Count > 0)
         {
             RebuildTrayVisuals();
+        }
+    }
+
+    public void RefreshAdaptiveInkNow()
+    {
+        var style = ResolveEffectiveMenuBarStyle(_settings, _vm.IsDarkMode);
+        if (style == MenuBarStyleMode.Transparent)
+        {
+            UpdateTopBarInk(style);
         }
     }
 
@@ -285,9 +620,37 @@ public partial class MenuBarWindow : Window
     {
         if (e.Category is Microsoft.Win32.UserPreferenceCategory.Desktop or Microsoft.Win32.UserPreferenceCategory.General)
         {
-            Dispatcher.InvokeAsync(() => UpdateTopBarInk(_vm.ShowMenuBarBackground, _vm.IsDarkMode));
+            WallpaperLuminanceSampler.InvalidateCache();
+            Dispatcher.InvokeAsync(() => UpdateTopBarInk(ResolveEffectiveMenuBarStyle(_settings, _vm.IsDarkMode)));
         }
     }
+
+    private void OnWeatherBarClick(object sender, RoutedEventArgs e) => WeatherBarRequested?.Invoke();
+
+    private void OnBluetoothBarClick(object sender, RoutedEventArgs e)
+    {
+        _menuPopup.IsOpen = false;
+        _calendarPopup.IsOpen = false;
+        _trayOverflowPopup.IsOpen = false;
+        _batteryPopup.IsOpen = false;
+        OtherPopupOpening?.Invoke();
+
+        if (_controlCenterPopup.IsOpen)
+        {
+            _controlCenterPopup.IsOpen = false;
+            return;
+        }
+
+        _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
+        _controlCenterPopup.SwitchPage(ControlCenterPopup.SubPage.Bluetooth);
+        _controlCenterPopup.PlacementTarget = BluetoothBarButton;
+        _controlCenterPopup.HorizontalOffset = -190;
+        _controlCenterPopup.VerticalOffset = -2;
+        ControlCenterButton.Tag = "Active";
+        _controlCenterPopup.IsOpen = true;
+    }
+
+    private void OnNowPlayingBarClick(object sender, RoutedEventArgs e) => NowPlayingToggleRequested?.Invoke();
 
     public void UpdateMenuSnapshot(MenuBarSnapshot snapshot)
     {
@@ -313,6 +676,11 @@ public partial class MenuBarWindow : Window
     {
         var hwnd = Hwnd;
         WindowInteropHelperEx.ApplyShellOverlayStyles(hwnd);
+        MenuBarStyleMode effectiveStyle = ResolveEffectiveMenuBarStyle(_settings, _vm.IsDarkMode);
+        if (effectiveStyle != MenuBarStyleMode.Transparent)
+        {
+            WindowInteropHelperEx.ApplyClassicAcrylicBackdrop(hwnd, enabled: true, isDarkMode: effectiveStyle == MenuBarStyleMode.Dark);
+        }
         _menuPopup.OwnerAnchorHwnd = hwnd;
         _calendarPopup.OwnerAnchorHwnd = hwnd;
         _trayOverflowPopup.OwnerAnchorHwnd = hwnd;
@@ -438,27 +806,17 @@ public partial class MenuBarWindow : Window
         _lastBatteryPercent = status.BatteryPercent;
         _lastBatteryCharging = status.IsCharging;
 
-        BatteryButton.Visibility = status.HasBattery ? Visibility.Visible : Visibility.Collapsed;
+        BatteryButton.Visibility = (_settings.ShowMenuBarBattery && status.HasBattery) ? Visibility.Visible : Visibility.Collapsed;
         if (batteryVisChanged) UpdateCachedVolumeWheelZone();
         if (status.HasBattery)
         {
-            BatteryPercentText.Text = $"{status.BatteryPercent}";
-            BatteryFillScale.ScaleX = Math.Clamp(status.BatteryPercent / 100.0, 0.0, 1.0);
+            BatteryPercentText.Text = $"{status.BatteryPercent}%";
             var fgBrush = Resources["MenuBarForegroundBrush"] as Brush ?? Brushes.White;
-            var invBrush = Resources["MenuBarInverseDotBrush"] as Brush ?? Brushes.Black;
-            // Edge-to-edge solid monochrome fill inside battery pill with crisp inverted cutout percentage!
-            if (status.BatteryPercent <= 15 && !status.IsCharging)
-            {
-                BatteryFillBar.Background = BatteryLowBrush;
-                BatteryFillBar.Opacity = 0.95;
-                BatteryPercentText.Foreground = fgBrush;
-            }
-            else
-            {
-                BatteryFillBar.Background = fgBrush;
-                BatteryFillBar.Opacity = 1.0;
-                BatteryPercentText.Foreground = status.BatteryPercent >= 45 ? invBrush : fgBrush;
-            }
+            BatteryPercentText.Foreground = fgBrush;
+            BatteryGlyph.Foreground = fgBrush;
+            BatteryGlyph.LowBatteryBrush = BatteryLowBrush;
+            BatteryGlyph.Percent = status.BatteryPercent;
+            BatteryGlyph.IsCharging = status.IsCharging;
             BatteryButton.ToolTip = status.IsCharging
                 ? $"电池 {status.BatteryPercent}%（正在充电）"
                 : $"电池 {status.BatteryPercent}%（点击切换电源模式）";
@@ -540,9 +898,10 @@ public partial class MenuBarWindow : Window
         _activeMenuButton = button;
         button.Tag = "Active";
 
+        _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _menuPopup.PlacementTarget = button;
         _menuPopup.HorizontalOffset = -8;
-        _menuPopup.VerticalOffset = 2;
+        _menuPopup.VerticalOffset = -4;
         _menuPopup.Populate(entries, _vm.IsDarkMode);
         _menuPopup.IsOpen = true;
     }
@@ -731,6 +1090,10 @@ public partial class MenuBarWindow : Window
                 hiRes = SharedIconCache.GetOrExtract(exePath, 96);
             }
         }
+        if (_settings.ColorMenuBarTrayIcons)
+        {
+            return hiRes ?? item.IconBitmap!;
+        }
         return MenuBarMonochromeIconConverter.Convert(item.IconBitmap, _useDarkTopBarInk, hiRes);
     }
 
@@ -916,10 +1279,11 @@ public partial class MenuBarWindow : Window
             _trayOverflowPopup.Populate(_pendingOverflowItems);
             _overflowDirty = false;
         }
+        _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _trayOverflowPopup.UpdateNativePeekLabel(_taskbarController.IsTrayPeekActive);
         _trayOverflowPopup.PlacementTarget = TrayOverflowButton;
         _trayOverflowPopup.HorizontalOffset = -92;
-        _trayOverflowPopup.VerticalOffset = 4;
+        _trayOverflowPopup.VerticalOffset = -2;
         TrayOverflowButton.Tag = "Active";
         _trayOverflowPopup.IsOpen = true;
     }
@@ -974,9 +1338,10 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _batteryPopup.PlacementTarget = BatteryButton;
         _batteryPopup.HorizontalOffset = -170;
-        _batteryPopup.VerticalOffset = 4;
+        _batteryPopup.VerticalOffset = -2;
         BatteryButton.Tag = "Active";
         _batteryPopup.IsOpen = true;
     }
@@ -994,10 +1359,11 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _controlCenterPopup.SwitchPage(ControlCenterPopup.SubPage.Wifi);
         _controlCenterPopup.PlacementTarget = WifiBarButton;
         _controlCenterPopup.HorizontalOffset = -230;
-        _controlCenterPopup.VerticalOffset = 4;
+        _controlCenterPopup.VerticalOffset = -2;
         ControlCenterButton.Tag = "Active";
         _controlCenterPopup.IsOpen = true;
     }
@@ -1015,10 +1381,11 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _controlCenterPopup.SwitchPage(ControlCenterPopup.SubPage.Main);
         _controlCenterPopup.PlacementTarget = ControlCenterButton;
         _controlCenterPopup.HorizontalOffset = -270;
-        _controlCenterPopup.VerticalOffset = 4;
+        _controlCenterPopup.VerticalOffset = -2;
         ControlCenterButton.Tag = "Active";
         _controlCenterPopup.IsOpen = true;
         ControlCenterRequested?.Invoke();
@@ -1044,9 +1411,10 @@ public partial class MenuBarWindow : Window
             return;
         }
 
+        _sampler.CaptureLivePopupBackdrop(_monitor.Bounds);
         _calendarPopup.PlacementTarget = ClockButton;
         _calendarPopup.HorizontalOffset = -170;
-        _calendarPopup.VerticalOffset = 4;
+        _calendarPopup.VerticalOffset = -2;
         _calendarPopup.IsOpen = true;
     }
 
@@ -1186,6 +1554,7 @@ public partial class MenuBarWindow : Window
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         _statusTimer.Stop();
         _imeTimer.Stop();
+        _autoHideTimer.Stop();
         if (_monitor.IsPrimary && Hwnd != 0)
         {
             DeregisterShellHookWindow(Hwnd);
@@ -1215,4 +1584,21 @@ public partial class MenuBarWindow : Window
     [DllImport("powrprof.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetSuspendState([MarshalAs(UnmanagedType.Bool)] bool hibernate, [MarshalAs(UnmanagedType.Bool)] bool forceCritical, [MarshalAs(UnmanagedType.Bool)] bool disableWakeEvent);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MENU_POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out MENU_POINT lpPoint);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtrW(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern nint SetWindowLongPtrW(nint hWnd, int nIndex, nint dwNewLong);
 }

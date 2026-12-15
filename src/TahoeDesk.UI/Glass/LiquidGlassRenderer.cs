@@ -52,6 +52,8 @@ public sealed class LiquidGlassRenderer : IDisposable
     private float _lastShadowPad;
     private float _lastActiveBoxWidthPx;
     private int _lastSampleMode;
+    private Vector4 _lastWaveParams;
+    private Vector4 _lastRippleParams;
     private bool _disposed;
 
     public LiquidGlassRenderer(DxgiBackdropSampler sampler)
@@ -75,7 +77,10 @@ public sealed class LiquidGlassRenderer : IDisposable
         Action beforeRecreateTargets,
         out bool frameUpdated,
         int sampleMode = 0,
-        bool preferCachedFrame = false)
+        bool preferCachedFrame = false,
+        Vector4 waveParams = default,
+        Vector4 rippleParams = default,
+        bool remoteDesktopSafe = false)
     {
         frameUpdated = false;
         if (_disposed || surfaceRectPx.Width <= 4 || surfaceRectPx.Height <= 4) return false;
@@ -85,11 +90,17 @@ public sealed class LiquidGlassRenderer : IDisposable
         long frameVersion = 0;
         int effectiveSampleMode = sampleMode;
 
-        // Dock & Desktop Widgets (sampleMode >= 1) sit over the desktop wallpaper: use exact cached Windows
-        // wallpaper texture when static (0 MB DXGI overhead, zero self-capture feedback).
-        // Floating Popups (sampleMode == 0, preferCachedFrame == true) sit over arbitrary LIVE app windows
-        // (Explorer, WeChat, Browser) so they ALWAYS blur the fresh live DXGI frame captured right before opening!
-        if (sampleMode >= 1
+        // 1. Floating Popups (preferCachedFrame == true): prefer the fresh pre-open live screen snapshot
+        //    so Control Center / Menus / Calendar ALWAYS blur the exact real windows/wallpaper right behind them!
+        // 2. Dock & Desktop Widgets (sampleMode >= 1), or Remote-Desktop-Safe mode: sample exact cached Windows
+        //    wallpaper texture (0 MB DXGI overhead, zero self-capture feedback, RDP/ToDesk compatible).
+        if (preferCachedFrame && !remoteDesktopSafe
+            && _sampler.TryGetLivePopupBackdropForRect(surfaceRectPx, out srv, out outputBounds, out frameVersion)
+            && srv is not null)
+        {
+            effectiveSampleMode = 0;
+        }
+        else if ((sampleMode >= 1 || remoteDesktopSafe)
             && _sampler.TryGetWallpaperBackdropForRect(surfaceRectPx, out srv, out outputBounds, out frameVersion)
             && srv is not null)
         {
@@ -101,14 +112,16 @@ public sealed class LiquidGlassRenderer : IDisposable
             return false;
         }
 
-        // Skip redundant GPU re-draw when desktop frame + geometry + params are unchanged
+        // Skip redundant GPU re-draw when desktop frame + geometry + params + wave/ripple are unchanged
         if (_swapSlots[_activeSlotIndex] is not null
             && frameVersion == _lastRenderedFrameVersion
             && surfaceRectPx == _lastRenderedRect
             && glassParams == _lastRenderedParams
             && Math.Abs(shadowPaddingPx - _lastShadowPad) < 0.1f
             && Math.Abs(activeBoxWidthPx - _lastActiveBoxWidthPx) < 0.35f
-            && effectiveSampleMode == _lastSampleMode)
+            && effectiveSampleMode == _lastSampleMode
+            && Vector4.DistanceSquared(waveParams, _lastWaveParams) < 0.04f
+            && Vector4.DistanceSquared(rippleParams, _lastRippleParams) < 0.0004f)
         {
             return true;
         }
@@ -159,11 +172,15 @@ public sealed class LiquidGlassRenderer : IDisposable
                 IsDarkMode = glassParams.IsDarkMode ? 1.0f : 0.0f,
                 ActiveBoxWidthPx = activeBoxWidthPx,
                 SampleMode = effectiveSampleMode,
+                Dispersion = glassParams.Dispersion,
+                VibrancyBoost = glassParams.VibrancyBoost,
                 CustomTint = new Vector4(
                     glassParams.CustomTintR,
                     glassParams.CustomTintG,
                     glassParams.CustomTintB,
-                    glassParams.CustomTintWeight)
+                    glassParams.CustomTintWeight),
+                WaveParams = waveParams,
+                RippleParams = rippleParams
             };
 
             ctx.UpdateSubresource(in cb, pipeline.ConstantBuffer);
@@ -200,6 +217,8 @@ public sealed class LiquidGlassRenderer : IDisposable
             _lastShadowPad = shadowPaddingPx;
             _lastActiveBoxWidthPx = activeBoxWidthPx;
             _lastSampleMode = effectiveSampleMode;
+            _lastWaveParams = waveParams;
+            _lastRippleParams = rippleParams;
             frameUpdated = true;
             return SharedD3D9SurfacePtr != 0;
         }
@@ -348,7 +367,10 @@ public sealed class LiquidGlassRenderer : IDisposable
         public float IsDarkMode;
         public float ActiveBoxWidthPx;
         public float SampleMode;
-        public Vector2 _Pad;
+        public float Dispersion;
+        public float VibrancyBoost;
         public Vector4 CustomTint;
+        public Vector4 WaveParams;
+        public Vector4 RippleParams;
     }
 }

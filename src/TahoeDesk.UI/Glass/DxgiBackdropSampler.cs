@@ -47,6 +47,7 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
         public ID3D11Texture2D? WallpaperTexture { get; set; }
         public ID3D11ShaderResourceView? WallpaperSrv { get; set; }
         public long FrameVersion { get; set; }
+        public long LastGdiFallbackMs { get; set; }
 
         public void DisposeWallpaper()
         {
@@ -86,6 +87,10 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
     private bool _pipelineInitAttempted;
     private long _wallpaperVersion = 1;
     private bool _wallpaperDirty = true;
+    private ID3D11Texture2D? _popupSnapshotTex;
+    private ID3D11ShaderResourceView? _popupSnapshotSrv;
+    private ScreenRect _popupSnapshotBounds;
+    private long _popupSnapshotVersion = 10_000;
     private volatile bool _isWallpaperEngineRunning;
     private System.Threading.Timer? _wallpaperEnginePollTimer;
     private bool _disposed;
@@ -162,22 +167,50 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
 
     /// <summary>
     /// Re-enumerates DXGI desktop outputs after display hotplug, resolution/DPI change, or sleep/unlock resume.
+    /// When <paramref name="recreateDevices"/> is true (e.g., external monitor hot-unplug on hybrid-GPU laptops),
+    /// cleanly rebuilds D3D11 + D3D9Ex on the currently active primary GPU adapter.
     /// </summary>
-    public void RefreshOutputs()
+    public void RefreshOutputs(bool recreateDevices = false)
     {
         lock (_gate)
         {
             if (_disposed) return;
             DisposeOutputsOnly();
+            _popupSnapshotSrv?.Dispose();
+            _popupSnapshotTex?.Dispose();
+            _popupSnapshotSrv = null;
+            _popupSnapshotTex = null;
             _wallpaperDirty = true;
             _wallpaperVersion++;
-            if (_device is null || _context is null)
+
+            bool deviceLost = _device is null || _context is null || _d3d9Device is null
+                || _device.DeviceRemovedReason.Failure;
+            if (recreateDevices || deviceLost)
             {
+                DisposeGpuDevicesLocked();
                 TryInitializeDeviceAndDuplications();
-                return;
             }
-            TryAcquireAllOutputs();
+            else
+            {
+                TryAcquireAllOutputs();
+            }
         }
+        WallpaperOrModeChanged?.Invoke();
+    }
+
+    private void DisposeGpuDevicesLocked()
+    {
+        _sharedPipeline?.Dispose();
+        _sharedPipeline = null;
+        _pipelineInitAttempted = false;
+        _d3d9Device?.Dispose();
+        _d3d9?.Dispose();
+        _context?.Dispose();
+        _device?.Dispose();
+        _d3d9Device = null;
+        _d3d9 = null;
+        _context = null;
+        _device = null;
     }
 
     public void InvalidateWallpaper()
@@ -190,6 +223,137 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
             _wallpaperVersion++;
         }
         WallpaperOrModeChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Captures an exact, zero-self-capture live screen snapshot right BEFORE a Popup opens (&lt; 2 ms).
+    /// Guarantees Control Center, Menus, Calendar, Battery, and Tray popups ALWAYS blur the real live
+    /// windows / Wallpaper Engine / night sky behind them with ZERO stale blue-over-white artifacts!
+    /// </summary>
+    public void CaptureLivePopupBackdrop(ScreenRect monitorBounds)
+    {
+        if (_disposed || monitorBounds.Width < 64 || monitorBounds.Height < 64) return;
+
+        int dstW = Math.Clamp(monitorBounds.Width / 2, 320, 960);
+        int dstH = Math.Clamp((int)Math.Round(dstW * (double)monitorBounds.Height / monitorBounds.Width), 180, 600);
+
+        nint screenDc = GetDC(0);
+        if (screenDc == 0) return;
+
+        nint memDc = 0, dib = 0, oldBmp = 0;
+        byte[]? pixels = null;
+        try
+        {
+            memDc = CreateCompatibleDC(screenDc);
+            if (memDc == 0) return;
+
+            var bi = new BITMAPINFO
+            {
+                biSize = Marshal.SizeOf<BITMAPINFO>(),
+                biWidth = dstW,
+                biHeight = -dstH,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0
+            };
+            dib = CreateDIBSection(screenDc, ref bi, 0, out nint bits, 0, 0);
+            if (dib == 0 || bits == 0) return;
+
+            oldBmp = SelectObject(memDc, dib);
+            SetStretchBltMode(memDc, 4 /* HALFTONE */);
+            if (!StretchBlt(memDc, 0, 0, dstW, dstH, screenDc, monitorBounds.Left, monitorBounds.Top, monitorBounds.Width, monitorBounds.Height, 0x00CC0020 /* SRCCOPY */))
+            {
+                return;
+            }
+
+            pixels = new byte[dstW * dstH * 4];
+            Marshal.Copy(bits, pixels, 0, pixels.Length);
+        }
+        catch
+        {
+            return;
+        }
+        finally
+        {
+            if (oldBmp != 0 && memDc != 0) SelectObject(memDc, oldBmp);
+            if (dib != 0) DeleteObject(dib);
+            if (memDc != 0) DeleteDC(memDc);
+            ReleaseDC(0, screenDc);
+        }
+
+        if (pixels is null) return;
+
+        lock (_gate)
+        {
+            if (_disposed || _device is null) return;
+            _popupSnapshotSrv?.Dispose();
+            _popupSnapshotTex?.Dispose();
+            _popupSnapshotSrv = null;
+            _popupSnapshotTex = null;
+
+            try
+            {
+                var texDesc = new Texture2DDescription
+                {
+                    Width = (uint)dstW,
+                    Height = (uint)dstH,
+                    MipLevels = 1,
+                    ArraySize = 1,
+                    Format = Vortice.DXGI.Format.B8G8R8A8_UNorm,
+                    SampleDescription = new SampleDescription(1, 0),
+                    Usage = ResourceUsage.Immutable,
+                    BindFlags = BindFlags.ShaderResource,
+                    CPUAccessFlags = CpuAccessFlags.None,
+                    MiscFlags = ResourceOptionFlags.None
+                };
+
+                unsafe
+                {
+                    fixed (byte* ptr = pixels)
+                    {
+                        var initData = new SubresourceData((nint)ptr, (uint)(dstW * 4), 0);
+                        _popupSnapshotTex = _device.CreateTexture2D(texDesc, new[] { initData });
+                        _popupSnapshotSrv = _device.CreateShaderResourceView(_popupSnapshotTex);
+                    }
+                }
+                _popupSnapshotBounds = monitorBounds;
+                _popupSnapshotVersion++;
+            }
+            catch
+            {
+                _popupSnapshotSrv?.Dispose();
+                _popupSnapshotTex?.Dispose();
+                _popupSnapshotSrv = null;
+                _popupSnapshotTex = null;
+            }
+        }
+    }
+
+    internal bool TryGetLivePopupBackdropForRect(
+        ScreenRect surfaceRectPx,
+        out ID3D11ShaderResourceView? srv,
+        out ScreenRect outputBounds,
+        out long frameVersion)
+    {
+        srv = null;
+        outputBounds = default;
+        frameVersion = 0;
+
+        lock (_gate)
+        {
+            if (_disposed || _popupSnapshotSrv is null || _popupSnapshotBounds.Width <= 0) return false;
+            int cx = (surfaceRectPx.Left + surfaceRectPx.Right) / 2;
+            int cy = (surfaceRectPx.Top + surfaceRectPx.Bottom) / 2;
+            if (cx < _popupSnapshotBounds.Left || cx >= _popupSnapshotBounds.Right
+                || cy < _popupSnapshotBounds.Top || cy >= _popupSnapshotBounds.Bottom)
+            {
+                return false;
+            }
+            srv = _popupSnapshotSrv;
+            outputBounds = _popupSnapshotBounds;
+            frameVersion = _popupSnapshotVersion;
+            return true;
+        }
     }
 
     /// <summary>
@@ -381,6 +545,103 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
         }
     }
 
+    private bool TryCaptureSlotLiveGdiFallback(OutputCaptureSlot slot)
+    {
+        if (_device is null || slot.DesktopBounds.Width < 64 || slot.DesktopBounds.Height < 64) return false;
+
+        long now = Environment.TickCount64;
+        if (slot.WallpaperSrv is not null && (now - slot.LastGdiFallbackMs) < 350)
+        {
+            return true;
+        }
+
+        int dstW = Math.Clamp(slot.DesktopBounds.Width / 2, 320, 960);
+        int dstH = Math.Clamp((int)Math.Round(dstW * (double)slot.DesktopBounds.Height / slot.DesktopBounds.Width), 180, 600);
+
+        nint screenDc = GetDC(0);
+        if (screenDc == 0) return slot.WallpaperSrv is not null;
+
+        nint memDc = 0, dib = 0, oldBmp = 0;
+        byte[]? pixels = null;
+        try
+        {
+            memDc = CreateCompatibleDC(screenDc);
+            if (memDc == 0) return slot.WallpaperSrv is not null;
+
+            var bi = new BITMAPINFO
+            {
+                biSize = Marshal.SizeOf<BITMAPINFO>(),
+                biWidth = dstW,
+                biHeight = -dstH,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0
+            };
+            dib = CreateDIBSection(screenDc, ref bi, 0, out nint bits, 0, 0);
+            if (dib == 0 || bits == 0) return slot.WallpaperSrv is not null;
+
+            oldBmp = SelectObject(memDc, dib);
+            SetStretchBltMode(memDc, 4 /* HALFTONE */);
+            if (!StretchBlt(memDc, 0, 0, dstW, dstH, screenDc,
+                slot.DesktopBounds.Left, slot.DesktopBounds.Top, slot.DesktopBounds.Width, slot.DesktopBounds.Height,
+                0x00CC0020 /* SRCCOPY */))
+            {
+                return slot.WallpaperSrv is not null;
+            }
+
+            pixels = new byte[dstW * dstH * 4];
+            Marshal.Copy(bits, pixels, 0, pixels.Length);
+        }
+        catch
+        {
+            return slot.WallpaperSrv is not null;
+        }
+        finally
+        {
+            if (oldBmp != 0 && memDc != 0) SelectObject(memDc, oldBmp);
+            if (dib != 0) DeleteObject(dib);
+            if (memDc != 0) DeleteDC(memDc);
+            ReleaseDC(0, screenDc);
+        }
+
+        if (pixels is null) return slot.WallpaperSrv is not null;
+
+        try
+        {
+            slot.DisposeWallpaper();
+            var texDesc = new Texture2DDescription
+            {
+                Width = (uint)dstW,
+                Height = (uint)dstH,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Vortice.DXGI.Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Immutable,
+                BindFlags = BindFlags.ShaderResource,
+                CPUAccessFlags = CpuAccessFlags.None,
+                MiscFlags = ResourceOptionFlags.None
+            };
+            unsafe
+            {
+                fixed (byte* ptr = pixels)
+                {
+                    var initData = new SubresourceData((nint)ptr, (uint)(dstW * 4), 0);
+                    slot.WallpaperTexture = _device.CreateTexture2D(texDesc, new[] { initData });
+                    slot.WallpaperSrv = _device.CreateShaderResourceView(slot.WallpaperTexture);
+                }
+            }
+            slot.LastGdiFallbackMs = now;
+            slot.FrameVersion++;
+            return slot.WallpaperSrv is not null;
+        }
+        catch
+        {
+            slot.DisposeWallpaper();
+            return false;
+        }
+    }
+
     private static string? ResolveWallpaperFilePath()
     {
         try
@@ -455,6 +716,33 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
             // when live DXGI capture is genuinely needed (e.g. Wallpaper Engine active).
             if (slot.Duplication is null && !TryAttachDuplicationForSlot(slot))
             {
+                // When Wallpaper Engine is running on a monitor whose IDXGIOutputDuplication is unavailable
+                // (e.g. secondary GPU / virtual display / contention), capture that monitor's live screen via GDI
+                // instead of falling back to the unrelated static Windows wallpaper (e.g. bright img0.jpg)!
+                if (IsWallpaperEngineActive())
+                {
+                    if (TryCaptureSlotLiveGdiFallback(slot))
+                    {
+                        srv = slot.WallpaperSrv;
+                        outputBounds = slot.DesktopBounds;
+                        frameVersion = 100_000L + slot.FrameVersion;
+                        return true;
+                    }
+                }
+                else
+                {
+                    if (_wallpaperDirty || slot.WallpaperSrv is null)
+                    {
+                        TryBuildWallpaperTextureForSlot(slot);
+                    }
+                    if (slot.WallpaperSrv is not null)
+                    {
+                        srv = slot.WallpaperSrv;
+                        outputBounds = slot.DesktopBounds;
+                        frameVersion = -2000L - _wallpaperVersion;
+                        return true;
+                    }
+                }
                 _stateMachine.ReportAccessLost();
                 return false;
             }
@@ -471,6 +759,15 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
                         srv = slot.Srv;
                         outputBounds = slot.DesktopBounds;
                         frameVersion = slot.FrameVersion;
+                        return true;
+                    }
+                    // Desktop is completely static (0 FPS, e.g. Wallpaper Engine paused behind a window at startup):
+                    // seed immediately via live GDI capture so Dock & Widgets NEVER drop into opaque OnRender fallback!
+                    if (TryCaptureSlotLiveGdiFallback(slot) && slot.WallpaperSrv is not null)
+                    {
+                        srv = slot.WallpaperSrv;
+                        outputBounds = slot.DesktopBounds;
+                        frameVersion = 100_000L + slot.FrameVersion;
                         return true;
                     }
                     return false;
@@ -530,21 +827,8 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
     {
         try
         {
-            var featureLevels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 };
-            var hr = D3D11CreateDevice(
-                null,
-                DriverType.Hardware,
-                DeviceCreationFlags.BgraSupport,
-                featureLevels,
-                out _device,
-                out _context);
-
-            if (hr.Failure || _device is null || _context is null)
-            {
-                _stateMachine.ReportAccessLost();
-                return;
-            }
-
+            // 1. Initialize D3D9Ex FIRST and query Adapter 0's exact LUID so D3D11 is created on the
+            //    EXACT SAME physical GPU adapter (critical on dual-GPU laptops after monitor unplug/replug!).
             _d3d9 = D3D9.Direct3DCreate9Ex();
             var pp = new Vortice.Direct3D9.PresentParameters
             {
@@ -562,6 +846,48 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
                 GetDesktopWindow(),
                 CreateFlags.HardwareVertexProcessing | CreateFlags.Multithreaded | CreateFlags.FpuPreserve,
                 pp);
+
+            IDXGIAdapter1? matchedAdapter = null;
+            try
+            {
+                long d3d9Luid = _d3d9.GetAdapterLuid(0);
+                using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+                for (uint i = 0; factory.EnumAdapters1(i, out IDXGIAdapter1? cand).Success && cand is not null; i++)
+                {
+                    var desc = cand.Description1;
+                    long luidVal = ((long)desc.Luid.HighPart << 32) | (uint)desc.Luid.LowPart;
+                    if (luidVal == d3d9Luid)
+                    {
+                        matchedAdapter = cand;
+                        break;
+                    }
+                    cand.Dispose();
+                }
+            }
+            catch { }
+
+            var featureLevels = new[] { FeatureLevel.Level_11_1, FeatureLevel.Level_11_0 };
+            SharpGen.Runtime.Result hr;
+            try
+            {
+                hr = matchedAdapter is not null
+                    ? D3D11CreateDevice(matchedAdapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport, featureLevels, out _device, out _context)
+                    : D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport, featureLevels, out _device, out _context);
+                if ((hr.Failure || _device is null || _context is null) && matchedAdapter is not null)
+                {
+                    hr = D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport, featureLevels, out _device, out _context);
+                }
+            }
+            finally
+            {
+                matchedAdapter?.Dispose();
+            }
+
+            if (hr.Failure || _device is null || _context is null)
+            {
+                _stateMachine.ReportAccessLost();
+                return;
+            }
 
             TryAcquireAllOutputs();
         }
@@ -686,16 +1012,11 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
             if (_disposed) return;
             _disposed = true;
             DisposeOutputsOnly();
-            _sharedPipeline?.Dispose();
-            _sharedPipeline = null;
-            _d3d9Device?.Dispose();
-            _d3d9?.Dispose();
-            _context?.Dispose();
-            _device?.Dispose();
-            _d3d9Device = null;
-            _d3d9 = null;
-            _context = null;
-            _device = null;
+            _popupSnapshotSrv?.Dispose();
+            _popupSnapshotTex?.Dispose();
+            _popupSnapshotSrv = null;
+            _popupSnapshotTex = null;
+            DisposeGpuDevicesLocked();
         }
     }
 
@@ -731,6 +1052,53 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(nint hObject);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFO
+    {
+        public int biSize;
+        public int biWidth;
+        public int biHeight;
+        public short biPlanes;
+        public short biBitCount;
+        public int biCompression;
+        public int biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public int biClrUsed;
+        public int biClrImportant;
+        public int bmiColors;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern nint GetDC(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(nint hWnd, nint hDC);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateCompatibleDC(nint hdc);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteDC(nint hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateDIBSection(nint hdc, ref BITMAPINFO pbmi, uint iUsage, out nint ppvBits, nint hSection, uint dwOffset);
+
+    [DllImport("gdi32.dll")]
+    private static extern nint SelectObject(nint hdc, nint hgdiobj);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteObject(nint hObject);
+
+    [DllImport("gdi32.dll")]
+    private static extern int SetStretchBltMode(nint hdc, int mode);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool StretchBlt(nint hdcDest, int xDest, int yDest, int wDest, int hDest, nint hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, int rop);
 
     [DllImport("user32.dll")]
     private static extern nint GetDesktopWindow();

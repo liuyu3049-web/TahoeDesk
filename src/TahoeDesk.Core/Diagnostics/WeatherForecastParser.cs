@@ -36,7 +36,9 @@ public sealed record WeatherForecastSnapshot(
     string ConditionText,
     WeatherConditionKind ConditionKind,
     IReadOnlyList<HourlyWeatherPoint> Hourly,
-    IReadOnlyList<DailyWeatherPoint> Daily);
+    IReadOnlyList<DailyWeatherPoint> Daily,
+    bool IsDay = true,
+    int WmoCode = 0);
 
 /// <summary>
 /// Pure, testable Open-Meteo weather payload parser & Chinese meteorological formatter
@@ -167,7 +169,9 @@ public static class WeatherForecastParser
                 ConditionText: condText,
                 ConditionKind: condKind,
                 Hourly: hourlyList,
-                Daily: dailyList);
+                Daily: dailyList,
+                IsDay: isDay,
+                WmoCode: wmoCode);
         }
         catch
         {
