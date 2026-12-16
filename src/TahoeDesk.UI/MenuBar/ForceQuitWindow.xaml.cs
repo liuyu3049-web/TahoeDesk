@@ -19,14 +19,10 @@ public partial class ForceQuitWindow : Window
     public ForceQuitWindow(IWindowTracker tracker, DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
         _ = sampler;
+        _ = preset;
         InitializeComponent();
         _tracker = tracker;
-        ShellCard.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, preset, GlassTintStyle.Clear);
-        SourceInitialized += (_, _) =>
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, isDarkMode, preset, GlassTintStyle.Clear);
-        };
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
 
         static System.Windows.Media.SolidColorBrush Frozen(System.Windows.Media.Color c) { var b = new System.Windows.Media.SolidColorBrush(c); b.Freeze(); return b; }
         Resources["FqFgBrush"] = Frozen(isDarkMode ? System.Windows.Media.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : System.Windows.Media.Color.FromArgb(0xFF, 0x0C, 0x0E, 0x14));

@@ -3,26 +3,34 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:glass="clr-namespace:TahoeDesk.UI.Glass"
         Title="TahoeDesk 文件暂存架"
-        Width="256"
+        Width="276"
         SizeToContent="Height"
         WindowStyle="None"
-        AllowsTransparency="False"
+        AllowsTransparency="True"
         Background="Transparent"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         ShowActivated="False"
         AllowDrop="True"
         Topmost="True"
+        FontFamily="{DynamicResource MacUiFont}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="Grayscale"
-        TextOptions.TextHintingMode="Animated"
+        TextOptions.TextHintingMode="Fixed"
         DragOver="OnShelfDragOver"
         Drop="OnShelfDrop">
     <Grid>
-        <Border x:Name="ShellCard" />
-        <StackPanel Margin="14,14,14,14">
+        <Border x:Name="ShellCard"
+                Margin="10"
+                CornerRadius="16"
+                BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="4" Opacity="0.24" Direction="270" />
+            </Border.Effect>
+        </Border>
+        <StackPanel Margin="24,24,24,24">
             <!-- Header (Draggable) -->
             <DockPanel Margin="0,0,0,10" Cursor="SizeAll" MouseLeftButtonDown="OnHeaderMouseDown">
                 <Button Content="✕"

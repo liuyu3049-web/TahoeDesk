@@ -98,6 +98,27 @@ public static class WindowInteropHelperEx
     }
 
     /// <summary>
+    /// Applies native Windows 11 rounded corners, dark/light chrome hint, and subtle 1px border
+    /// WITHOUT DwmExtendFrameIntoClientArea(-1) or ACCENT_ENABLE_ACRYLICBLURBEHIND — ideal for
+    /// AllowsTransparency="False" windows hosting native Win32 HwndHost controls (e.g. QuickLook IPreviewHandler)
+    /// so WPF DX9 never blanks out on any GPU driver while Win32 child windows remain 100% visible.
+    /// </summary>
+    public static void ApplyRoundedNativeFrame(nint hwnd, bool isDarkMode)
+    {
+        if (hwnd == 0) return;
+        try
+        {
+            int dark = isDarkMode ? 1 : 0;
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+            int corner = DWMWCP_ROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+            int borderColor = isDarkMode ? 0x004E525E : 0x00D0D6E0;
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+        }
+        catch { }
+    }
+
+    /// <summary>
     /// True real-time 120fps Windows 11 Acrylic frosted glass stack for borderless WPF windows
     /// (WindowStyle="None", AllowsTransparency="False", Background="Transparent"):
     /// - Transparent WPF CompositionTarget + full-client DwmExtendFrameIntoClientArea(-1)

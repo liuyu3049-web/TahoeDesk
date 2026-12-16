@@ -62,7 +62,7 @@
                                            VerticalAlignment="Center" />
                 </Button>
                 <TextBlock x:Name="VersionFooterText"
-                           Text="TahoeDesk v1.3.1 · Liquid Glass Desktop Shell"
+                           Text="TahoeDesk v1.3.2 · Liquid Glass Desktop Shell"
                            FontSize="10.5"
                            Foreground="{DynamicResource SettingsSubtleBrush}"
                            HorizontalAlignment="Center"

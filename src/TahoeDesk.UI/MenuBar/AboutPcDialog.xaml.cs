@@ -13,13 +13,9 @@ public partial class AboutPcDialog : Window
     public AboutPcDialog(DxgiBackdropSampler? sampler, GlassOpacityPreset preset, bool isDarkMode)
     {
         _ = sampler;
+        _ = preset;
         InitializeComponent();
-        ShellCard.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, preset, GlassTintStyle.Clear);
-        SourceInitialized += (_, _) =>
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, isDarkMode, preset, GlassTintStyle.Clear);
-        };
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
         ApplyTheme(isDarkMode);
 
         var info = SystemHardwareInfoProvider.Collect();

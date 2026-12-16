@@ -40,11 +40,6 @@ public partial class SpotlightWindow : Window
         _sampler = sampler;
         InitializeComponent();
         ApplySettings(settings, isDarkMode);
-        SourceInitialized += (_, _) =>
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, _isDarkMode, _preset, _tintStyle);
-        };
     }
 
     public event Action<string>? SystemCommandRequested;
@@ -68,12 +63,8 @@ public partial class SpotlightWindow : Window
         _isDarkMode = effectiveDark;
         _preset = settings.OpacityPreset;
         _tintStyle = settings.GlassTint;
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd != 0)
-        {
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, effectiveDark, _preset, _tintStyle);
-        }
-        ShellCard.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(effectiveDark, _preset, _tintStyle);
+        WindowInteropHelperEx.SetUnifiedShellCardOpacity(settings.WindowOpacity);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, effectiveDark);
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 

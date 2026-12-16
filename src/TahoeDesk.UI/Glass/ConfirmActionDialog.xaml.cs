@@ -23,11 +23,6 @@ public partial class ConfirmActionDialog : Window
         ConfirmBtn.Content = confirmLabel;
 
         ApplyTheme(isDarkMode);
-        SourceInitialized += (_, _) =>
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, isDarkMode, GlassOpacityPreset.Clear, GlassTintStyle.Clear);
-        };
 
         Loaded += (_, _) =>
         {
@@ -43,7 +38,7 @@ public partial class ConfirmActionDialog : Window
     {
         static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
-        ShellCard.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(isDarkMode, GlassOpacityPreset.Clear, GlassTintStyle.Clear);
+        WindowInteropHelperEx.ApplyUnifiedShellCard(ShellCard, isDarkMode);
         Resources["ConfirmFgBrush"] = Freeze(
             isDarkMode ? Color.FromArgb(0xF6, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xF2, 0x12, 0x13, 0x18));
         Resources["ConfirmSubtleBrush"] = Freeze(

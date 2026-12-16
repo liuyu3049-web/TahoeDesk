@@ -7,15 +7,16 @@
         Height="620"
         WindowStyle="None"
         AllowsTransparency="False"
-        Background="Transparent"
+        Background="#FFF3F5FA"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         Topmost="True"
+        FontFamily="{DynamicResource MacUiFont}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="Grayscale"
-        TextOptions.TextHintingMode="Animated"
+        TextOptions.TextHintingMode="Fixed"
         PreviewKeyDown="OnPreviewKeyDown">
     <Grid>
         <Border x:Name="ShellCard" />

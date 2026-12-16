@@ -51,7 +51,7 @@ public partial class QuickLookWindow : Window
         SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(this).Handle;
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, _isDarkMode, _preset, _tintStyle);
+            WindowInteropHelperEx.ApplyRoundedNativeFrame(hwnd, _isDarkMode);
         };
 
         _mediaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
@@ -67,11 +67,13 @@ public partial class QuickLookWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != 0)
         {
-            WindowInteropHelperEx.ApplyNativeAcrylicGlass(hwnd, effectiveDark, _preset, _tintStyle);
+            WindowInteropHelperEx.ApplyRoundedNativeFrame(hwnd, effectiveDark);
         }
-        ShellCard.Background = WindowInteropHelperEx.BuildAcrylicTintBrush(effectiveDark, _preset, _tintStyle);
 
         static SolidColorBrush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+        var surfaceBrush = Frozen(effectiveDark ? Color.FromRgb(0x1E, 0x21, 0x2B) : Color.FromRgb(0xF3, 0xF5, 0xFA));
+        Background = surfaceBrush;
+        ShellCard.Background = surfaceBrush;
         Resources["QlFgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xFF, 0x0C, 0x0E, 0x14));
         Resources["QlSubtleBrush"] = Frozen(effectiveDark ? Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xA4, 0x14, 0x18, 0x22));
         Resources["QlPillBgBrush"] = Frozen(effectiveDark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1A, 0x00, 0x00, 0x00));

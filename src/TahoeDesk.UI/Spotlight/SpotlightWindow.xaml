@@ -3,25 +3,33 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:glass="clr-namespace:TahoeDesk.UI.Glass"
         Title="TahoeDesk Spotlight"
-        Width="684"
+        Width="704"
         SizeToContent="Height"
         WindowStyle="None"
-        AllowsTransparency="False"
+        AllowsTransparency="True"
         Background="Transparent"
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         Topmost="True"
+        FontFamily="{DynamicResource MacUiFont}"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Ideal"
         TextOptions.TextRenderingMode="Grayscale"
-        TextOptions.TextHintingMode="Animated"
+        TextOptions.TextHintingMode="Fixed"
         PreviewKeyDown="OnWindowPreviewKeyDown"
         Deactivated="OnWindowDeactivated">
     <Grid>
-        <Border x:Name="ShellCard" />
+        <Border x:Name="ShellCard"
+                Margin="10"
+                CornerRadius="16"
+                BorderThickness="1">
+            <Border.Effect>
+                <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="4" Opacity="0.24" Direction="270" />
+            </Border.Effect>
+        </Border>
 
-        <StackPanel Margin="18,14,18,14">
+        <StackPanel Margin="28,24,28,24">
             <!-- Top Search Input Bar -->
             <DockPanel Height="42">
                 <TextBlock Text="⌕"
