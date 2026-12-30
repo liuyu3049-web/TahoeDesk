@@ -89,6 +89,11 @@ public partial class App : Application
     private DispatcherTimer? _indexRefreshTimer;
     private DispatcherTimer? _displayRebuildDebounceTimer;
     private DispatcherTimer? _idleCheckTimer;
+    private DispatcherTimer? _multiMonitorDockTimer;
+    private DisplayShellPair? _activeDockShell;
+    private DisplayShellPair? _dockTransferCandidate;
+    private long _dockTransferEnterMs;
+    private readonly HashSet<DisplayShellPair> _fullscreenShells = [];
     private nint _lastForegroundHwnd;
     private string _lastForegroundTitle = string.Empty;
     private readonly LinkedList<string> _recentApps = new();
@@ -265,6 +270,8 @@ public partial class App : Application
             _shells.Add(new DisplayShellPair(monitor, menuBar, dock));
         }
 
+        InitializeActiveDockMonitor();
+
         _menuCoordinator.SnapshotChanged += snap =>
         {
             foreach (var s in _shells) s.MenuBar.UpdateMenuSnapshot(snap);
@@ -276,7 +283,7 @@ public partial class App : Application
             foreach (var s in _shells)
             {
                 s.MenuBar.Visibility = vis;
-                s.Dock.Visibility = vis;
+                s.Dock.Visibility = (visible && s == _activeDockShell) ? Visibility.Visible : Visibility.Collapsed;
             }
         });
         _taskbarController.DockYieldForTrayChanged += yield => Dispatcher.InvokeAsync(() =>
@@ -564,6 +571,8 @@ public partial class App : Application
                 _shells.Add(new DisplayShellPair(monitor, menuBar, dock));
             }
 
+            InitializeActiveDockMonitor();
+
             var newPrimary = _shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells[0];
             bool reserveTopBar = !_settings.AutoHideMenuBarOnMaximized;
             _taskbarController.Acquire(newPrimary.MenuBar.Hwnd, newPrimary.Monitor, topBarDip: (int)Math.Round(newPrimary.MenuBar.Height), reserveTopAppBar: reserveTopBar);
@@ -592,6 +601,90 @@ public partial class App : Application
         catch (Exception ex)
         {
             LogCrash("DisplayRebuild", ex);
+        }
+    }
+
+    /// <summary>
+    /// Enforces native macOS single-Dock behavior across multi-monitor setups:
+    /// only ONE Dock is shown at any time (defaulting to the primary display), and dwelling briefly
+    /// at the bottom edge of another display seamlessly transfers the Dock to that display while
+    /// hiding the previous display's Dock.
+    /// </summary>
+    private void InitializeActiveDockMonitor()
+    {
+        _activeDockShell = _shells.FirstOrDefault(s => s.Monitor.IsPrimary) ?? _shells.FirstOrDefault();
+        _dockTransferCandidate = null;
+        _dockTransferEnterMs = 0;
+
+        foreach (var s in _shells)
+        {
+            s.Dock.SetActiveMonitorDock(s == _activeDockShell);
+        }
+
+        if (_shells.Count > 1)
+        {
+            if (_multiMonitorDockTimer is null)
+            {
+                _multiMonitorDockTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
+                _multiMonitorDockTimer.Tick += (_, _) => PollMultiMonitorDockTransfer();
+            }
+            if (!_multiMonitorDockTimer.IsEnabled)
+            {
+                _multiMonitorDockTimer.Start();
+            }
+        }
+        else
+        {
+            _multiMonitorDockTimer?.Stop();
+        }
+    }
+
+    private void PollMultiMonitorDockTransfer()
+    {
+        if (_cleanedUp || _shells.Count <= 1) return;
+        if (!GetCursorPos(out var pt)) return;
+
+        DisplayShellPair? targetShell = null;
+        foreach (var s in _shells)
+        {
+            var b = s.Monitor.Bounds;
+            if (pt.X >= b.Left && pt.X < b.Right && pt.Y >= b.Top && pt.Y <= b.Bottom)
+            {
+                targetShell = s;
+                break;
+            }
+        }
+
+        if (targetShell is null || targetShell == _activeDockShell || _fullscreenShells.Contains(targetShell))
+        {
+            _dockTransferCandidate = null;
+            _dockTransferEnterMs = 0;
+            return;
+        }
+
+        bool atBottomEdge = pt.Y >= targetShell.Monitor.Bounds.Bottom - 5;
+        if (!atBottomEdge)
+        {
+            _dockTransferCandidate = null;
+            _dockTransferEnterMs = 0;
+            return;
+        }
+
+        long now = Environment.TickCount64;
+        if (_dockTransferCandidate != targetShell)
+        {
+            _dockTransferCandidate = targetShell;
+            _dockTransferEnterMs = now;
+            return;
+        }
+
+        if ((now - _dockTransferEnterMs) >= 220)
+        {
+            _activeDockShell?.Dock.SetActiveMonitorDock(false);
+            _activeDockShell = targetShell;
+            _dockTransferCandidate = null;
+            _dockTransferEnterMs = 0;
+            targetShell.Dock.SetActiveMonitorDock(true, revealImmediately: true);
         }
     }
 
@@ -802,18 +895,22 @@ public partial class App : Application
                     bool shouldPulseTopmost = forceTopmostPulse;
                     if (shouldPulseTopmost) _lastTopmostPulseMs = nowMs;
 
+                    _fullscreenShells.Clear();
                     foreach (var (s, monFullscreen, monMaximized, _) in results)
                     {
-                        var vis = monFullscreen ? Visibility.Collapsed : Visibility.Visible;
-                        bool visChanged = s.MenuBar.Visibility != vis || s.Dock.Visibility != vis;
-                        if (s.MenuBar.Visibility != vis) s.MenuBar.Visibility = vis;
-                        if (s.Dock.Visibility != vis) s.Dock.Visibility = vis;
+                        if (monFullscreen) _fullscreenShells.Add(s);
+                        var menuVis = monFullscreen ? Visibility.Collapsed : Visibility.Visible;
+                        bool isActiveDock = s == _activeDockShell;
+                        var dockVis = (!monFullscreen && isActiveDock) ? Visibility.Visible : Visibility.Collapsed;
+                        bool visChanged = s.MenuBar.Visibility != menuVis || s.Dock.Visibility != dockVis;
+                        if (s.MenuBar.Visibility != menuVis) s.MenuBar.Visibility = menuVis;
+                        if (s.Dock.Visibility != dockVis) s.Dock.Visibility = dockVis;
                         s.MenuBar.SetMaximizedOverlap(monMaximized || monFullscreen);
                         s.Dock.SetBottomOverlap(monMaximized || monFullscreen);
                         if (!monFullscreen && !anyCaptureOverlay && (shouldPulseTopmost || visChanged))
                         {
                             s.MenuBar.EnsureTopmost();
-                            s.Dock.EnsureTopmost();
+                            if (isActiveDock) s.Dock.EnsureTopmost();
                         }
                     }
 
@@ -1970,7 +2067,7 @@ public partial class App : Application
 
         // Match ResolveZoomMetricsForWindow (double-click vertical zoom) 1:1: exact 0px flush with MenuBar & Dock capsule!
         int topClearancePx = _settings.AutoHideMenuBarOnMaximized ? 0 : (int)Math.Round(shell.MenuBar.Height * mon.DpiScale);
-        int bottomClearancePx = _settings.DockAutoHide != DockAutoHideMode.Always
+        int bottomClearancePx = (_settings.DockAutoHide != DockAutoHideMode.Always && shell == _activeDockShell)
             ? (int)Math.Round((_settings.DockIconSize + 24) * mon.DpiScale)
             : 0;
         var snappedRect = WindowTilingService.ApplyTile(fg, mon, preset, topClearancePx, bottomClearancePx);
@@ -2274,6 +2371,7 @@ public partial class App : Application
         try { _imeKeyDebounceTimer?.Dispose(); } catch { }
         try { _settingsSaveDebounceTimer?.Dispose(); FlushPendingSettingsSave(); } catch { }
         try { _displayRebuildDebounceTimer?.Stop(); } catch { }
+        try { _multiMonitorDockTimer?.Stop(); } catch { }
         try { _periodicRefreshTimer?.Stop(); } catch { }
         try { _foregroundReconcileTimer?.Stop(); } catch { }
         try { _indexRefreshTimer?.Stop(); } catch { }

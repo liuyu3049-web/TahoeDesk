@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:glass="clr-namespace:TahoeDesk.UI.Glass"
         Title="TahoeDesk 设置"
-        Width="472"
-        Height="604"
+        Width="788"
+        Height="568"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -18,602 +18,793 @@
         SnapsToDevicePixels="True"
         Topmost="True">
 
+    <Window.Resources>
+        <Style x:Key="SidebarNavButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource SettingsFgBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Margin" Value="0,1.5" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="NavBg"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="9"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="NavBg" Property="Opacity" Value="0.92" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SettingsRowDivider" TargetType="Border">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource SettingsDividerBrush}" />
+            <Setter Property="Margin" Value="0,9" />
+        </Style>
+
+        <Style x:Key="SectionHeadingStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{DynamicResource SettingsSubtleBrush}" />
+            <Setter Property="Margin" Value="4,0,0,7" />
+        </Style>
+
+        <Style x:Key="SettingsGroupCard" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource SettingsCardBgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SettingsCardBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="15,11" />
+            <Setter Property="Margin" Value="0,0,0,11" />
+        </Style>
+    </Window.Resources>
+
     <Grid>
-        <!-- Shadow-only sibling behind content so DockPanel text NEVER goes through DropShadowEffect -->
+        <!-- Shadow-only sibling behind content so UI text NEVER goes through DropShadowEffect -->
         <Border x:Name="ShellCard"
-                Margin="10"
-                CornerRadius="16"
+                Margin="12"
+                CornerRadius="18"
                 BorderThickness="1">
             <Border.Effect>
-                <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="4" Opacity="0.24" Direction="270" />
+                <DropShadowEffect Color="#000000" BlurRadius="22" ShadowDepth="6" Opacity="0.24" Direction="270" />
             </Border.Effect>
         </Border>
 
-        <DockPanel Margin="30,26,30,26">
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
-                <glass:DWriteTextBlock Text="系统设置 · TahoeDesk"
-                                       FontSize="16"
-                                       FontWeight="SemiBold"
-                                       ShowHalo="False"
-                                       Foreground="{DynamicResource SettingsFgBrush}"
-                                       VerticalAlignment="Center" />
-                <Button Content="✕"
-                        Style="{StaticResource RoundedGlassButtonStyle}"
-                        DockPanel.Dock="Right"
-                        HorizontalAlignment="Right"
-                        Width="26"
-                        Height="26"
-                        Background="{DynamicResource SettingsCloseBgBrush}"
-                        Foreground="{DynamicResource SettingsFgBrush}"
-                        Click="OnCloseClick" />
-            </DockPanel>
+        <!-- Main Two-Column macOS Tahoe System Settings Shell -->
+        <Grid Margin="13">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="198" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
 
-            <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-                <Button Style="{StaticResource RoundedGlassButtonStyle}"
-                        Height="34"
-                        Background="#D8FF3B30"
-                        Foreground="White"
-                        Click="OnRestoreAndExitClick">
-                    <glass:DWriteTextBlock Text="退出 TahoeDesk"
-                                           FontSize="13.5"
-                                           FontWeight="SemiBold"
-                                           ShowHalo="False"
-                                           Foreground="White"
-                                           VerticalAlignment="Center" />
-                </Button>
-                <TextBlock x:Name="VersionFooterText"
-                           Text="TahoeDesk v1.3.3 · Liquid Glass Desktop Shell"
-                           FontSize="10.5"
-                           Foreground="{DynamicResource SettingsSubtleBrush}"
-                           HorizontalAlignment="Center"
-                           Margin="0,8,0,0" />
-            </StackPanel>
+            <!-- Left Sidebar -->
+            <Border Grid.Column="0"
+                    Background="{DynamicResource SettingsSidebarBgBrush}"
+                    BorderBrush="{DynamicResource SettingsDividerBrush}"
+                    BorderThickness="0,0,1,0"
+                    CornerRadius="17,0,0,17"
+                    Padding="14,18,14,16">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="4,0,4,16">
+                        <glass:DWriteTextBlock Text="系统设置"
+                                               FontSize="16"
+                                               FontWeight="SemiBold"
+                                               ShowHalo="False"
+                                               HorizontalAlignment="Left"
+                                               Foreground="{DynamicResource SettingsFgBrush}" />
+                        <TextBlock Text="TahoeDesk 偏好设置"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource SettingsSubtleBrush}"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
 
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel>
-                    <TextBlock Text="外观与液态玻璃" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="2,0,0,6" />
-                    <Border Background="{DynamicResource SettingsCardBgBrush}"
-                            BorderBrush="{DynamicResource SettingsCardBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="12"
-                            Padding="14"
-                            Margin="0,0,0,12">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="深浅主题" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="ThemeCombo" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="跟随系统" Tag="System" />
-                                    <ComboBoxItem Content="浅色" Tag="Light" />
-                                    <ComboBoxItem Content="深色" Tag="Dark" />
-                                </ComboBox>
-                            </DockPanel>
-
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="液态玻璃通透度" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="OpacityCombo" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="通透 (Tahoe)" Tag="Clear" />
-                                    <ComboBoxItem Content="平衡" Tag="Balanced" />
-                                    <ComboBoxItem Content="磨砂" Tag="Frosted" />
-                                </ComboBox>
-                            </DockPanel>
-
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="窗口与弹窗透明度" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Slider x:Name="WindowOpacitySlider" Minimum="0.45" Maximum="1.0" SmallChange="0.02" LargeChange="0.05" Width="130" VerticalAlignment="Center" ValueChanged="OnSettingChanged" />
-                                    <TextBlock x:Name="WindowOpacityValueText" Text="88%" Width="36" TextAlignment="Right" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
-                                </StackPanel>
-                            </DockPanel>
-
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="玻璃材质风格" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="GlassTintCombo" Width="140" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="纯净透明 (Clear)" Tag="Clear" />
-                                    <ComboBoxItem Content="壁纸染色 (Tinted)" Tag="Tinted" />
-                                    <ComboBoxItem Content="深邃磨砂 (Dark)" Tag="Dark" />
-                                </ComboBox>
-                            </DockPanel>
-
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="顶部菜单栏样式" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="MenuBarStyleCombo" Width="168" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="透明自适应（推荐）" Tag="Transparent" />
-                                    <ComboBoxItem Content="浅色毛玻璃 (Acrylic)" Tag="Light" />
-                                    <ComboBoxItem Content="深色毛玻璃 (Acrylic)" Tag="Dark" />
-                                    <ComboBoxItem Content="跟随系统深浅色" Tag="System" />
-                                </ComboBox>
-                            </DockPanel>
-
-                            <WrapPanel Margin="0,0,0,8">
-                                <CheckBox x:Name="MbTrayCheck" Content="托盘" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="MbWeatherCheck" Content="天气" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="MbImeCheck" Content="输入法" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="MbBtCheck" Content="蓝牙" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="MbBatteryCheck" Content="电池" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="MbWifiCheck" Content="Wi-Fi" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="MbSpotlightCheck" Content="聚焦" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="MbNowPlayingCheck" Content="音乐条" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                            </WrapPanel>
-
-                            <CheckBox x:Name="ColorTrayIconsCheck"
-                                      Content="顶部托盘使用彩色图标（保留原色图标）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
-                            <CheckBox x:Name="AutoHideMenuBarCheck"
-                                      Content="窗口最大化/全屏时自动隐藏顶部任务栏（鼠标触顶弹出）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
-                            <Border Background="{DynamicResource SettingsCloseBgBrush}"
-                                    CornerRadius="9"
-                                    Padding="10,8"
-                                    Margin="0,0,0,10">
-                                <StackPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="顶部右侧系统图标排序（从左到右）"
-                                                   FontSize="11.5"
-                                                   FontWeight="Medium"
-                                                   Foreground="{DynamicResource SettingsFgBrush}"
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                        <Button Style="{StaticResource RoundedGlassButtonStyle}"
+                                Height="32"
+                                Background="#D8FF3B30"
+                                Foreground="White"
+                                Click="OnRestoreAndExitClick">
+                            <glass:DWriteTextBlock Text="退出 TahoeDesk"
+                                                   FontSize="12.5"
+                                                   FontWeight="SemiBold"
+                                                   ShowHalo="False"
+                                                   Foreground="White"
                                                    VerticalAlignment="Center" />
-                                        <Button Content="恢复默认"
-                                                Style="{StaticResource RoundedGlassButtonStyle}"
-                                                DockPanel.Dock="Right"
-                                                HorizontalAlignment="Right"
-                                                Padding="8,3"
-                                                FontSize="11"
-                                                Background="{DynamicResource SettingsCardBgBrush}"
-                                                Foreground="{DynamicResource SettingsSubtleBrush}"
-                                                Click="OnResetMenuBarOrderClick" />
+                        </Button>
+                        <TextBlock x:Name="VersionFooterText"
+                                   Text="TahoeDesk v1.3.4"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource SettingsSubtleBrush}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,8,0,0" />
+                    </StackPanel>
+
+                    <StackPanel>
+                        <Button x:Name="NavAppearanceBtn" Tag="0" Style="{StaticResource SidebarNavButtonStyle}" Click="OnNavTabClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Width="22" Height="22" CornerRadius="6" Background="#FF0A84FF" Margin="0,0,9,0">
+                                    <Viewbox Width="13" Height="13">
+                                        <Canvas Width="16" Height="16">
+                                            <Ellipse Width="12" Height="12" Canvas.Left="2" Canvas.Top="2" Stroke="White" StrokeThickness="1.6" />
+                                            <Path Data="M8,2 A6,6 0 0 1 8,14 Z" Fill="White" />
+                                        </Canvas>
+                                    </Viewbox>
+                                </Border>
+                                <TextBlock Text="外观与玻璃" FontSize="13" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavMenuBarBtn" Tag="1" Style="{StaticResource SidebarNavButtonStyle}" Click="OnNavTabClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Width="22" Height="22" CornerRadius="6" Background="#FF5E5CE6" Margin="0,0,9,0">
+                                    <Viewbox Width="13" Height="13">
+                                        <Canvas Width="16" Height="16">
+                                            <Rectangle Width="13" Height="11" Canvas.Left="1.5" Canvas.Top="2.5" RadiusX="2.2" RadiusY="2.2" Stroke="White" StrokeThickness="1.4" />
+                                            <Rectangle Width="11" Height="2.6" Canvas.Left="2.5" Canvas.Top="3.5" RadiusX="0.8" RadiusY="0.8" Fill="White" />
+                                        </Canvas>
+                                    </Viewbox>
+                                </Border>
+                                <TextBlock Text="顶部菜单栏" FontSize="13" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavDockBtn" Tag="2" Style="{StaticResource SidebarNavButtonStyle}" Click="OnNavTabClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Width="22" Height="22" CornerRadius="6" Background="#FF30B0C7" Margin="0,0,9,0">
+                                    <Viewbox Width="13" Height="13">
+                                        <Canvas Width="16" Height="16">
+                                            <Rectangle Width="13" Height="11" Canvas.Left="1.5" Canvas.Top="2.5" RadiusX="2.2" RadiusY="2.2" Stroke="White" StrokeThickness="1.4" />
+                                            <Rectangle Width="9" Height="2.8" Canvas.Left="3.5" Canvas.Top="9.6" RadiusX="1.2" RadiusY="1.2" Fill="White" />
+                                        </Canvas>
+                                    </Viewbox>
+                                </Border>
+                                <TextBlock Text="程序坞与启动台" FontSize="13" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavDesktopBtn" Tag="3" Style="{StaticResource SidebarNavButtonStyle}" Click="OnNavTabClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Width="22" Height="22" CornerRadius="6" Background="#FFFF9F0A" Margin="0,0,9,0">
+                                    <Viewbox Width="13" Height="13">
+                                        <Canvas Width="16" Height="16">
+                                            <Rectangle Width="5.5" Height="5.5" Canvas.Left="2" Canvas.Top="2" RadiusX="1.4" RadiusY="1.4" Fill="White" />
+                                            <Rectangle Width="5.5" Height="5.5" Canvas.Left="8.5" Canvas.Top="2" RadiusX="1.4" RadiusY="1.4" Fill="White" Opacity="0.72" />
+                                            <Rectangle Width="5.5" Height="5.5" Canvas.Left="2" Canvas.Top="8.5" RadiusX="1.4" RadiusY="1.4" Fill="White" Opacity="0.72" />
+                                            <Rectangle Width="5.5" Height="5.5" Canvas.Left="8.5" Canvas.Top="8.5" RadiusX="1.4" RadiusY="1.4" Fill="White" />
+                                        </Canvas>
+                                    </Viewbox>
+                                </Border>
+                                <TextBlock Text="桌面与调度" FontSize="13" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavHotCornersBtn" Tag="4" Style="{StaticResource SidebarNavButtonStyle}" Click="OnNavTabClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Width="22" Height="22" CornerRadius="6" Background="#FFFF375F" Margin="0,0,9,0">
+                                    <Viewbox Width="13" Height="13">
+                                        <Canvas Width="16" Height="16">
+                                            <Path Data="M2.5,6 V3.5 C2.5,2.95 2.95,2.5 3.5,2.5 H6 M10,2.5 H12.5 C13.05,2.5 13.5,2.95 13.5,3.5 V6 M13.5,10 V12.5 C13.5,13.05 13.05,13.5 12.5,13.5 H10 M6,13.5 H3.5 C2.95,13.5 2.5,13.05 2.5,12.5 V10"
+                                                  Stroke="White" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                </Border>
+                                <TextBlock Text="屏幕触发角" FontSize="13" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="NavGeneralBtn" Tag="5" Style="{StaticResource SidebarNavButtonStyle}" Click="OnNavTabClick">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Width="22" Height="22" CornerRadius="6" Background="#FF34C759" Margin="0,0,9,0">
+                                    <Viewbox Width="13" Height="13">
+                                        <Canvas Width="16" Height="16">
+                                            <Path Data="M9.5,1.5 L3.5,9 H8 L6.5,14.5 L12.5,7 H8 Z" Fill="White" />
+                                        </Canvas>
+                                    </Viewbox>
+                                </Border>
+                                <TextBlock Text="效率与通用" FontSize="13" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Right Detail Content -->
+            <DockPanel Grid.Column="1" Margin="24,18,22,18">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+                    <Button Content="✕"
+                            Style="{StaticResource RoundedGlassButtonStyle}"
+                            DockPanel.Dock="Right"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Width="28"
+                            Height="28"
+                            Background="{DynamicResource SettingsCloseBgBrush}"
+                            Foreground="{DynamicResource SettingsFgBrush}"
+                            Click="OnCloseClick" />
+                    <StackPanel>
+                        <glass:DWriteTextBlock x:Name="PageTitleText"
+                                               Text="外观与玻璃"
+                                               FontSize="17"
+                                               FontWeight="SemiBold"
+                                               ShowHalo="False"
+                                               HorizontalAlignment="Left"
+                                               Foreground="{DynamicResource SettingsFgBrush}" />
+                        <TextBlock x:Name="PageSubtitleText"
+                                   Text="调整主题色彩、液态玻璃通透质感与桌面快捷预览"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource SettingsSubtleBrush}"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <ScrollViewer x:Name="ContentScrollViewer" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                    <Grid>
+                        <!-- PAGE 0: 外观与玻璃 -->
+                        <StackPanel x:Name="PageAppearance" Visibility="Visible">
+                            <TextBlock Text="液态玻璃与主题" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <TextBlock Text="深浅主题" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="ThemeCombo" Width="170" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                            <ComboBoxItem Content="跟随系统" Tag="System" />
+                                            <ComboBoxItem Content="浅色" Tag="Light" />
+                                            <ComboBoxItem Content="深色" Tag="Dark" />
+                                        </ComboBox>
                                     </DockPanel>
-                                    <StackPanel x:Name="MenuBarOrderListPanel" />
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
+
+                                    <DockPanel>
+                                        <TextBlock Text="液态玻璃通透度" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="OpacityCombo" Width="170" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                            <ComboBoxItem Content="通透 (Tahoe)" Tag="Clear" />
+                                            <ComboBoxItem Content="平衡" Tag="Balanced" />
+                                            <ComboBoxItem Content="磨砂" Tag="Frosted" />
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
+
+                                    <DockPanel>
+                                        <TextBlock Text="窗口与弹窗透明度" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <Slider x:Name="WindowOpacitySlider" Minimum="0.45" Maximum="1.0" SmallChange="0.02" LargeChange="0.05" Width="170" VerticalAlignment="Center" ValueChanged="OnSettingChanged" />
+                                            <TextBlock x:Name="WindowOpacityValueText" Text="88%" Width="40" TextAlignment="Right" FontSize="12" Foreground="{DynamicResource SettingsSubtleBrush}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
+
+                                    <DockPanel>
+                                        <TextBlock Text="玻璃材质风格" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="GlassTintCombo" Width="170" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                            <ComboBoxItem Content="纯净透明 (Clear)" Tag="Clear" />
+                                            <ComboBoxItem Content="壁纸染色 (Tinted)" Tag="Tinted" />
+                                            <ComboBoxItem Content="深邃磨砂 (Dark)" Tag="Dark" />
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
+
+                                    <CheckBox x:Name="RemoteDesktopGlassCheck"
+                                              Content="远程桌面 / 壁纸兼容玻璃模式（降低抓屏开销）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
                                 </StackPanel>
                             </Border>
 
-                            <CheckBox x:Name="RemoteDesktopGlassCheck"
-                                      Content="远程桌面 / 壁纸兼容玻璃模式（降低抓屏开销）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,10"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
-                            <StackPanel Orientation="Horizontal">
-                                <Button Content="切换纯净桌面（隐/显图标）"
-                                        Style="{StaticResource RoundedGlassButtonStyle}"
-                                        Padding="10,6"
-                                        FontSize="11.5"
-                                        Background="{DynamicResource SettingsCloseBgBrush}"
-                                        Foreground="{DynamicResource SettingsFgBrush}"
-                                        Margin="0,0,8,0"
-                                        Click="OnToggleDesktopIconsClick" />
-                                <Button Content="预览待机大时钟"
-                                        Style="{StaticResource RoundedGlassButtonStyle}"
-                                        Padding="10,6"
-                                        FontSize="11.5"
-                                        Background="{DynamicResource SettingsCloseBgBrush}"
-                                        Foreground="{DynamicResource SettingsFgBrush}"
-                                        Click="OnPreviewStandByClick" />
-                            </StackPanel>
+                            <TextBlock Text="快捷操作" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="12" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0"
+                                            Content="切换纯净桌面（隐/显桌面图标）"
+                                            Style="{StaticResource RoundedGlassButtonStyle}"
+                                            Padding="12,9"
+                                            FontSize="12"
+                                            Background="{DynamicResource SettingsCloseBgBrush}"
+                                            Foreground="{DynamicResource SettingsFgBrush}"
+                                            Click="OnToggleDesktopIconsClick" />
+                                    <Button Grid.Column="2"
+                                            Content="立即预览待机大时钟"
+                                            Style="{StaticResource RoundedGlassButtonStyle}"
+                                            Padding="12,9"
+                                            FontSize="12"
+                                            Background="{DynamicResource SettingsCloseBgBrush}"
+                                            Foreground="{DynamicResource SettingsFgBrush}"
+                                            Click="OnPreviewStandByClick" />
+                                </Grid>
+                            </Border>
                         </StackPanel>
-                    </Border>
 
-                    <TextBlock Text="效率与互动增强（均可独立开关）" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="2,0,0,6" />
-                    <Border Background="{DynamicResource SettingsCardBgBrush}"
-                            BorderBrush="{DynamicResource SettingsCardBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="12"
-                            Padding="14"
-                            Margin="0,0,0,12">
-                        <StackPanel>
-                            <CheckBox x:Name="DynamicIslandCheck"
-                                      Content="顶部灵动胶囊（音乐封面 / 频谱 / 状态提示）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
+                        <!-- PAGE 1: 顶部菜单栏 -->
+                        <StackPanel x:Name="PageMenuBar" Visibility="Collapsed">
+                            <TextBlock Text="样式与显示" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <TextBlock Text="顶部菜单栏样式" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="MenuBarStyleCombo" Width="190" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                            <ComboBoxItem Content="透明自适应（推荐）" Tag="Transparent" />
+                                            <ComboBoxItem Content="浅色毛玻璃 (Acrylic)" Tag="Light" />
+                                            <ComboBoxItem Content="深色毛玻璃 (Acrylic)" Tag="Dark" />
+                                            <ComboBoxItem Content="跟随系统深浅色" Tag="System" />
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
 
-                            <CheckBox x:Name="ClipboardHistoryCheck"
-                                      Content="Spotlight 剪贴板历史（Alt+V 直达，支持文本/截图）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
+                                    <CheckBox x:Name="ColorTrayIconsCheck"
+                                              Content="顶部托盘使用彩色图标（保留原色图标）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Margin="0,0,0,8"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
 
-                            <CheckBox x:Name="FileShelfCheck"
-                                      Content="跨窗口文件暂存架（拖拽时轻摇鼠标呼出）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
+                                    <CheckBox x:Name="AutoHideMenuBarCheck"
+                                              Content="窗口最大化/全屏时自动隐藏顶部任务栏（鼠标触顶弹出）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
+                                </StackPanel>
+                            </Border>
 
-                            <CheckBox x:Name="WindowTilingCheck"
-                                      Content="窗口磁吸分屏（Win+Alt+方向键 / 1~3 三分屏）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
+                            <TextBlock Text="右侧显示项" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <UniformGrid Columns="4" Rows="2">
+                                    <CheckBox x:Name="MbTrayCheck" Content="托盘" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,2,8,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                    <CheckBox x:Name="MbWeatherCheck" Content="天气" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,2,8,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                    <CheckBox x:Name="MbImeCheck" Content="输入法" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,2,8,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                    <CheckBox x:Name="MbBtCheck" Content="蓝牙" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,2,0,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                    <CheckBox x:Name="MbBatteryCheck" Content="电池" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,2,8,2" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                    <CheckBox x:Name="MbWifiCheck" Content="Wi-Fi" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,2,8,2" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                    <CheckBox x:Name="MbSpotlightCheck" Content="聚焦" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,2,8,2" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                    <CheckBox x:Name="MbNowPlayingCheck" Content="音乐条" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,2,0,2" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                </UniformGrid>
+                            </Border>
 
-                            <CheckBox x:Name="QuickLookCheck"
-                                      Content="空格键快速预览（文件夹/桌面选中按 Space）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
-                            <DockPanel>
-                                <CheckBox x:Name="StandByCheck"
-                                          Content="空闲自动进入待机大时钟"
-                                          Foreground="{DynamicResource SettingsFgBrush}"
-                                          VerticalAlignment="Center"
-                                          Checked="OnSettingChanged"
-                                          Unchecked="OnSettingChanged" />
-                                <ComboBox x:Name="StandByMinutesCombo" Width="96" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="3 分钟" Tag="3" />
-                                    <ComboBoxItem Content="5 分钟" Tag="5" />
-                                    <ComboBoxItem Content="10 分钟" Tag="10" />
-                                    <ComboBoxItem Content="15 分钟" Tag="15" />
-                                </ComboBox>
-                            </DockPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <TextBlock Text="程序坞 (Dock)" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="2,0,0,6" />
-                    <Border Background="{DynamicResource SettingsCardBgBrush}"
-                            BorderBrush="{DynamicResource SettingsCardBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="12"
-                            Padding="14"
-                            Margin="0,0,0,12">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,8">
-                                <TextBlock Text="图标大小" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <Slider x:Name="IconSizeSlider" Minimum="36" Maximum="72" Width="165" HorizontalAlignment="Right" ValueChanged="OnSettingChanged" />
-                            </DockPanel>
-
-                            <CheckBox x:Name="MagnificationCheck"
-                                      Content="悬停波浪放大"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="放大倍率" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <Slider x:Name="MagScaleSlider" Minimum="1.2" Maximum="2.0" SmallChange="0.1" Width="165" HorizontalAlignment="Right" ValueChanged="OnSettingChanged" />
-                            </DockPanel>
-
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="自动隐藏程序坞" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="AutoHideCombo" Width="225" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="活动窗口最大化与全屏时隐藏（推荐）" Tag="Smart" />
-                                    <ComboBoxItem Content="仅全屏视频/游戏时隐藏" Tag="Off" />
-                                    <ComboBoxItem Content="始终自动隐藏" Tag="Always" />
-                                </ComboBox>
-                            </DockPanel>
-
-                            <CheckBox x:Name="HarmonizeIconsCheck"
-                                      Content="图标 Squircle 视觉统一（柔和圆角底板）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
-                            <CheckBox x:Name="RecentAppsCheck"
-                                      Content="在程序坞中显示最近使用的应用"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
-                            <CheckBox x:Name="WinKeyLaunchpadCheck"
-                                      Content="单按 Win 键呼出启动台（组合键正常保留）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
-                            <CheckBox x:Name="WinNumberDockCheck"
-                                      Content="Win + 1~9 快捷键启动/切换程序坞应用"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
-                            <CheckBox x:Name="DockPreviewCheck"
-                                      Content="悬停已运行应用显示实时窗口预览卡片"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,10"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
-
-                            <DockPanel Margin="0,0,0,8">
-                                <TextBlock Text="启动台每页列数" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="LaunchpadColsCombo" Width="110" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="5 列" Tag="5" />
-                                    <ComboBoxItem Content="6 列" Tag="6" />
-                                    <ComboBoxItem Content="7 列（默认）" Tag="7" />
-                                    <ComboBoxItem Content="8 列" Tag="8" />
-                                    <ComboBoxItem Content="9 列" Tag="9" />
-                                    <ComboBoxItem Content="10 列" Tag="10" />
-                                </ComboBox>
-                            </DockPanel>
-
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="启动台每页行数" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="LaunchpadRowsCombo" Width="110" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="3 行" Tag="3" />
-                                    <ComboBoxItem Content="4 行" Tag="4" />
-                                    <ComboBoxItem Content="5 行（默认）" Tag="5" />
-                                    <ComboBoxItem Content="6 行" Tag="6" />
-                                    <ComboBoxItem Content="7 行" Tag="7" />
-                                </ComboBox>
-                            </DockPanel>
-
-                            <DockPanel>
-                                <TextBlock x:Name="TaskbarImportStatusText"
-                                           Text="同步 Windows 原生任务栏已固定应用"
-                                           FontSize="11.5"
+                            <DockPanel Margin="4,0,0,7">
+                                <TextBlock Text="顶部右侧系统图标排序（从左到右）"
+                                           FontSize="12"
+                                           FontWeight="Medium"
                                            Foreground="{DynamicResource SettingsSubtleBrush}"
                                            VerticalAlignment="Center" />
-                                <Button Content="导入任务栏固定图标"
+                                <Button Content="恢复默认"
                                         Style="{StaticResource RoundedGlassButtonStyle}"
                                         DockPanel.Dock="Right"
                                         HorizontalAlignment="Right"
-                                        Padding="10,6"
-                                        FontSize="11.5"
+                                        Padding="9,3"
+                                        FontSize="11"
                                         Background="{DynamicResource SettingsCloseBgBrush}"
                                         Foreground="{DynamicResource SettingsFgBrush}"
-                                        Click="OnImportTaskbarPinsClick" />
+                                        Click="OnResetMenuBarOrderClick" />
                             </DockPanel>
+                            <Border Style="{StaticResource SettingsGroupCard}" Padding="14,10">
+                                <UniformGrid x:Name="MenuBarOrderListPanel" Columns="2" />
+                            </Border>
                         </StackPanel>
-                    </Border>
 
-                    <TextBlock Text="触发角 (Hot Corners)" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="2,0,0,6" />
-                    <Border Background="{DynamicResource SettingsCardBgBrush}"
-                            BorderBrush="{DynamicResource SettingsCardBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="12"
-                            Padding="14"
-                            Margin="0,0,0,12">
-                        <StackPanel>
-                            <Grid Margin="0,0,0,8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="10" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="左上角" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,4" />
-                                    <ComboBox x:Name="HotCornerTLCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                        <ComboBoxItem Content="无" Tag="None" />
-                                        <ComboBoxItem Content="调度中心 (Win+Tab)" Tag="MissionControl" />
-                                        <ComboBoxItem Content="显示桌面" Tag="ShowDesktop" />
-                                        <ComboBoxItem Content="启动台" Tag="Launchpad" />
-                                        <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
-                                        <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
-                                        <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
-                                        <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
-                                        <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
-                                    </ComboBox>
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="右上角" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,4" />
-                                    <ComboBox x:Name="HotCornerTRCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                        <ComboBoxItem Content="无" Tag="None" />
-                                        <ComboBoxItem Content="调度中心 (Win+Tab)" Tag="MissionControl" />
-                                        <ComboBoxItem Content="显示桌面" Tag="ShowDesktop" />
-                                        <ComboBoxItem Content="启动台" Tag="Launchpad" />
-                                        <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
-                                        <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
-                                        <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
-                                        <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
-                                        <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
-                                    </ComboBox>
-                                </StackPanel>
-                            </Grid>
+                        <!-- PAGE 2: 程序坞与启动台 -->
+                        <StackPanel x:Name="PageDock" Visibility="Collapsed">
+                            <TextBlock Text="尺寸与自动隐藏（多屏单 Dock 模式）" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <StackPanel>
+                                    <DockPanel LastChildFill="False">
+                                        <TextBlock DockPanel.Dock="Left" Text="图标大小" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Slider x:Name="IconSizeSlider" Minimum="36" Maximum="72" Width="180" VerticalAlignment="Center" ValueChanged="OnSettingChanged" />
+                                            <TextBlock x:Name="IconSizeValueText" Text="52 px" Width="46" TextAlignment="Right" FontSize="12" Foreground="{DynamicResource SettingsSubtleBrush}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
 
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="10" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="左下角" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,4" />
-                                    <ComboBox x:Name="HotCornerBLCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                        <ComboBoxItem Content="无" Tag="None" />
-                                        <ComboBoxItem Content="调度中心 (Win+Tab)" Tag="MissionControl" />
-                                        <ComboBoxItem Content="显示桌面" Tag="ShowDesktop" />
-                                        <ComboBoxItem Content="启动台" Tag="Launchpad" />
-                                        <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
-                                        <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
-                                        <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
-                                        <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
-                                        <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
-                                    </ComboBox>
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="右下角" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,4" />
-                                    <ComboBox x:Name="HotCornerBRCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                        <ComboBoxItem Content="无" Tag="None" />
-                                        <ComboBoxItem Content="调度中心 (Win+Tab)" Tag="MissionControl" />
-                                        <ComboBoxItem Content="显示桌面" Tag="ShowDesktop" />
-                                        <ComboBoxItem Content="启动台" Tag="Launchpad" />
-                                        <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
-                                        <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
-                                        <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
-                                        <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
-                                        <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
-                                    </ComboBox>
-                                </StackPanel>
-                            </Grid>
+                                    <DockPanel LastChildFill="False">
+                                        <CheckBox x:Name="MagnificationCheck"
+                                                  DockPanel.Dock="Left"
+                                                  Content="悬停波浪放大"
+                                                  Foreground="{DynamicResource SettingsFgBrush}"
+                                                  VerticalAlignment="Center"
+                                                  Checked="OnSettingChanged"
+                                                  Unchecked="OnSettingChanged" />
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="放大倍率" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                            <Slider x:Name="MagScaleSlider" Minimum="1.2" Maximum="2.0" SmallChange="0.1" Width="140" VerticalAlignment="Center" ValueChanged="OnSettingChanged" />
+                                            <TextBlock x:Name="MagScaleValueText" Text="1.7×" Width="40" TextAlignment="Right" FontSize="12" Foreground="{DynamicResource SettingsSubtleBrush}" VerticalAlignment="Center" Margin="6,0,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
 
-                            <DockPanel>
-                                <TextBlock Text="防误触停留延迟" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="HotCornerDelayCombo" Width="130" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="150 ms（灵敏）" Tag="150" />
-                                    <ComboBoxItem Content="250 ms（推荐）" Tag="250" />
-                                    <ComboBoxItem Content="400 ms（稳健）" Tag="400" />
-                                    <ComboBoxItem Content="600 ms（防误触）" Tag="600" />
-                                </ComboBox>
-                            </DockPanel>
+                                    <DockPanel>
+                                        <TextBlock Text="自动隐藏程序坞" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="AutoHideCombo" Width="236" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                            <ComboBoxItem Content="活动窗口最大化与全屏时隐藏（推荐）" Tag="Smart" />
+                                            <ComboBoxItem Content="仅全屏视频/游戏时隐藏" Tag="Off" />
+                                            <ComboBoxItem Content="始终自动隐藏" Tag="Always" />
+                                        </ComboBox>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="交互与快捷操作" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <StackPanel>
+                                    <UniformGrid Columns="2">
+                                        <CheckBox x:Name="HarmonizeIconsCheck" Content="图标 Squircle 视觉统一" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,0,12,9" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="RecentAppsCheck" Content="显示最近使用的应用" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,0,0,9" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="WinKeyLaunchpadCheck" Content="单按 Win 键呼出启动台" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,0,12,9" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="WinNumberDockCheck" Content="Win + 1~9 启动/切换应用" Foreground="{DynamicResource SettingsFgBrush}" Margin="0,0,0,9" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                    </UniformGrid>
+                                    <CheckBox x:Name="DockPreviewCheck"
+                                              Content="悬停已运行应用显示实时窗口预览卡片"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
+
+                                    <DockPanel>
+                                        <TextBlock x:Name="TaskbarImportStatusText"
+                                                   Text="同步 Windows 原生任务栏已固定应用"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource SettingsSubtleBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <Button Content="导入任务栏固定图标"
+                                                Style="{StaticResource RoundedGlassButtonStyle}"
+                                                DockPanel.Dock="Right"
+                                                HorizontalAlignment="Right"
+                                                Padding="12,6"
+                                                FontSize="11.5"
+                                                Background="{DynamicResource SettingsCloseBgBrush}"
+                                                Foreground="{DynamicResource SettingsFgBrush}"
+                                                Click="OnImportTaskbarPinsClick" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="启动台 (Launchpad) 网格" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="20" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <DockPanel Grid.Column="0">
+                                        <TextBlock Text="每页列数" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="LaunchpadColsCombo" Width="118" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                            <ComboBoxItem Content="5 列" Tag="5" />
+                                            <ComboBoxItem Content="6 列" Tag="6" />
+                                            <ComboBoxItem Content="7 列（默认）" Tag="7" />
+                                            <ComboBoxItem Content="8 列" Tag="8" />
+                                            <ComboBoxItem Content="9 列" Tag="9" />
+                                            <ComboBoxItem Content="10 列" Tag="10" />
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <DockPanel Grid.Column="2">
+                                        <TextBlock Text="每页行数" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="LaunchpadRowsCombo" Width="118" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                            <ComboBoxItem Content="3 行" Tag="3" />
+                                            <ComboBoxItem Content="4 行" Tag="4" />
+                                            <ComboBoxItem Content="5 行（默认）" Tag="5" />
+                                            <ComboBoxItem Content="6 行" Tag="6" />
+                                            <ComboBoxItem Content="7 行" Tag="7" />
+                                        </ComboBox>
+                                    </DockPanel>
+                                </Grid>
+                            </Border>
                         </StackPanel>
-                    </Border>
 
-                    <TextBlock Text="桌面小组件与进阶多任务（独立模块，关闭即 0 内存）" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="2,0,0,6" />
-                    <Border Background="{DynamicResource SettingsCardBgBrush}"
-                            BorderBrush="{DynamicResource SettingsCardBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="12"
-                            Padding="14"
-                            Margin="0,0,0,12">
-                        <StackPanel>
-                            <CheckBox x:Name="DesktopWidgetsCheck"
-                                      Content="显示桌面小组件（支持 Win+D 显示桌面自动置顶）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,8"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
+                        <!-- PAGE 3: 桌面与多任务 -->
+                        <StackPanel x:Name="PageDesktop" Visibility="Collapsed">
+                            <TextBlock Text="桌面小组件（关闭即 0 内存占用）" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <StackPanel>
+                                    <CheckBox x:Name="DesktopWidgetsCheck"
+                                              Content="显示桌面小组件（支持 Win+D 显示桌面自动置顶）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Margin="0,0,0,10"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
 
-                            <Grid Margin="20,0,0,8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="10" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="小组件材质" FontSize="11" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,3" />
-                                    <ComboBox x:Name="WidgetMaterialCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                        <ComboBoxItem Content="原色 + 动态天空" Tag="Color" />
-                                        <ComboBoxItem Content="液态玻璃（自适应）" Tag="Glass" />
-                                        <ComboBoxItem Content="暮色单色 (Dusk)" Tag="Dusk" />
-                                    </ComboBox>
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="小组件尺寸（支持拖拽角缩放）" FontSize="11" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,3" />
-                                    <ComboBox x:Name="WidgetSizeCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                        <ComboBoxItem Content="小号（紧凑）" Tag="Small" />
-                                        <ComboBoxItem Content="中号（默认）" Tag="Medium" />
-                                        <ComboBoxItem Content="大号（宽幅）" Tag="Large" />
-                                    </ComboBox>
-                                </StackPanel>
-                            </Grid>
-
-                            <WrapPanel Margin="20,0,0,6">
-                                <CheckBox x:Name="WidgetClockCheck" Content="时钟" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="WidgetSystemCheck" Content="性能监控" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="WidgetNotesCheck" Content="快捷便签" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="WidgetNowPlayingCheck" Content="正在播放" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="WidgetTodoCheck" Content="待办清单" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="WidgetPomodoroCheck" Content="番茄钟" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="WidgetWeatherCheck" Content="天气" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                            </WrapPanel>
-
-                            <DockPanel Margin="20,0,0,6" LastChildFill="True">
-                                <TextBlock DockPanel.Dock="Left" Text="天气位置" FontSize="12" Foreground="{DynamicResource SettingsSubtleBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0">
-                                    <Button x:Name="ApplyWeatherCityBtn" Content="应用" Style="{StaticResource RoundedGlassButtonStyle}" Padding="10,4" FontSize="11.5" Background="#E00A84FF" Foreground="White" Margin="0,0,6,0" Click="OnApplyWeatherCityClick" />
-                                    <Button Content="自动定位" Style="{StaticResource RoundedGlassButtonStyle}" Padding="9,4" FontSize="11.5" Background="{DynamicResource SettingsCloseBgBrush}" Foreground="{DynamicResource SettingsFgBrush}" Click="OnAutoWeatherCityClick" />
-                                </StackPanel>
-                                <Border CornerRadius="8" Background="{DynamicResource SettingsCloseBgBrush}" Padding="8,4">
-                                    <Grid>
-                                        <TextBlock x:Name="WeatherCityBoxPlaceholder" Text="留空自动定位（如：上海、成都、Tokyo）" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Opacity="0.7" VerticalAlignment="Center" IsHitTestVisible="False" />
-                                        <TextBox x:Name="WeatherCityBox"
-                                                 Background="Transparent"
-                                                 BorderThickness="0"
-                                                 FontSize="12"
-                                                 Foreground="{DynamicResource SettingsFgBrush}"
-                                                 CaretBrush="{DynamicResource SettingsFgBrush}"
-                                                 TextChanged="OnWeatherCityBoxChanged"
-                                                 KeyDown="OnWeatherCityBoxKeyDown" />
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="14" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="小组件材质" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="WidgetMaterialCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                                <ComboBoxItem Content="原色 + 动态天空" Tag="Color" />
+                                                <ComboBoxItem Content="液态玻璃（自适应）" Tag="Glass" />
+                                                <ComboBoxItem Content="暮色单色 (Dusk)" Tag="Dusk" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="小组件尺寸（支持拖拽角缩放）" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="WidgetSizeCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                                <ComboBoxItem Content="小号（紧凑）" Tag="Small" />
+                                                <ComboBoxItem Content="中号（默认）" Tag="Medium" />
+                                                <ComboBoxItem Content="大号（宽幅）" Tag="Large" />
+                                            </ComboBox>
+                                        </StackPanel>
                                     </Grid>
-                                </Border>
-                            </DockPanel>
-                            <TextBlock x:Name="WeatherCityStatusText" Margin="20,0,0,6" FontSize="11" Foreground="{DynamicResource SettingsSubtleBrush}" Visibility="Collapsed" />
-                            <WrapPanel x:Name="WeatherCityCandidatesPanel" Margin="20,0,0,10" Visibility="Collapsed" />
 
-                            <CheckBox x:Name="StageManagerCheck"
-                                      Content="启用 3D 透视台前调度 (Stage Manager，支持拖窗编组)"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,4,0,6"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
+                                    <UniformGrid Columns="4" Margin="0,0,0,8">
+                                        <CheckBox x:Name="WidgetClockCheck" Content="时钟" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,8,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="WidgetSystemCheck" Content="性能监控" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,8,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="WidgetNotesCheck" Content="快捷便签" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,8,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="WidgetNowPlayingCheck" Content="正在播放" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="WidgetTodoCheck" Content="待办清单" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,8,2" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="WidgetPomodoroCheck" Content="番茄钟" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,8,2" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="WidgetWeatherCheck" Content="天气" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,8,2" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                    </UniformGrid>
 
-                            <WrapPanel Margin="20,0,0,8">
-                                <CheckBox x:Name="StageRightCheck" Content="显示在右侧" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="StageAutoHideCheck" Content="自动隐藏（贴边滑出）" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="StageCloseBtnCheck" Content="悬停关闭按钮" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="StageDragMergeCheck" Content="拖窗进卡编组" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,12,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                                <CheckBox x:Name="StageAvoidCheck" Content="智能避让不改工作区" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,5" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
-                            </WrapPanel>
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Left" Text="天气位置" FontSize="12" Foreground="{DynamicResource SettingsSubtleBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+                                            <Button x:Name="ApplyWeatherCityBtn" Content="应用" Style="{StaticResource RoundedGlassButtonStyle}" Padding="12,5" FontSize="11.5" Background="#E00A84FF" Foreground="White" Margin="0,0,6,0" Click="OnApplyWeatherCityClick" />
+                                            <Button Content="自动定位" Style="{StaticResource RoundedGlassButtonStyle}" Padding="10,5" FontSize="11.5" Background="{DynamicResource SettingsCloseBgBrush}" Foreground="{DynamicResource SettingsFgBrush}" Click="OnAutoWeatherCityClick" />
+                                        </StackPanel>
+                                        <Border CornerRadius="8" Background="{DynamicResource SettingsCloseBgBrush}" Padding="9,5">
+                                            <Grid>
+                                                <TextBlock x:Name="WeatherCityBoxPlaceholder" Text="留空自动定位（如：上海、成都、太和县）" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Opacity="0.7" VerticalAlignment="Center" IsHitTestVisible="False" />
+                                                <TextBox x:Name="WeatherCityBox"
+                                                         Background="Transparent"
+                                                         BorderThickness="0"
+                                                         FontSize="12"
+                                                         Foreground="{DynamicResource SettingsFgBrush}"
+                                                         CaretBrush="{DynamicResource SettingsFgBrush}"
+                                                         TextChanged="OnWeatherCityBoxChanged"
+                                                         KeyDown="OnWeatherCityBoxKeyDown" />
+                                            </Grid>
+                                        </Border>
+                                    </DockPanel>
+                                    <TextBlock x:Name="WeatherCityStatusText" Margin="0,6,0,0" FontSize="11" Foreground="{DynamicResource SettingsSubtleBrush}" Visibility="Collapsed" />
+                                    <WrapPanel x:Name="WeatherCityCandidatesPanel" Margin="0,6,0,0" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
 
-                            <CheckBox x:Name="MacAppSwitcherCheck"
-                                      Content="macOS 应用切换器（Alt+Tab，Q 关闭 / H 隐藏）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
+                            <TextBlock Text="台前调度与应用切换" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <StackPanel>
+                                    <CheckBox x:Name="StageManagerCheck"
+                                              Content="启用 3D 透视台前调度 (Stage Manager，支持拖窗编组)"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Margin="0,0,0,8"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
+
+                                    <WrapPanel Margin="20,0,0,6">
+                                        <CheckBox x:Name="StageRightCheck" Content="显示在右侧" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="StageAutoHideCheck" Content="自动隐藏（贴边滑出）" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="StageCloseBtnCheck" Content="悬停关闭按钮" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="StageDragMergeCheck" Content="拖窗进卡编组" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,14,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                        <CheckBox x:Name="StageAvoidCheck" Content="智能避让不改工作区" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,6" Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
+                                    </WrapPanel>
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
+
+                                    <CheckBox x:Name="MacAppSwitcherCheck"
+                                              Content="macOS 应用切换器（Alt+Tab，Q 关闭 / H 隐藏）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
-                    </Border>
 
-                    <TextBlock Text="通用与诊断" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="2,0,0,6" />
-                    <Border Background="{DynamicResource SettingsCardBgBrush}"
-                            BorderBrush="{DynamicResource SettingsCardBorderBrush}"
-                            BorderThickness="1"
-                            CornerRadius="12"
-                            Padding="14">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,10">
-                                <TextBlock Text="右上角消息弹窗显示时间" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="NotificationDurationCombo" Width="150" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="关闭消息弹窗" Tag="0" />
-                                    <ComboBoxItem Content="3 秒" Tag="3" />
-                                    <ComboBoxItem Content="5 秒（默认）" Tag="5" />
-                                    <ComboBoxItem Content="8 秒" Tag="8" />
-                                    <ComboBoxItem Content="12 秒" Tag="12" />
-                                    <ComboBoxItem Content="15 秒" Tag="15" />
-                                    <ComboBoxItem Content="常驻（手动关闭）" Tag="-1" />
-                                </ComboBox>
-                            </DockPanel>
+                        <!-- PAGE 4: 屏幕触发角 -->
+                        <StackPanel x:Name="PageHotCorners" Visibility="Collapsed">
+                            <TextBlock Text="四角动作配置（鼠标移至屏幕角落触发）" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="14" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="左上角" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="HotCornerTLCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                                <ComboBoxItem Content="无" Tag="None" />
+                                                <ComboBoxItem Content="调度中心 (Win+Tab)" Tag="MissionControl" />
+                                                <ComboBoxItem Content="显示桌面" Tag="ShowDesktop" />
+                                                <ComboBoxItem Content="启动台" Tag="Launchpad" />
+                                                <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
+                                                <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
+                                                <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
+                                                <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
+                                                <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="右上角" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="HotCornerTRCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                                <ComboBoxItem Content="无" Tag="None" />
+                                                <ComboBoxItem Content="调度中心 (Win+Tab)" Tag="MissionControl" />
+                                                <ComboBoxItem Content="显示桌面" Tag="ShowDesktop" />
+                                                <ComboBoxItem Content="启动台" Tag="Launchpad" />
+                                                <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
+                                                <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
+                                                <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
+                                                <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
+                                                <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </Grid>
 
-                            <CheckBox x:Name="ShowVolumeHudCheck"
-                                      Content="调节音量时显示 macOS 风格玻璃 HUD 浮层"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,10"
-                                      Checked="OnSettingChanged"
-                                      Unchecked="OnSettingChanged" />
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="14" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="左下角" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="HotCornerBLCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                                <ComboBoxItem Content="无" Tag="None" />
+                                                <ComboBoxItem Content="调度中心 (Win+Tab)" Tag="MissionControl" />
+                                                <ComboBoxItem Content="显示桌面" Tag="ShowDesktop" />
+                                                <ComboBoxItem Content="启动台" Tag="Launchpad" />
+                                                <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
+                                                <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
+                                                <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
+                                                <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
+                                                <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="右下角" FontSize="11.5" Foreground="{DynamicResource SettingsSubtleBrush}" Margin="0,0,0,4" />
+                                            <ComboBox x:Name="HotCornerBRCombo" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                                <ComboBoxItem Content="无" Tag="None" />
+                                                <ComboBoxItem Content="调度中心 (Win+Tab)" Tag="MissionControl" />
+                                                <ComboBoxItem Content="显示桌面" Tag="ShowDesktop" />
+                                                <ComboBoxItem Content="启动台" Tag="Launchpad" />
+                                                <ComboBoxItem Content="通知与日历" Tag="NotificationCenter" />
+                                                <ComboBoxItem Content="锁定屏幕" Tag="LockScreen" />
+                                                <ComboBoxItem Content="待机大时钟" Tag="StandByClock" />
+                                                <ComboBoxItem Content="文件暂存架" Tag="FileShelf" />
+                                                <ComboBoxItem Content="切换纯净桌面" Tag="ToggleDesktopIcons" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </Grid>
 
-                            <CheckBox x:Name="AutoStartCheck"
-                                      Content="开机自动启动 TahoeDesk（当前用户）"
-                                      Foreground="{DynamicResource SettingsFgBrush}"
-                                      Margin="0,0,0,10"
-                                      Checked="OnAutoStartChanged"
-                                      Unchecked="OnAutoStartChanged" />
-
-                            <DockPanel>
-                                <TextBlock x:Name="DiagStatusText"
-                                           Text="排查问题时可一键导出脱敏运行报告"
-                                           FontSize="11.5"
-                                           Foreground="{DynamicResource SettingsSubtleBrush}"
-                                           VerticalAlignment="Center" />
-                                <Button x:Name="ExportDiagButton"
-                                        Content="导出诊断报告"
-                                        Style="{StaticResource RoundedGlassButtonStyle}"
-                                        DockPanel.Dock="Right"
-                                        HorizontalAlignment="Right"
-                                        Padding="10,6"
-                                        FontSize="11.5"
-                                        Background="{DynamicResource SettingsCloseBgBrush}"
-                                        Foreground="{DynamicResource SettingsFgBrush}"
-                                        Click="OnExportDiagnosticsClick" />
-                            </DockPanel>
+                                    <DockPanel>
+                                        <TextBlock Text="防误触停留延迟" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="HotCornerDelayCombo" Width="150" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                            <ComboBoxItem Content="150 ms（灵敏）" Tag="150" />
+                                            <ComboBoxItem Content="250 ms（推荐）" Tag="250" />
+                                            <ComboBoxItem Content="400 ms（稳健）" Tag="400" />
+                                            <ComboBoxItem Content="600 ms（防误触）" Tag="600" />
+                                        </ComboBox>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
-                    </Border>
-                </StackPanel>
-            </ScrollViewer>
-        </DockPanel>
+
+                        <!-- PAGE 4: 效率与通用 -->
+                        <StackPanel x:Name="PageGeneral" Visibility="Collapsed">
+                            <TextBlock Text="效率与互动增强（均可独立开关）" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <StackPanel>
+                                    <CheckBox x:Name="DynamicIslandCheck"
+                                              Content="顶部灵动胶囊（音乐封面 / 频谱 / 状态提示）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Margin="0,0,0,9"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
+
+                                    <CheckBox x:Name="ClipboardHistoryCheck"
+                                              Content="Spotlight 剪贴板历史（Alt+V 直达，支持文本/截图）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Margin="0,0,0,9"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
+
+                                    <CheckBox x:Name="FileShelfCheck"
+                                              Content="跨窗口文件暂存架（拖拽时轻摇鼠标呼出）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Margin="0,0,0,9"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
+
+                                    <CheckBox x:Name="WindowTilingCheck"
+                                              Content="窗口磁吸分屏（Win+Alt+方向键 / 1~3 三分屏）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Margin="0,0,0,9"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
+
+                                    <CheckBox x:Name="QuickLookCheck"
+                                              Content="空格键快速预览（文件夹/桌面选中按 Space）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
+
+                                    <DockPanel>
+                                        <CheckBox x:Name="StandByCheck"
+                                                  Content="空闲自动进入待机大时钟"
+                                                  Foreground="{DynamicResource SettingsFgBrush}"
+                                                  VerticalAlignment="Center"
+                                                  Checked="OnSettingChanged"
+                                                  Unchecked="OnSettingChanged" />
+                                        <ComboBox x:Name="StandByMinutesCombo" Width="110" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                            <ComboBoxItem Content="3 分钟" Tag="3" />
+                                            <ComboBoxItem Content="5 分钟" Tag="5" />
+                                            <ComboBoxItem Content="10 分钟" Tag="10" />
+                                            <ComboBoxItem Content="15 分钟" Tag="15" />
+                                        </ComboBox>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="通知、启动与诊断" Style="{StaticResource SectionHeadingStyle}" />
+                            <Border Style="{StaticResource SettingsGroupCard}">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <TextBlock Text="右上角消息弹窗显示时间" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="NotificationDurationCombo" Width="160" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                            <ComboBoxItem Content="关闭消息弹窗" Tag="0" />
+                                            <ComboBoxItem Content="3 秒" Tag="3" />
+                                            <ComboBoxItem Content="5 秒（默认）" Tag="5" />
+                                            <ComboBoxItem Content="8 秒" Tag="8" />
+                                            <ComboBoxItem Content="12 秒" Tag="12" />
+                                            <ComboBoxItem Content="15 秒" Tag="15" />
+                                            <ComboBoxItem Content="常驻（手动关闭）" Tag="-1" />
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
+
+                                    <CheckBox x:Name="ShowVolumeHudCheck"
+                                              Content="调节音量时显示 macOS 风格玻璃 HUD 浮层"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Margin="0,0,0,9"
+                                              Checked="OnSettingChanged"
+                                              Unchecked="OnSettingChanged" />
+
+                                    <CheckBox x:Name="AutoStartCheck"
+                                              Content="开机自动启动 TahoeDesk（当前用户）"
+                                              Foreground="{DynamicResource SettingsFgBrush}"
+                                              Checked="OnAutoStartChanged"
+                                              Unchecked="OnAutoStartChanged" />
+                                    <Border Style="{StaticResource SettingsRowDivider}" />
+
+                                    <DockPanel>
+                                        <TextBlock x:Name="DiagStatusText"
+                                                   Text="排查问题时可一键导出脱敏运行报告"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource SettingsSubtleBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <Button x:Name="ExportDiagButton"
+                                                Content="导出诊断报告"
+                                                Style="{StaticResource RoundedGlassButtonStyle}"
+                                                DockPanel.Dock="Right"
+                                                HorizontalAlignment="Right"
+                                                Padding="12,6"
+                                                FontSize="11.5"
+                                                Background="{DynamicResource SettingsCloseBgBrush}"
+                                                Foreground="{DynamicResource SettingsFgBrush}"
+                                                Click="OnExportDiagnosticsClick" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+            </DockPanel>
+        </Grid>
     </Grid>
 </Window>

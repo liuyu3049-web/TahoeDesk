@@ -89,6 +89,7 @@ public partial class DockWindow : Window
     private double _lastClipRadius = double.NaN;
     private bool _yieldForTray;
     private bool _hasBottomOverlap;
+    private bool _isActiveMonitorDock = true;
     private bool _layoutDirtyField = true;
     private bool _layoutDirty
     {
@@ -232,6 +233,62 @@ public partial class DockWindow : Window
         _layoutDirty = true;
     }
 
+    public bool IsActiveMonitorDock => _isActiveMonitorDock;
+
+    public void SetActiveMonitorDock(bool isActive, bool revealImmediately = false)
+    {
+        if (_isActiveMonitorDock == isActive && ((isActive && Visibility == Visibility.Visible) || (!isActive && Visibility == Visibility.Collapsed)))
+        {
+            return;
+        }
+
+        _isActiveMonitorDock = isActive;
+        if (!isActive)
+        {
+            DismissPopups();
+            _previewWindow?.HidePreview();
+            HideInlineTooltip();
+            _rawPointerX = null;
+            _pointerActive = false;
+            _hoveredItemId = null;
+            _bottomEdgeEnterMs = null;
+            _targetSlideY = 104.0;
+            _currentSlideY = 104.0;
+            SlideTransform.Y = 104.0;
+            CapsuleGlass.DockSlideOffsetDip = 104.0;
+            CapsuleGlass.IsDockSliding = false;
+            StopRenderLoop();
+            _autoHidePollTimer.Stop();
+            Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (revealImmediately)
+        {
+            _currentSlideY = 92.0;
+            SlideTransform.Y = 92.0;
+            _targetSlideY = 0.0;
+            _bottomEdgeEnterMs = _clock.Elapsed.TotalMilliseconds - DockAutoHideController.DefaultTriggerDelayMs;
+            CapsuleGlass.DockSlideOffsetDip = 92.0;
+            CapsuleGlass.IsDockSliding = true;
+        }
+        else
+        {
+            _currentSlideY = 0.0;
+            SlideTransform.Y = 0.0;
+            _targetSlideY = 0.0;
+            _bottomEdgeEnterMs = null;
+            CapsuleGlass.DockSlideOffsetDip = 0.0;
+            CapsuleGlass.IsDockSliding = false;
+        }
+
+        Visibility = Visibility.Visible;
+        _layoutDirty = true;
+        EnsureTopmost();
+        EnsureRenderLoopRunning();
+        SyncAutoHideTimer();
+    }
+
     public void SetYieldForTray(bool yield)
     {
         if (_yieldForTray == yield) return;
@@ -265,6 +322,11 @@ public partial class DockWindow : Window
 
     private void SyncAutoHideTimer()
     {
+        if (!_isActiveMonitorDock)
+        {
+            _autoHidePollTimer.Stop();
+            return;
+        }
         bool autoHideMayEngage = IsLoaded && (_yieldForTray
             || _currentSlideY > 0.15
             || _settings.DockAutoHide == DockAutoHideMode.Always
@@ -300,7 +362,7 @@ public partial class DockWindow : Window
 
     public void EnsureTopmost()
     {
-        if (!IsVisible) return;
+        if (!_isActiveMonitorDock || !IsVisible) return;
         if (WindowState == WindowState.Minimized)
         {
             WindowState = WindowState.Normal;
@@ -1653,14 +1715,16 @@ public partial class DockWindow : Window
 
     private void PinApp(string path)
     {
-        if (_settings.PinnedAppPaths.Any(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase))) return;
+        string targetKey = DockModelCoordinator.GetCanonicalAppKey(path);
+        if (_settings.PinnedAppPaths.Any(p => string.Equals(DockModelCoordinator.GetCanonicalAppKey(p), targetKey, StringComparison.OrdinalIgnoreCase))) return;
         SettingsUpdated?.Invoke(_settings with { PinnedAppPaths = [.. _settings.PinnedAppPaths, path] });
     }
 
     private void UnpinApp(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
-        SettingsUpdated?.Invoke(_settings with { PinnedAppPaths = _settings.PinnedAppPaths.Where(p => !string.Equals(p, path, StringComparison.OrdinalIgnoreCase)).ToList() });
+        string targetKey = DockModelCoordinator.GetCanonicalAppKey(path);
+        SettingsUpdated?.Invoke(_settings with { PinnedAppPaths = _settings.PinnedAppPaths.Where(p => !string.Equals(DockModelCoordinator.GetCanonicalAppKey(p), targetKey, StringComparison.OrdinalIgnoreCase)).ToList() });
     }
 
     private void PinFolder(string path)

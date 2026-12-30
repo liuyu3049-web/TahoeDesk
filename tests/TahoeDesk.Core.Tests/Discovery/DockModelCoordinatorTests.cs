@@ -110,4 +110,45 @@ public sealed class DockModelCoordinatorTests
         var middle = items.Where(i => i.Section == DockSection.RunningOrRecent).Select(i => i.TargetPath).ToList();
         Assert.Equal(order, middle);
     }
+
+    [Fact]
+    public void BuildDockItems_UnifiesPinnedWpsWithUpdatedVersionAndWpsOfficeBinary()
+    {
+        var settings = GlassSettings.Default with
+        {
+            PinnedAppPaths = [@"C:\EXE\WPS Office\12.1.0.30321\office6\wps.exe"]
+        };
+        var running = new[]
+        {
+            new WindowInfo(42, 420, @"C:\EXE\WPS Office\12.1.0.30810\office6\wps.exe", "WPS Office", "需求表.docx - WPS Office", "OpusApp", false, false),
+            new WindowInfo(43, 421, @"C:\EXE\WPS Office\12.1.0.30810\office6\wpsoffice.exe", "WPS Office", "WPS 首页", "Qt5QWindow", false, false)
+        };
+
+        var items = DockModelCoordinator.BuildDockItems(settings, running, [@"C:\EXE\WPS Office\ksolaunch.exe"], new RecycleBinStatus(true, 0, 0));
+
+        var pinnedWps = items.Single(i => i.Section == DockSection.PinnedApps && i.Kind == DockItemKind.Application);
+        Assert.True(pinnedWps.IsRunning);
+        Assert.Equal(2, pinnedWps.OpenWindowHandles.Count);
+        Assert.Equal(@"C:\EXE\WPS Office\12.1.0.30810\office6\wps.exe", pinnedWps.TargetPath);
+        Assert.DoesNotContain(items, i => i.Section == DockSection.RunningOrRecent);
+    }
+
+    [Fact]
+    public void BuildDockItems_UnifiesVersionedAutoUpdatedAppFolders()
+    {
+        var settings = GlassSettings.Default with
+        {
+            PinnedAppPaths = [@"C:\Users\Me\AppData\Local\Discord\app-1.0.9162\Discord.exe"]
+        };
+        var running = new[]
+        {
+            new WindowInfo(50, 500, @"C:\Users\Me\AppData\Local\Discord\app-1.0.9175\Discord.exe", "Discord", "Discord", "Chrome_WidgetWin_1", false, false)
+        };
+
+        var items = DockModelCoordinator.BuildDockItems(settings, running, [], new RecycleBinStatus(true, 0, 0));
+        var pinned = items.Single(i => i.Section == DockSection.PinnedApps && i.Kind == DockItemKind.Application);
+        Assert.True(pinned.IsRunning);
+        Assert.Single(pinned.OpenWindowHandles);
+        Assert.DoesNotContain(items, i => i.Section == DockSection.RunningOrRecent);
+    }
 }

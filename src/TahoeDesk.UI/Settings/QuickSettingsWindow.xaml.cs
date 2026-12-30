@@ -23,6 +23,7 @@ public partial class QuickSettingsWindow : Window
     private GlassSettings _current;
     private bool _isDarkMode;
     private bool _loading = true;
+    private int _activeTabIndex;
 
     public QuickSettingsWindow(
         GlassSettings settings,
@@ -80,8 +81,10 @@ public partial class QuickSettingsWindow : Window
         StandByCheck.IsChecked = settings.EnableStandByScreenSaver;
         SelectComboByTag(StandByMinutesCombo, settings.StandByIdleMinutes.ToString());
         IconSizeSlider.Value = settings.DockIconSize;
+        IconSizeValueText.Text = $"{settings.DockIconSize} px";
         MagnificationCheck.IsChecked = settings.DockMagnificationEnabled;
         MagScaleSlider.Value = settings.DockMagnificationScale;
+        MagScaleValueText.Text = $"{settings.DockMagnificationScale:0.0#}\u00D7";
         HarmonizeIconsCheck.IsChecked = settings.HarmonizeDockIcons;
         RecentAppsCheck.IsChecked = settings.ShowRecentApps;
         WinKeyLaunchpadCheck.IsChecked = settings.InterceptWinKeyForLaunchpad;
@@ -116,7 +119,8 @@ public partial class QuickSettingsWindow : Window
         SelectComboByTag(LaunchpadRowsCombo, settings.LaunchpadRows.ToString());
         SelectComboByTag(NotificationDurationCombo, settings.NotificationDurationSeconds.ToString());
         AutoStartCheck.IsChecked = AutoStartService.IsEnabled();
-        VersionFooterText.Text = $"TahoeDesk v{DiagnosticsReportBuilder.AppVersion} · Liquid Glass Desktop Shell";
+        VersionFooterText.Text = $"TahoeDesk v{DiagnosticsReportBuilder.AppVersion}";
+        SelectNavTab(0);
         _loading = false;
 
         MouseLeftButtonDown += (_, _) =>
@@ -175,9 +179,62 @@ public partial class QuickSettingsWindow : Window
             effectiveDark ? Color.FromArgb(0x34, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0x00, 0x00, 0x00));
         Resources["SettingsCloseBgBrush"] = Frozen(
             effectiveDark ? Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1E, 0x00, 0x00, 0x00));
+        Resources["SettingsSidebarBgBrush"] = Frozen(
+            effectiveDark ? Color.FromArgb(0x26, 0x00, 0x00, 0x00) : Color.FromArgb(0x10, 0x10, 0x18, 0x28));
+        Resources["SettingsDividerBrush"] = Frozen(
+            effectiveDark ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+        Resources["SettingsNavActiveBgBrush"] = Frozen(Color.FromArgb(0xE0, 0x0A, 0x84, 0xFF));
+        UpdateSidebarSelectionVisuals();
         if (!_loading)
         {
             RebuildMenuBarOrderList();
+        }
+    }
+
+    private void OnNavTabClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && int.TryParse(btn.Tag?.ToString(), out int idx))
+        {
+            SelectNavTab(idx);
+        }
+    }
+
+    private void SelectNavTab(int index)
+    {
+        _activeTabIndex = Math.Clamp(index, 0, 5);
+        PageAppearance.Visibility = _activeTabIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+        PageMenuBar.Visibility = _activeTabIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+        PageDock.Visibility = _activeTabIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+        PageDesktop.Visibility = _activeTabIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
+        PageHotCorners.Visibility = _activeTabIndex == 4 ? Visibility.Visible : Visibility.Collapsed;
+        PageGeneral.Visibility = _activeTabIndex == 5 ? Visibility.Visible : Visibility.Collapsed;
+
+        (PageTitleText.Text, PageSubtitleText.Text) = _activeTabIndex switch
+        {
+            0 => ("外观与玻璃", "调整深浅主题、液态玻璃通透质感与桌面快捷预览"),
+            1 => ("顶部菜单栏", "自定义菜单栏材质、系统托盘风格与右侧图标顺序"),
+            2 => ("程序坞与启动台", "调整 Dock 尺寸、缩放动效、多屏自动隐藏与启动台网格"),
+            3 => ("桌面与调度", "配置桌面小组件、天气定位、3D 台前调度与应用切换"),
+            4 => ("屏幕触发角", "为屏幕四个角落分配快捷动作与防误触停留时间"),
+            _ => ("效率与通用", "开关灵动胶囊、剪贴板、文件暂存架、分屏、通知与自启动")
+        };
+
+        UpdateSidebarSelectionVisuals();
+        ContentScrollViewer.ScrollToHome();
+    }
+
+    private void UpdateSidebarSelectionVisuals()
+    {
+        if (NavAppearanceBtn is null) return;
+        Button[] navButtons = [NavAppearanceBtn, NavMenuBarBtn, NavDockBtn, NavDesktopBtn, NavHotCornersBtn, NavGeneralBtn];
+        var activeBg = Resources["SettingsNavActiveBgBrush"] as Brush ?? Brushes.DodgerBlue;
+        var normalFg = Resources["SettingsFgBrush"] as Brush ?? Brushes.Black;
+
+        for (int i = 0; i < navButtons.Length; i++)
+        {
+            bool active = i == _activeTabIndex;
+            navButtons[i].Background = active ? activeBg : Brushes.Transparent;
+            navButtons[i].Foreground = active ? Brushes.White : normalFg;
         }
     }
 
@@ -220,7 +277,7 @@ public partial class QuickSettingsWindow : Window
             string id = order[i];
             string label = MenuBarItemLabels.TryGetValue(id, out string? cn) ? cn : id;
 
-            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+            var row = new DockPanel { Margin = new Thickness(4, 3, 6, 3) };
 
             var rightBtn = new Button
             {
@@ -316,6 +373,10 @@ public partial class QuickSettingsWindow : Window
 
         double winOpacity = Math.Round(Math.Clamp(WindowOpacitySlider.Value, 0.45, 1.0), 2);
         WindowOpacityValueText.Text = $"{Math.Round(winOpacity * 100)}%";
+        int iconSizePx = (int)Math.Round(IconSizeSlider.Value);
+        IconSizeValueText.Text = $"{iconSizePx} px";
+        double magScale = Math.Round(MagScaleSlider.Value, 2);
+        MagScaleValueText.Text = $"{magScale:0.0#}\u00D7";
 
         _current = _current with
         {

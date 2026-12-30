@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using TahoeDesk.Core.Config;
 
@@ -13,6 +15,18 @@ public static partial class DockModelCoordinator
 
     [GeneratedRegex(@"(?<!\d)(\d{1,2})\s*%")]
     private static partial Regex PercentTitleRegex();
+
+    // Matches versioned install folders created by auto-updaters (e.g. WPS "12.1.0.30810",
+    // Discord/Electron "app-1.0.9162", WeChat "[4.0.1.12]", Chrome/Edge "131.0.6778.86").
+    [GeneratedRegex(@"^(\[?v?\d+\.\d+(?:\.\d+){1,3}\]?|app-\d+\.\d+(?:\.\d+)*)$", RegexOptions.IgnoreCase)]
+    private static partial Regex VersionSegmentRegex();
+
+    private static readonly HashSet<string> WpsSuiteExecutables = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "wps.exe",
+        "wpsoffice.exe",
+        "ksolaunch.exe"
+    };
 
     public static int? ExtractProgressPercent(IEnumerable<WindowInfo>? windows)
     {
@@ -29,6 +43,68 @@ public static partial class DockModelCoordinator
         return null;
     }
 
+    /// <summary>
+    /// Computes a canonical app identity key so auto-updated version folders (e.g. WPS 12.1.0.30321 vs 12.1.0.30810,
+    /// Electron app-1.0.x, WeChat [4.x.x.x]), DOS 8.3 short paths (WPSOFF~1), and WPS Office suite launcher/shell
+    /// binaries (wps.exe / wpsoffice.exe / ksolaunch.exe) all unify cleanly onto the pinned Dock icon!
+    /// </summary>
+    public static string GetCanonicalAppKey(string path)
+    {
+        string norm = ResolveLongPathIfNeeded(NormalizePath(path));
+        if (norm.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+        {
+            return norm;
+        }
+
+        string fileName = Path.GetFileName(norm);
+        if (WpsSuiteExecutables.Contains(fileName)
+            && (norm.Contains(@"\WPS Office\", StringComparison.OrdinalIgnoreCase)
+                || norm.Contains(@"\Kingsoft\", StringComparison.OrdinalIgnoreCase)
+                || norm.Contains(@"\office6\", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "family:wps-office";
+        }
+
+        string[] parts = norm.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 3)
+        {
+            bool changed = false;
+            for (int i = 1; i < parts.Length - 1; i++)
+            {
+                if (VersionSegmentRegex().IsMatch(parts[i]))
+                {
+                    parts[i] = "<ver>";
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                return string.Join('\\', parts);
+            }
+        }
+
+        return norm;
+    }
+
+    private static string ResolveLongPathIfNeeded(string path)
+    {
+        if (!path.Contains('~')) return path;
+        try
+        {
+            var sb = new StringBuilder(512);
+            uint len = GetLongPathNameW(path, sb, (uint)sb.Capacity);
+            if (len > 0 && len < sb.Capacity)
+            {
+                return sb.ToString();
+            }
+        }
+        catch { }
+        return path;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetLongPathNameW(string lpszShortPath, StringBuilder lpszLongPath, uint cchBuffer);
+
     public static IReadOnlyList<DockItemModel> BuildDockItems(
         GlassSettings settings,
         IReadOnlyList<WindowInfo> runningWindows,
@@ -40,13 +116,19 @@ public static partial class DockModelCoordinator
         var items = new List<DockItemModel>();
 
         var traySet = trayResidentExePaths is { Count: > 0 }
-            ? new HashSet<string>(trayResidentExePaths.Select(NormalizePath), StringComparer.OrdinalIgnoreCase)
+            ? new HashSet<string>(trayResidentExePaths.Select(GetCanonicalAppKey), StringComparer.OrdinalIgnoreCase)
+            : null;
+        var trayRawByKey = trayResidentExePaths is { Count: > 0 }
+            ? trayResidentExePaths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .GroupBy(GetCanonicalAppKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => NormalizePath(g.First()), StringComparer.OrdinalIgnoreCase)
             : null;
 
-        // Group running windows by normalized executable path
-        var runningByExe = runningWindows
+        // Group running windows by canonical app key (handles versioned folders, 8.3 short paths, and WPS suite)
+        var runningByKey = runningWindows
             .Where(w => !string.IsNullOrWhiteSpace(w.ExecutablePath))
-            .GroupBy(w => NormalizePath(w.ExecutablePath), StringComparer.OrdinalIgnoreCase)
+            .GroupBy(w => GetCanonicalAppKey(w.ExecutablePath), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
         var explorerWindows = runningWindows
@@ -81,20 +163,24 @@ public static partial class DockModelCoordinator
         foreach (var rawPath in settings.PinnedAppPaths)
         {
             if (string.IsNullOrWhiteSpace(rawPath)) continue;
-            string norm = NormalizePath(rawPath);
-            if (!pinnedSet.Add(norm)) continue;
+            string canonicalKey = GetCanonicalAppKey(rawPath);
+            if (!pinnedSet.Add(canonicalKey)) continue;
 
-            runningByExe.TryGetValue(norm, out var openList);
+            runningByKey.TryGetValue(canonicalKey, out var openList);
             bool hasVisibleWindow = openList is { Count: > 0 };
-            bool isTrayResident = traySet?.Contains(norm) == true;
+            bool isTrayResident = traySet?.Contains(canonicalKey) == true;
             string title = hasVisibleWindow
                 ? openList![0].AppDisplayName
                 : ResolveFallbackAppName(rawPath);
+            // Prefer the live running executable path if the pinned versioned path was superseded by an auto-update
+            string effectiveTarget = hasVisibleWindow && !string.IsNullOrWhiteSpace(openList![0].ExecutablePath)
+                ? openList[0].ExecutablePath
+                : rawPath;
 
             items.Add(new DockItemModel(
-                Id: $"app:{norm}",
+                Id: $"app:{canonicalKey}",
                 Title: title,
-                TargetPath: rawPath,
+                TargetPath: effectiveTarget,
                 Kind: DockItemKind.Application,
                 Section: DockSection.PinnedApps,
                 IsPinned: true,
@@ -108,17 +194,17 @@ public static partial class DockModelCoordinator
         var shownMiddle = new HashSet<string>(pinnedSet, StringComparer.OrdinalIgnoreCase);
 
         IEnumerable<string> orderedRunningKeys = stableRunningOrder is { Count: > 0 }
-            ? stableRunningOrder.Select(NormalizePath).Concat(runningByExe.Keys)
-            : runningByExe.Keys;
+            ? stableRunningOrder.Select(GetCanonicalAppKey).Concat(runningByKey.Keys)
+            : runningByKey.Keys;
 
-        foreach (var exeKey in orderedRunningKeys)
+        foreach (var appKey in orderedRunningKeys)
         {
-            if (exeKey.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase)) continue;
-            if (runningByExe.TryGetValue(exeKey, out var list))
+            if (appKey.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase)) continue;
+            if (runningByKey.TryGetValue(appKey, out var list))
             {
-                if (!shownMiddle.Add(exeKey)) continue;
+                if (!shownMiddle.Add(appKey)) continue;
                 items.Add(new DockItemModel(
-                    Id: $"app:{exeKey}",
+                    Id: $"app:{appKey}",
                     Title: list[0].AppDisplayName,
                     TargetPath: list[0].ExecutablePath,
                     Kind: DockItemKind.Application,
@@ -129,13 +215,14 @@ public static partial class DockModelCoordinator
                     IsFlashing: list.Any(w => w.IsFlashing),
                     ProgressPercent: ExtractProgressPercent(list)));
             }
-            else if (traySet?.Contains(exeKey) == true && shownMiddle.Add(exeKey))
+            else if (traySet?.Contains(appKey) == true && shownMiddle.Add(appKey))
             {
+                string trayPath = trayRawByKey is not null && trayRawByKey.TryGetValue(appKey, out var raw) ? raw : appKey;
                 // App was open and closed to system tray (e.g. WeChat X button): keep it in the Dock as running!
                 items.Add(new DockItemModel(
-                    Id: $"app:{exeKey}",
-                    Title: Path.GetFileNameWithoutExtension(exeKey),
-                    TargetPath: exeKey,
+                    Id: $"app:{appKey}",
+                    Title: Path.GetFileNameWithoutExtension(trayPath),
+                    TargetPath: trayPath,
                     Kind: DockItemKind.Application,
                     Section: DockSection.RunningOrRecent,
                     IsPinned: false,
@@ -153,11 +240,12 @@ public static partial class DockModelCoordinator
                 if (addedRecents >= MaxRecentItems) break;
                 if (string.IsNullOrWhiteSpace(recent)) continue;
                 string norm = NormalizePath(recent);
+                string canonicalKey = GetCanonicalAppKey(norm);
                 if (norm.EndsWith(@"\explorer.exe", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!shownMiddle.Add(norm)) continue;
+                if (!shownMiddle.Add(canonicalKey)) continue;
 
                 items.Add(new DockItemModel(
-                    Id: $"recent:{norm}",
+                    Id: $"recent:{canonicalKey}",
                     Title: ResolveFallbackAppName(recent),
                     TargetPath: recent,
                     Kind: DockItemKind.Application,
