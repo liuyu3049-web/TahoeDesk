@@ -13,7 +13,8 @@ public enum GlassBackdropSampleMode
     Direct = 0,
     DockBackdrop = 1,
     WidgetLeftHalf = 2,
-    WidgetRightHalf = 3
+    WidgetRightHalf = 3,
+    DockFlanksOnly = 4
 }
 
 public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
@@ -69,8 +70,8 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     {
         DarkOverlayFill = new SolidColorBrush(Color.FromArgb(204, 28, 30, 38));
         LightOverlayFill = new SolidColorBrush(Color.FromArgb(218, 246, 248, 253));
-        DarkBarFill = new SolidColorBrush(Color.FromArgb(92, 24, 28, 38));
-        LightBarFill = new SolidColorBrush(Color.FromArgb(96, 242, 246, 252));
+        DarkBarFill = new SolidColorBrush(Color.FromArgb(186, 24, 28, 38));
+        LightBarFill = new SolidColorBrush(Color.FromArgb(214, 236, 240, 246));
         DarkOverlayFill.Freeze();
         LightOverlayFill.Freeze();
         DarkBarFill.Freeze();
@@ -175,8 +176,11 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     private int _frozenWidthPx;
     private int _frozenHeightPx;
     private int _frozenStableFrames;
+    private int _boundWidthPx;
+    private int _boundHeightPx;
+    private long _frontBufferLostMs;
     private const long MinBackdropRefreshIntervalMs = 100; // ~10 Hz smooth blurred backdrop cap when live DXGI is active
-    private const long TransientMissGraceMs = 1500; // Keep last valid glass frame across brief DXGI misses (prevents Dock flicker!)
+    private const long TransientMissGraceMs = 4000; // Keep last valid glass frame across brief DXGI/display transitions
 
     public LiquidGlassSurface()
     {
@@ -226,14 +230,28 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         {
             // Critical WPF D3DImage guardrail: immediately release backbuffer when monitor/GPU resets
             // so WPF's render thread NEVER throws UCEERR_RENDERTHREADFAILURE (0x88980406)!
+            _frontBufferLostMs = _throttleClock.ElapsedMilliseconds;
+            DxgiBackdropSampler.LogDiag("D3DImage IsFrontBufferAvailable -> false");
             UnhookRendering();
-            StopLiveDxgiTimer();
             DetachBackBuffer();
             _renderer?.ReleaseRenderTargets();
             InvalidateVisual();
+            if (!IsOverlayCard && IsLoaded && IsVisible)
+            {
+                // Keep a gentle heartbeat timer alive so the Dock self-heals even if Windows/RDP/RustDesk
+                // skips firing a subsequent IsFrontBufferAvailableChanged(true) notification!
+                EnsureLiveDxgiTimerRunning();
+            }
+            else
+            {
+                StopLiveDxgiTimer();
+            }
         }
         else
         {
+            _frontBufferLostMs = 0;
+            DxgiBackdropSampler.LogDiag("D3DImage IsFrontBufferAvailable -> true");
+            _attachedSampler?.EnsureDevicesHealthyOrRecover(force: false);
             _frozenStableFrames = 0;
             _lastRenderMs = -200;
             SyncRenderingHook();
@@ -249,6 +267,18 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
             DetachBackBuffer();
             _renderer?.ReleaseRenderTargets();
             InvalidateVisual();
+            if (IsLoaded && IsVisible)
+            {
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+                {
+                    if (IsLoaded && IsVisible)
+                    {
+                        _frozenStableFrames = 0;
+                        _lastRenderMs = -200;
+                        SyncRenderingHook();
+                    }
+                });
+            }
         }
         else
         {
@@ -313,6 +343,19 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
         get => (GlassBackdropSampleMode)GetValue(BackdropSampleModeProperty);
         set => SetValue(BackdropSampleModeProperty, value);
     }
+
+    /// <summary>
+    /// Current vertical auto-hide slide offset (in DIPs) reported by DockWindow:
+    /// 0 = resting visible, >= 80 = completely off-screen hidden, in-between = actively sliding across bottom edge.
+    /// </summary>
+    public double DockSlideOffsetDip { get; set; }
+
+    /// <summary>
+    /// True while DockWindow is actively transitioning between hidden and visible.
+    /// </summary>
+    public bool IsDockSliding { get; set; }
+
+    private long _lastDockSlideMs = -10_000;
 
     public void NotifyMoved()
     {
@@ -384,7 +427,8 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
                     return;
                 }
                 RenderOneFrame();
-                if (_renderer.IsUsingStaticWallpaper)
+                // NEVER stop the recovery timer while !_hasValidFrame (prevents permanent fallback lock!)
+                if (_hasValidFrame && _renderer.IsUsingStaticWallpaper)
                 {
                     StopLiveDxgiTimer();
                 }
@@ -420,6 +464,8 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
             }
 
             _boundSurfacePtr = 0;
+            _boundWidthPx = 0;
+            _boundHeightPx = 0;
             _hasValidFrame = false;
             _frozenStableFrames = 0;
         }
@@ -433,7 +479,17 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
     private void RenderOneFrame()
     {
         if (!IsVisible || _renderer is null || ActualWidth < 4 || ActualHeight < 4) return;
-        if (!_d3dImage.IsFrontBufferAvailable) return;
+        if (!_d3dImage.IsFrontBufferAvailable)
+        {
+            // Allow 1.5s grace during GPU TDR / lock screen; if front buffer stays unavailable longer
+            // (e.g. RDP / RustDesk / GameViewer virtual display), proceed using SetBackBuffer's software fallback!
+            if (_frontBufferLostMs == 0) _frontBufferLostMs = _throttleClock.ElapsedMilliseconds;
+            if ((_throttleClock.ElapsedMilliseconds - _frontBufferLostMs) < 1500) return;
+        }
+        else
+        {
+            _frontBufferLostMs = 0;
+        }
 
         long nowMs = _throttleClock.ElapsedMilliseconds + _staggerOffsetMs;
         if (_hasValidFrame && !_renderer.IsUsingStaticWallpaper && (nowMs - _lastRenderMs) < MinBackdropRefreshIntervalMs)
@@ -451,6 +507,37 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
 
         int leftPx = (int)Math.Round(topLeftPx.X);
         int topPx = (int)Math.Round(topLeftPx.Y);
+
+        // For DockBackdrop: always sample using the Dock's true RESTING screen Y (subtracting SlideTransform.Y)
+        // so that (1) hidden off-screen Docks still map to the exact right monitor and pre-render the clean
+        // unobstructed background BEFORE emerging, and (2) while the Dock is actively crossing the bottom screen
+        // edge (or within 260ms of landing while DXGI flushes), we simply hold the already-clean pre-slide glass
+        // frame — ZERO rainbow stripes, ZERO horizontal scanline, and ZERO gray-to-white color jump!
+        int effectiveSampleMode = (int)BackdropSampleMode;
+        if (BackdropSampleMode == GlassBackdropSampleMode.DockBackdrop)
+        {
+            long elapsedMs = _throttleClock.ElapsedMilliseconds;
+            bool crossingBottomEdge = IsDockSliding || (DockSlideOffsetDip > 0.25 && DockSlideOffsetDip < 80.0);
+            if (crossingBottomEdge)
+            {
+                _lastDockSlideMs = elapsedMs;
+            }
+
+            if (DockSlideOffsetDip > 0.25)
+            {
+                topPx -= (int)Math.Round(DockSlideOffsetDip * dpiMatrix.M22);
+            }
+
+            bool inHoldWindow = crossingBottomEdge || (elapsedMs - _lastDockSlideMs) < 260;
+            if (inHoldWindow)
+            {
+                if (_hasValidFrame && _boundWidthPx == widthPx && _boundHeightPx == heightPx)
+                {
+                    return;
+                }
+                effectiveSampleMode = (int)GlassBackdropSampleMode.DockFlanksOnly;
+            }
+        }
 
         // Compute interactive press ripple & hover wave (stay alive at display Hz only while ripple/wave active!)
         long elapsedRipple = _throttleClock.ElapsedMilliseconds - _rippleStartMs;
@@ -544,7 +631,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
             };
         }
 
-        if (_renderer.RenderSurface(rectPx, renderParams, shadowPadPx, activeBoxWidthPx, DetachBackBuffer, out bool frameUpdated, (int)BackdropSampleMode, preferCachedFrame: IsOverlayCard, waveParams: wavePx, rippleParams: ripplePx, remoteDesktopSafe: _globalRemoteDesktopSafe)
+        if (_renderer.RenderSurface(rectPx, renderParams, shadowPadPx, activeBoxWidthPx, DetachBackBuffer, out bool frameUpdated, effectiveSampleMode, preferCachedFrame: IsOverlayCard, waveParams: wavePx, rippleParams: ripplePx, remoteDesktopSafe: _globalRemoteDesktopSafe)
             && _renderer.SharedD3D9SurfacePtr != 0)
         {
             _lastRenderMs = nowMs;
@@ -571,6 +658,7 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
             nint ptr = _renderer.SharedD3D9SurfacePtr;
             if (frameUpdated || _boundSurfacePtr != ptr || !_hasValidFrame)
             {
+                bool bindFailed = false;
                 _d3dImage.Lock();
                 try
                 {
@@ -582,12 +670,35 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
                     if (_d3dImage.PixelWidth > 0 && _d3dImage.PixelHeight > 0)
                     {
                         _d3dImage.AddDirtyRect(new Int32Rect(0, 0, _d3dImage.PixelWidth, _d3dImage.PixelHeight));
+                        _boundWidthPx = widthPx;
+                        _boundHeightPx = heightPx;
                         _hasValidFrame = true;
                     }
+                    else
+                    {
+                        bindFailed = true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    DxgiBackdropSampler.LogDiag($"D3DImage.SetBackBuffer failed: {ex.GetType().Name}: {ex.Message}");
+                    bindFailed = true;
                 }
                 finally
                 {
                     _d3dImage.Unlock();
+                }
+
+                if (bindFailed)
+                {
+                    _boundSurfacePtr = 0;
+                    _boundWidthPx = 0;
+                    _boundHeightPx = 0;
+                    _hasValidFrame = false;
+                    _renderer.ReleaseRenderTargets();
+                    _attachedSampler?.EnsureDevicesHealthyOrRecover(force: true);
+                    if (!IsOverlayCard) EnsureLiveDxgiTimerRunning();
+                    return;
                 }
 
                 // AddDirtyRect already invalidates the D3DImage in milcore; only call InvalidateVisual on first valid frame!
@@ -609,7 +720,18 @@ public sealed class LiquidGlassSurface : FrameworkElement, IDisposable
             {
                 DetachBackBuffer();
                 InvalidateVisual();
+                if (!IsOverlayCard)
+                {
+                    UnhookRendering();
+                    EnsureLiveDxgiTimerRunning();
+                }
             }
+        }
+        else if (!IsOverlayCard)
+        {
+            // Keep polling gently via timer so Dock self-heals automatically once GPU/DXGI recovers!
+            UnhookRendering();
+            EnsureLiveDxgiTimerRunning();
         }
     }
 

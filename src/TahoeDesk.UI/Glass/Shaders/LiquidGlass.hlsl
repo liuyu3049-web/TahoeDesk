@@ -130,7 +130,31 @@ float4 PSBlurH(VSOut inp) : SV_Target
         float leftX;
         float rightX;
         float t;
-        if (SampleMode > 2.5)
+        if (SampleMode > 3.5)
+        {
+            // DockFlanksOnly (SampleMode == 4): fallback if no pre-slide frame exists yet;
+            // horizontally blurred across 32px around leftX/rightX at fixed bottom band so a single dark
+            // status-bar glyph can never tint half the Dock gray.
+            leftX = saturate(SurfaceRectNorm.x - marginX);
+            rightX = saturate(SurfaceRectNorm.x + SurfaceRectNorm.z + marginX);
+            t = smoothstep(0.0, 1.0, inp.UV.x);
+            float deskH = max(DesktopSize.y, 1.0);
+            float deskW = max(DesktopSize.x, 1.0);
+            float yBot = saturate(1.0 - 5.0 / deskH);
+            float dxF = 8.0 / deskW;
+            float3 colL = SourceTex.Sample(LinearClamp, float2(leftX, yBot)).rgb * 0.34
+                        + (SourceTex.Sample(LinearClamp, float2(saturate(leftX - dxF), yBot)).rgb +
+                           SourceTex.Sample(LinearClamp, float2(saturate(leftX + dxF), yBot)).rgb) * 0.23
+                        + (SourceTex.Sample(LinearClamp, float2(saturate(leftX - dxF * 2.0), yBot)).rgb +
+                           SourceTex.Sample(LinearClamp, float2(saturate(leftX + dxF * 2.0), yBot)).rgb) * 0.10;
+            float3 colR = SourceTex.Sample(LinearClamp, float2(rightX, yBot)).rgb * 0.34
+                        + (SourceTex.Sample(LinearClamp, float2(saturate(rightX - dxF), yBot)).rgb +
+                           SourceTex.Sample(LinearClamp, float2(saturate(rightX + dxF), yBot)).rgb) * 0.23
+                        + (SourceTex.Sample(LinearClamp, float2(saturate(rightX - dxF * 2.0), yBot)).rgb +
+                           SourceTex.Sample(LinearClamp, float2(saturate(rightX + dxF * 2.0), yBot)).rgb) * 0.10;
+            return float4(lerp(colL, colR, t), 1.0);
+        }
+        else if (SampleMode > 2.5)
         {
             leftX = saturate(SurfaceRectNorm.x - SurfaceRectNorm.z - marginX * 2.2);
             rightX = saturate(SurfaceRectNorm.x + SurfaceRectNorm.z + marginX);
@@ -144,9 +168,53 @@ float4 PSBlurH(VSOut inp) : SV_Target
         }
         else
         {
+            // DockBackdrop (SampleMode == 1): sample the unobstructed X-aligned strip strictly BELOW the Dock
+            // capsule (the 6-8px gap between the capsule bottom and screen bottom) blended with left/right
+            // flanks at the exact same bottom band. Only blends colBelow when a real >=4px clear gap exists below
+            // the capsule (so sliding animations can NEVER self-capture the Dock's own icons!).
             leftX = saturate(SurfaceRectNorm.x - marginX);
             rightX = saturate(SurfaceRectNorm.x + SurfaceRectNorm.z + marginX);
             t = smoothstep(0.0, 1.0, inp.UV.x);
+
+            float deskH = max(DesktopSize.y, 1.0);
+            float capsuleBottomPx = (SurfaceRectNorm.y + SurfaceRectNorm.w) * deskH;
+            float gapBelowPx = deskH - capsuleBottomPx;
+            float belowWeight = smoothstep(4.0, 5.5, gapBelowPx) * 0.78;
+
+            float yBot1 = saturate(1.0 - 4.5 / deskH);
+            float yBot2 = saturate(1.0 - 11.0 / deskH);
+            float3 colL = SourceTex.Sample(LinearClamp, float2(leftX, yBot1)).rgb * 0.65
+                        + SourceTex.Sample(LinearClamp, float2(leftX, yBot2)).rgb * 0.35;
+            float3 colR = SourceTex.Sample(LinearClamp, float2(rightX, yBot1)).rgb * 0.65
+                        + SourceTex.Sample(LinearClamp, float2(rightX, yBot2)).rgb * 0.35;
+            float3 colFlanks = lerp(colL, colR, t);
+
+            if (belowWeight <= 0.001)
+            {
+                return float4(colFlanks, 1.0);
+            }
+
+            float belowY = min(1.0 - 3.5 / deskH, (capsuleBottomPx + min(gapBelowPx * 0.42, 2.5)) / deskH);
+            float ux = saturate(desktopUV.x);
+            float deskW = max(DesktopSize.x, 1.0);
+            // Zero-gap bilinear Gaussian across 89 contiguous pixels ([-44px..+44px], 2px bilinear pair stride, sigma = 22px):
+            // Every single source pixel is covered with ZERO skipped pixels, completely eliminating any banding/stripes
+            // even across a 1px dark window border between desktop wallpaper and a bright white app!
+            float3 colBelow = SourceTex.Sample(LinearClamp, float2(ux, belowY)).rgb;
+            float wSum = 1.0;
+            [unroll]
+            for (int k = 1; k <= 22; k++)
+            {
+                float pxOff = k * 2.0 - 0.5;
+                float w = exp(-(pxOff * pxOff) / (2.0 * 22.0 * 22.0)) * 2.0;
+                float uOff = pxOff / deskW;
+                colBelow += (SourceTex.Sample(LinearClamp, float2(saturate(ux - uOff), belowY)).rgb +
+                             SourceTex.Sample(LinearClamp, float2(saturate(ux + uOff), belowY)).rgb) * w;
+                wSum += 2.0 * w;
+            }
+            colBelow /= wSum;
+
+            return float4(lerp(colFlanks, colBelow, belowWeight), 1.0);
         }
         float y = saturate(desktopUV.y);
         float dy1 = 0.016;
@@ -250,11 +318,11 @@ float4 PSComposite(VSOut inp) : SV_Target
         }
         float3 colFlat = lerp(blurredFlat, tintFlat, TintAlpha);
         // Prevent Dock from turning pure #FFFFFF over bright white maximized pages (e.g. ChatGPT white logo becoming invisible),
-        // while keeping desktop clouds (luma <= 0.85) 100% bright crystal glass!
+        // while keeping desktop clouds (luma <= 0.88) 100% bright crystal glass!
         if (IsDarkMode <= 0.5)
         {
-            float whitePageMask = smoothstep(0.86, 0.97, lumaFlat);
-            colFlat = lerp(colFlat, float3(0.75, 0.78, 0.83), whitePageMask * 0.48);
+            float whitePageMask = smoothstep(0.89, 0.98, lumaFlat);
+            colFlat = lerp(colFlat, float3(0.78, 0.81, 0.86), whitePageMask * 0.40);
         }
         float topSheen = (1.0 - smoothstep(0.0, 0.30, inp.UV.y)) * 0.055 * SpecularStrength;
         colFlat += topSheen + ring * 0.10 * (0.4 + SpecularStrength);

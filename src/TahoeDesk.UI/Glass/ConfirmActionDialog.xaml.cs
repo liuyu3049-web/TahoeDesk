@@ -20,7 +20,7 @@ public partial class ConfirmActionDialog : Window
         InitializeComponent();
         TitleText.Text = title;
         MessageText.Text = message;
-        ConfirmBtn.Content = confirmLabel;
+        ConfirmBtnLabel.Text = confirmLabel;
 
         ApplyTheme(isDarkMode);
 

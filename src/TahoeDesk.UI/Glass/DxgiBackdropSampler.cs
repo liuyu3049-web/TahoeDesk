@@ -48,6 +48,7 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
         public ID3D11ShaderResourceView? WallpaperSrv { get; set; }
         public long FrameVersion { get; set; }
         public long LastGdiFallbackMs { get; set; }
+        public long NextDuplicationRetryMs { get; set; }
 
         public void DisposeWallpaper()
         {
@@ -93,7 +94,27 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
     private long _popupSnapshotVersion = 10_000;
     private volatile bool _isWallpaperEngineRunning;
     private System.Threading.Timer? _wallpaperEnginePollTimer;
+    private long _lastGpuRecoveryMs = -10_000;
+    private int _deviceGeneration = 1;
     private bool _disposed;
+
+    internal int DeviceGeneration => System.Threading.Volatile.Read(ref _deviceGeneration);
+
+    internal static void LogDiag(string message)
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TahoeDesk");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "glass_diag.log");
+            if (File.Exists(path) && new FileInfo(path).Length > 32 * 1024)
+            {
+                File.WriteAllText(path, string.Empty);
+            }
+            File.AppendAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {message}{Environment.NewLine}");
+        }
+        catch { }
+    }
 
     public event Action? WallpaperOrModeChanged;
 
@@ -283,6 +304,17 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
 
         if (pixels is null) return;
 
+        bool needsRecover = false;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            needsRecover = _device is null || _d3d9Device is null || _device.DeviceRemovedReason.Failure || IsD3D9DeviceLostLocked();
+        }
+        if (needsRecover)
+        {
+            EnsureDevicesHealthyOrRecover(force: true);
+        }
+
         lock (_gate)
         {
             if (_disposed || _device is null) return;
@@ -386,6 +418,18 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
                 {
                     slot = candidate;
                     break;
+                }
+            }
+            if (slot is null)
+            {
+                foreach (var candidate in _outputs)
+                {
+                    var b = candidate.DesktopBounds;
+                    if (cx >= b.Left && cx < b.Right)
+                    {
+                        slot = candidate;
+                        break;
+                    }
                 }
             }
             slot ??= _outputs[0];
@@ -679,7 +723,14 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
             if (_stateMachine.Health == SamplerHealth.FallbackDegraded)
             {
                 if (!_stateMachine.ShouldRetryAcquire()) return false;
-                if (!TryAcquireAllOutputs()) return false;
+                if (_device is null || _d3d9Device is null || _device.DeviceRemovedReason.Failure || IsD3D9DeviceLostLocked())
+                {
+                    if (!EnsureDevicesHealthyOrRecoverLocked(force: true)) return false;
+                }
+                else if (!TryAcquireAllOutputs())
+                {
+                    return false;
+                }
             }
 
             if (_outputs.Count == 0 || _device is null || _context is null)
@@ -700,6 +751,18 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
                     break;
                 }
             }
+            if (slot is null)
+            {
+                foreach (var candidate in _outputs)
+                {
+                    var b = candidate.DesktopBounds;
+                    if (cx >= b.Left && cx < b.Right)
+                    {
+                        slot = candidate;
+                        break;
+                    }
+                }
+            }
             slot ??= _outputs[0];
 
             // Overlay cards opening over the desktop prefer the already-captured clean pre-popup frame
@@ -714,14 +777,25 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
 
             // Lazy on-demand IDXGIOutputDuplication: ONLY allocate DWM duplication ring buffers (~20-40 MB!)
             // when live DXGI capture is genuinely needed (e.g. Wallpaper Engine active).
-            if (slot.Duplication is null && !TryAttachDuplicationForSlot(slot))
+            long nowTick = Environment.TickCount64;
+            bool dupReady = slot.Duplication is not null;
+            if (!dupReady && nowTick >= slot.NextDuplicationRetryMs)
             {
-                // When Wallpaper Engine is running on a monitor whose IDXGIOutputDuplication is unavailable
-                // (e.g. secondary GPU / virtual display / contention), capture that monitor's live screen via GDI
-                // instead of falling back to the unrelated static Windows wallpaper (e.g. bright img0.jpg)!
+                dupReady = TryAttachDuplicationForSlot(slot);
+                if (!dupReady)
+                {
+                    slot.NextDuplicationRetryMs = nowTick + 3000;
+                }
+            }
+
+            if (!dupReady)
+            {
+                // When DXGI duplication is unavailable or contested (e.g. RustDesk, UU远程/GameViewer, OBS,
+                // or secondary GPU virtual display), capture that monitor's live screen via GDI immediately
+                // so the Dock & Widgets ALWAYS render real blurred Liquid Glass instead of transparent fallback!
                 if (IsWallpaperEngineActive())
                 {
-                    if (TryCaptureSlotLiveGdiFallback(slot))
+                    if (TryCaptureSlotLiveGdiFallback(slot) && slot.WallpaperSrv is not null)
                     {
                         srv = slot.WallpaperSrv;
                         outputBounds = slot.DesktopBounds;
@@ -775,19 +849,49 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
 
                 if (hr.Failure || desktopResource is null)
                 {
+                    // Remote desktop (RustDesk / UU远程 GameViewer), UAC, or mode change often disconnects
+                    // IDXGIOutputDuplication with DXGI_ERROR_ACCESS_LOST while the GPU device itself is healthy.
+                    // Release ONLY this slot's duplication (3s retry cooldown) and immediately serve a live GDI
+                    // frame on this exact tick so the Dock NEVER drops out of blurred Liquid Glass!
+                    if (_device is null || _device.DeviceRemovedReason.Failure)
+                    {
+                        LogDiag($"AcquireNextFrame device removed: hr=0x{hr.Code:X8}");
+                        HandleAccessLost();
+                        return false;
+                    }
+                    slot.ReleaseDuplicationOnly();
+                    slot.NextDuplicationRetryMs = Environment.TickCount64 + 3000;
+                    if (TryCaptureSlotLiveGdiFallback(slot) && slot.WallpaperSrv is not null)
+                    {
+                        srv = slot.WallpaperSrv;
+                        outputBounds = slot.DesktopBounds;
+                        frameVersion = 100_000L + slot.FrameVersion;
+                        return true;
+                    }
                     HandleAccessLost();
                     return false;
                 }
 
-                // Pointer-only update (mouse cursor moved, ZERO desktop pixels changed):
-                // skip full-screen CopyResource and keep FrameVersion unchanged so all glass surfaces early-out at 0ms!
-                if (frameInfo.AccumulatedFrames == 0 && frameInfo.LastPresentTime == 0 && slot.Srv is not null)
+                // Pointer-only / uninitialized Frame 0 (zero desktop pixels presented yet):
+                // NEVER copy an all-black uninitialized DXGI buffer into slot.Texture!
+                if (frameInfo.AccumulatedFrames == 0 && frameInfo.LastPresentTime == 0)
                 {
                     slot.Duplication.ReleaseFrame();
-                    srv = slot.Srv;
-                    outputBounds = slot.DesktopBounds;
-                    frameVersion = slot.FrameVersion;
-                    return true;
+                    if (slot.Srv is not null)
+                    {
+                        srv = slot.Srv;
+                        outputBounds = slot.DesktopBounds;
+                        frameVersion = slot.FrameVersion;
+                        return true;
+                    }
+                    if (TryCaptureSlotLiveGdiFallback(slot) && slot.WallpaperSrv is not null)
+                    {
+                        srv = slot.WallpaperSrv;
+                        outputBounds = slot.DesktopBounds;
+                        frameVersion = 100_000L + slot.FrameVersion;
+                        return true;
+                    }
+                    return false;
                 }
 
                 using var frameTex = desktopResource.QueryInterface<ID3D11Texture2D>();
@@ -811,8 +915,23 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
                 }
                 return false;
             }
-            catch (SharpGenException)
+            catch (SharpGenException ex)
             {
+                if (_device is null || _device.DeviceRemovedReason.Failure)
+                {
+                    LogDiag($"AcquireNextFrame exception (device lost): {ex.Message}");
+                    HandleAccessLost();
+                    return false;
+                }
+                slot.ReleaseDuplicationOnly();
+                slot.NextDuplicationRetryMs = Environment.TickCount64 + 3000;
+                if (TryCaptureSlotLiveGdiFallback(slot) && slot.WallpaperSrv is not null)
+                {
+                    srv = slot.WallpaperSrv;
+                    outputBounds = slot.DesktopBounds;
+                    frameVersion = 100_000L + slot.FrameVersion;
+                    return true;
+                }
                 HandleAccessLost();
                 return false;
             }
@@ -889,6 +1008,7 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
                 return;
             }
 
+            System.Threading.Interlocked.Increment(ref _deviceGeneration);
             TryAcquireAllOutputs();
         }
         catch
@@ -989,6 +1109,84 @@ public sealed class DxgiBackdropSampler : IBackdropSampler
 
         slot.Texture = _device.CreateTexture2D(texDesc);
         slot.Srv = _device.CreateShaderResourceView(slot.Texture);
+    }
+
+    /// <summary>
+    /// Detects lost/reset D3D9Ex or D3D11 GPU devices (e.g. after Win+L lock, UAC secure desktop,
+    /// monitor sleep/wake, or USB virtual display hotplug) and cleanly recreates them so Liquid Glass
+    /// self-heals automatically instead of staying permanently stuck in flat fallback!
+    /// </summary>
+    public bool EnsureDevicesHealthyOrRecover(bool force = false)
+    {
+        bool needRecover;
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            needRecover = force || _device is null || _context is null || _d3d9Device is null
+                || _device.DeviceRemovedReason.Failure || IsD3D9DeviceLostLocked();
+            if (!needRecover) return true;
+
+            long now = Environment.TickCount64;
+            if ((now - _lastGpuRecoveryMs) < 2500)
+            {
+                return _device is not null && _d3d9Device is not null;
+            }
+        }
+
+        // Detach all WPF D3DImage backbuffers outside _gate first to prevent deadlock or milcore crash
+        LiquidGlassSurface.BroadcastDeviceReset();
+
+        lock (_gate)
+        {
+            return EnsureDevicesHealthyOrRecoverLocked(force: true);
+        }
+    }
+
+    private bool EnsureDevicesHealthyOrRecoverLocked(bool force)
+    {
+        if (_disposed) return false;
+        long now = Environment.TickCount64;
+        if (!force && _device is not null && _context is not null && _d3d9Device is not null
+            && !_device.DeviceRemovedReason.Failure && !IsD3D9DeviceLostLocked())
+        {
+            return true;
+        }
+        if ((now - _lastGpuRecoveryMs) < 2500)
+        {
+            return _device is not null && _d3d9Device is not null;
+        }
+        _lastGpuRecoveryMs = now;
+
+        DisposeOutputsOnly();
+        _popupSnapshotSrv?.Dispose();
+        _popupSnapshotTex?.Dispose();
+        _popupSnapshotSrv = null;
+        _popupSnapshotTex = null;
+        _wallpaperDirty = true;
+        _wallpaperVersion++;
+
+        DisposeGpuDevicesLocked();
+        TryInitializeDeviceAndDuplications();
+        return _device is not null && _d3d9Device is not null;
+    }
+
+    private bool IsD3D9DeviceLostLocked()
+    {
+        if (_d3d9Device is null) return true;
+        try
+        {
+            _d3d9Device.CheckDeviceState(0);
+            return false;
+        }
+        catch (SharpGenException ex)
+        {
+            // S_PRESENT_OCCLUDED (0x08760878) is normal during lock/occluded state; DEVICELOST/DEVICEREMOVED/MODE_CHANGED require recreate
+            return ex.HResult != 0x08760878;
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     private void HandleAccessLost()

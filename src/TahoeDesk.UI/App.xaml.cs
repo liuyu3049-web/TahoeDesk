@@ -870,7 +870,27 @@ public partial class App : Application
             _taskbarController.HandleTaskbarShownEvent();
         }
 
-        EvaluatePerMonitorVisibility(fg);
+        bool isDesktopFg = string.Equals(fg.ClassName, "WorkerW", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fg.ClassName, "Progman", StringComparison.OrdinalIgnoreCase);
+
+        // On Win+D (Show Desktop), Windows raises WorkerW above normal windows and can demote/minimize overlays.
+        // Force an immediate topmost pulse AND a 150ms post-animation re-assert so Dock & MenuBar never disappear!
+        EvaluatePerMonitorVisibility(fg, forceTopmostPulse: isDesktopFg);
+        if (isDesktopFg)
+        {
+            _ = Task.Delay(150).ContinueWith(_ => Dispatcher.InvokeAsync(() =>
+            {
+                if (_cleanedUp) return;
+                foreach (var s in _shells)
+                {
+                    if (s.MenuBar.WindowState == WindowState.Minimized) s.MenuBar.WindowState = WindowState.Normal;
+                    if (s.Dock.WindowState == WindowState.Minimized) s.Dock.WindowState = WindowState.Normal;
+                    if (s.MenuBar.Visibility == Visibility.Visible) s.MenuBar.EnsureTopmost();
+                    if (s.Dock.Visibility == Visibility.Visible) s.Dock.EnsureTopmost();
+                }
+                _dynamicIsland?.EnsureAboveMenuBar();
+            }));
+        }
         foreach (var s in _shells)
         {
             s.MenuBar.TriggerImmediateImeRefresh();
@@ -880,8 +900,6 @@ public partial class App : Application
         // Raise Desktop Widgets above desktop shell on Win+D (Show Desktop), return to HWND_BOTTOM on any normal app!
         if (_desktopWidgets is not null)
         {
-            bool isDesktopFg = string.Equals(fg.ClassName, "WorkerW", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(fg.ClassName, "Progman", StringComparison.OrdinalIgnoreCase);
             Dispatcher.InvokeAsync(() => _desktopWidgets?.SetShowDesktopRaised(isDesktopFg));
         }
 

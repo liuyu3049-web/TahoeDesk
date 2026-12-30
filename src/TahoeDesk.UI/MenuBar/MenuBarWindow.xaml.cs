@@ -194,16 +194,16 @@ public partial class MenuBarWindow : Window
         _weatherPopup.ApplyExternalSnapshot(snap);
         string temp = $"{snap.CurrentTempC}°";
         string tip = $"{snap.CityName} · {snap.ConditionText} {snap.CurrentTempC}°（体感 {snap.ApparentTempC}°）";
-        UpdateMenuBarWeather(temp, tip, snap.WmoCode);
+        UpdateMenuBarWeather(temp, tip, snap.ConditionKind);
     }
 
-    public void UpdateMenuBarWeather(string tempText, string tooltip, int wmoCode)
+    public void UpdateMenuBarWeather(string tempText, string tooltip, TahoeDesk.Core.Diagnostics.WeatherConditionKind conditionKind)
     {
         Dispatcher.InvokeAsync(() =>
         {
             WeatherBarTempText.Text = tempText;
             WeatherBarButton.ToolTip = tooltip;
-            WeatherBarIconPath.Data = BuildMonochromeWeatherPath(wmoCode);
+            WeatherBarIcon.Condition = conditionKind;
             WeatherBarButton.Visibility = _settings.ShowMenuBarWeather && !string.IsNullOrWhiteSpace(tempText)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
@@ -247,21 +247,6 @@ public partial class MenuBarWindow : Window
             NpBar4.Height = 3.5 + 8.0 * (0.5 + 0.5 * Math.Sin(_nowPlayingPhase * 1.45 + 0.4));
         };
         return t;
-    }
-
-    private static Geometry BuildMonochromeWeatherPath(int wmoCode)
-    {
-        // Crisp monochrome menu-bar weather symbols (Clear sun, Cloudy, Rain, Snow)
-        string d = wmoCode switch
-        {
-            <= 1 => "M7,2.2 A4.8,4.8 0 1 1 7,11.8 A4.8,4.8 0 1 1 7,2.2 Z",
-            2 or 3 or 45 or 48 => "M3.8,10.8 H11.2 A2.3,2.3 0 0 0 11.4,6.2 A3.5,3.5 0 0 0 4.8,5.1 A2.8,2.8 0 0 0 3.8,10.8 Z",
-            (>= 71 and <= 77) or 85 or 86 => "M3.8,8.5 H11.2 A2.1,2.1 0 0 0 11.4,4.4 A3.2,3.2 0 0 0 5.0,3.5 A2.5,2.5 0 0 0 3.8,8.5 Z M5,10.4 A0.8,0.8 0 1 1 5,12 A0.8,0.8 0 1 1 5,10.4 Z M9.4,10.4 A0.8,0.8 0 1 1 9.4,12 A0.8,0.8 0 1 1 9.4,10.4 Z",
-            _ => "M3.8,8.4 H11.2 A2.1,2.1 0 0 0 11.4,4.3 A3.2,3.2 0 0 0 5.0,3.4 A2.5,2.5 0 0 0 3.8,8.4 Z M5.0,9.6 L4.2,12.2 M7.6,9.6 L6.8,12.2 M10.2,9.6 L9.4,12.2"
-        };
-        var g = Geometry.Parse(d);
-        g.Freeze();
-        return g;
     }
 
     public void ApplySettings(GlassSettings settings, bool isDarkMode)

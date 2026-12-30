@@ -27,16 +27,20 @@
             </Border.Effect>
         </Border>
         <DockPanel Margin="28,26,28,26">
-            <TextBlock DockPanel.Dock="Top"
-                       Text="强制退出应用程序"
-                       FontSize="15"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource FqFgBrush}"
-                       Margin="0,0,0,10" />
+            <glass:DWriteTextBlock DockPanel.Dock="Top"
+                                   Text="强制退出应用程序"
+                                   FontSize="15"
+                                   FontWeight="SemiBold"
+                                   ShowHalo="False"
+                                   Foreground="{DynamicResource FqFgBrush}"
+                                   HorizontalAlignment="Left"
+                                   Margin="0,0,0,10" />
 
             <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
                 <Button Content="取消" Style="{StaticResource RoundedGlassButtonStyle}" Width="76" Height="30" Margin="0,0,8,0" Background="{DynamicResource FqBtnBgBrush}" Foreground="{DynamicResource FqFgBrush}" Click="OnCloseClick" />
-                <Button Content="强制退出" Style="{StaticResource RoundedGlassButtonStyle}" Width="88" Height="30" Background="#D8FF3B30" Foreground="White" FontWeight="SemiBold" Click="OnForceQuitClick" />
+                <Button Style="{StaticResource RoundedGlassButtonStyle}" Width="88" Height="30" Background="#D8FF3B30" Foreground="White" Click="OnForceQuitClick">
+                    <glass:DWriteTextBlock Text="强制退出" FontSize="12.5" FontWeight="SemiBold" ShowHalo="False" Foreground="White" VerticalAlignment="Center" />
+                </Button>
             </StackPanel>
 
             <ListBox x:Name="AppsList"

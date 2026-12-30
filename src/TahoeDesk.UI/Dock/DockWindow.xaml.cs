@@ -138,8 +138,21 @@ public partial class DockWindow : Window
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             WindowInteropHelperEx.ApplyShellOverlayStyles(hwnd);
+            if (HwndSource.FromHwnd(hwnd) is { } src)
+            {
+                src.AddHook(DockWndProc);
+            }
             _contextMenu.OwnerAnchorHwnd = hwnd;
             _folderStackPopup.OwnerAnchorHwnd = hwnd;
+        };
+        StateChanged += (_, _) =>
+        {
+            // Never allow Win+D (Show Desktop) to minimize the Dock window!
+            if (WindowState == WindowState.Minimized)
+            {
+                WindowState = WindowState.Normal;
+                EnsureTopmost();
+            }
         };
         _contextMenu.Closed += (_, _) =>
         {
@@ -267,14 +280,31 @@ public partial class DockWindow : Window
             if (_targetSlideY > 0.0 || _currentSlideY > 0.15)
             {
                 _targetSlideY = 0.0;
+                CapsuleGlass.DockSlideOffsetDip = _currentSlideY;
+                CapsuleGlass.IsDockSliding = true;
                 EnsureRenderLoopRunning();
             }
         }
     }
 
+    private nint DockWndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        const int WM_SYSCOMMAND = 0x0112;
+        const int SC_MINIMIZE = 0xF020;
+        if (msg == WM_SYSCOMMAND && ((int)wParam & 0xFFF0) == SC_MINIMIZE)
+        {
+            handled = true;
+        }
+        return 0;
+    }
+
     public void EnsureTopmost()
     {
         if (!IsVisible) return;
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
         // Never promote above an active topmost window (e.g. screenshot overlays like WeChat Alt+A / Snipaste / Win+Shift+S!)
         nint fg = WindowTracker.GetCurrentForegroundHwnd();
         if (fg != 0 && WindowTracker.IsWindowTopmost(fg)) return;
@@ -944,6 +974,8 @@ public partial class DockWindow : Window
             EnsureTopmost();
         }
         _targetSlideY = nextTargetY;
+        CapsuleGlass.DockSlideOffsetDip = _currentSlideY;
+        CapsuleGlass.IsDockSliding = Math.Abs(_targetSlideY - _currentSlideY) > 0.15;
         if (Math.Abs(_targetSlideY - _currentSlideY) > 0.15)
         {
             EnsureRenderLoopRunning();
@@ -991,6 +1023,8 @@ public partial class DockWindow : Window
             }
             SlideTransform.Y = _currentSlideY;
         }
+        CapsuleGlass.DockSlideOffsetDip = _currentSlideY;
+        CapsuleGlass.IsDockSliding = isSliding;
 
         // Demand-driven 0 Hz idle: unhook CompositionTarget.Rendering immediately once hover, bounce, and slide settle!
         if (!_layoutDirtyField && hoverNowSettled && !_bounceAnimator.HasActiveAnimations && !isSliding)

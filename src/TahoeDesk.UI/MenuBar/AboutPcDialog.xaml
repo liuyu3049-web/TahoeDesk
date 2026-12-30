@@ -34,11 +34,12 @@
                    RenderOptions.BitmapScalingMode="HighQuality"
                    Margin="0,2,0,10" />
 
-            <TextBlock x:Name="MachineNameText"
-                       FontSize="21"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource AboutFgBrush}"
-                       HorizontalAlignment="Center" />
+            <glass:DWriteTextBlock x:Name="MachineNameText"
+                                   FontSize="20"
+                                   FontWeight="SemiBold"
+                                   ShowHalo="False"
+                                   Foreground="{DynamicResource AboutFgBrush}"
+                                   HorizontalAlignment="Center" />
 
             <TextBlock x:Name="SubtitleText"
                        Text="TahoeDesk 液态玻璃桌面"

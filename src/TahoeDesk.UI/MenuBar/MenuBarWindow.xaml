@@ -154,14 +154,12 @@
                         Click="OnWeatherBarClick"
                         Visibility="Collapsed">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Path x:Name="WeatherBarIconPath"
-                              Data="M6.5,2.5 A4,4 0 1 1 6.5,10.5 A4,4 0 1 1 6.5,2.5"
-                              Fill="{DynamicResource MenuBarForegroundBrush}"
-                              Width="14"
-                              Height="14"
-                              Stretch="Uniform"
-                              Margin="0,0,4,0"
-                              VerticalAlignment="Center" />
+                        <menubar:AtriumWeatherIcon x:Name="WeatherBarIcon"
+                                                   Width="15"
+                                                   Height="15"
+                                                   Foreground="{DynamicResource MenuBarForegroundBrush}"
+                                                   Margin="0,0,4,0"
+                                                   VerticalAlignment="Center" />
                         <glass:DWriteTextBlock x:Name="WeatherBarTempText"
                                                Text="--°"
                                                FontSize="13"

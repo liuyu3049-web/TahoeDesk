@@ -46,6 +46,7 @@ public sealed class LiquidGlassRenderer : IDisposable
 
     private int _rtWidth;
     private int _rtHeight;
+    private int _targetsDeviceGeneration = -1;
     private long _lastRenderedFrameVersion = -1;
     private ScreenRect _lastRenderedRect;
     private GlassRenderParams _lastRenderedParams;
@@ -142,7 +143,23 @@ public sealed class LiquidGlassRenderer : IDisposable
 
         if (!EnsureRenderTargets(device, d3d9Device, surfaceRectPx.Width, surfaceRectPx.Height, beforeRecreateTargets))
         {
-            return false;
+            // Self-heal if D3D9Ex/D3D11 became lost/mismatched after Win+L, UAC, sleep, or monitor hotplug
+            if (_sampler.EnsureDevicesHealthyOrRecover(force: true))
+            {
+                device = _sampler.Device;
+                ctx = _sampler.Context;
+                d3d9Device = _sampler.D3D9Device;
+                pipeline = _sampler.GetOrCreateSharedGlassPipeline((uint)Marshal.SizeOf<GlassConstantBuffer>());
+                if (device is null || ctx is null || d3d9Device is null || pipeline is null
+                    || !EnsureRenderTargets(device, d3d9Device, surfaceRectPx.Width, surfaceRectPx.Height, beforeRecreateTargets))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                return false;
+            }
         }
 
         int writeIdx = 1 - _activeSlotIndex;
@@ -222,8 +239,10 @@ public sealed class LiquidGlassRenderer : IDisposable
             frameUpdated = true;
             return SharedD3D9SurfacePtr != 0;
         }
-        catch
+        catch (Exception ex)
         {
+            DxgiBackdropSampler.LogDiag($"RenderSurface failed ({surfaceRectPx.Width}x{surfaceRectPx.Height}): {ex.GetType().Name}: {ex.Message}");
+            _targetsDeviceGeneration = -1;
             return false;
         }
     }
@@ -235,8 +254,9 @@ public sealed class LiquidGlassRenderer : IDisposable
         int height,
         Action beforeRecreateTargets)
     {
+        int currentGen = _sampler.DeviceGeneration;
         if (_swapSlots[0] is not null && _swapSlots[1] is not null && _tempBlurTex is not null
-            && _rtWidth == width && _rtHeight == height)
+            && _rtWidth == width && _rtHeight == height && _targetsDeviceGeneration == currentGen)
         {
             return true;
         }
@@ -313,12 +333,14 @@ public sealed class LiquidGlassRenderer : IDisposable
 
             _rtWidth = width;
             _rtHeight = height;
+            _targetsDeviceGeneration = currentGen;
             _activeSlotIndex = 0;
             _lastRenderedFrameVersion = -1;
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            DxgiBackdropSampler.LogDiag($"EnsureRenderTargets failed ({width}x{height}): {ex.GetType().Name}: {ex.Message}");
             DisposeTargets();
             return false;
         }
@@ -341,6 +363,7 @@ public sealed class LiquidGlassRenderer : IDisposable
         _tempBlurTex = null;
         _rtWidth = 0;
         _rtHeight = 0;
+        _targetsDeviceGeneration = -1;
         _lastRenderedFrameVersion = -1;
     }
 

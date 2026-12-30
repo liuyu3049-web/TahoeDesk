@@ -62,7 +62,7 @@
                                            VerticalAlignment="Center" />
                 </Button>
                 <TextBlock x:Name="VersionFooterText"
-                           Text="TahoeDesk v1.3.2 · Liquid Glass Desktop Shell"
+                           Text="TahoeDesk v1.3.3 · Liquid Glass Desktop Shell"
                            FontSize="10.5"
                            Foreground="{DynamicResource SettingsSubtleBrush}"
                            HorizontalAlignment="Center"
@@ -288,8 +288,8 @@
 
                             <DockPanel Margin="0,0,0,10">
                                 <TextBlock Text="自动隐藏程序坞" Foreground="{DynamicResource SettingsFgBrush}" VerticalAlignment="Center" />
-                                <ComboBox x:Name="AutoHideCombo" Width="170" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
-                                    <ComboBoxItem Content="最大化与全屏时隐藏（推荐）" Tag="Smart" />
+                                <ComboBox x:Name="AutoHideCombo" Width="225" HorizontalAlignment="Right" SelectionChanged="OnSettingChanged" DropDownOpened="OnComboDropDownOpened">
+                                    <ComboBoxItem Content="活动窗口最大化与全屏时隐藏（推荐）" Tag="Smart" />
                                     <ComboBoxItem Content="仅全屏视频/游戏时隐藏" Tag="Off" />
                                     <ComboBoxItem Content="始终自动隐藏" Tag="Always" />
                                 </ComboBox>
